@@ -57,6 +57,8 @@ namespace GLES2 {
 
 #if !defined(WEB_ENABLED)
 		static PFNGLUNMAPBUFFERPROC unmapBuffer;
+		static PFNGLMAPBUFFERPROC mapBuffer;
+		static void *map_buffer(GLenum p_target, GLenum p_access);
 #endif
 
 		Polyfill();
@@ -156,8 +158,21 @@ namespace GLES2 {
 
 #if !defined(WEB_ENABLED)
 
+#undef glMapBufferOES
+#define glMapBufferOES(target, access) GLES2::Polyfill::map_buffer(target, access)
+
+#undef glMapBuffer
+#define glMapBuffer(target, access) GLES2::Polyfill::map_buffer(target, access)
+
 #undef glUnmapBufferOES
 #define glUnmapBufferOES(target)                  \
+	do {                                          \
+		if (likely(GLES2::Polyfill::unmapBuffer)) \
+			GLES2::Polyfill::unmapBuffer(target); \
+	} while (0)
+
+#undef glUnmapBuffer
+#define glUnmapBuffer(target)                     \
 	do {                                          \
 		if (likely(GLES2::Polyfill::unmapBuffer)) \
 			GLES2::Polyfill::unmapBuffer(target); \

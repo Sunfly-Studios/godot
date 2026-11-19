@@ -48,11 +48,14 @@ uniform float randomness;
 uniform float time;
 uniform float delta;
 uniform float particle_size;
+uniform float amount_ratio;
 uniform int random_seed;
 uniform int attractor_count;
 uniform int collider_count;
 uniform int frame;
 uniform mat4 emission_transform;
+uniform vec3 emitter_velocity;
+uniform float interp_to_end;
 
 uniform Attractor attractors[MAX_ATTRACTORS];
 uniform Collider colliders[MAX_COLLIDERS];
@@ -65,6 +68,7 @@ attribute highp vec4 xform_2; //attrib:4
 #ifdef MODE_3D
 attribute highp vec4 xform_3; //attrib:5
 #endif
+attribute highp float particle_index; //attrib:6
 
 varying highp vec4 out_color; //tfb:
 varying highp vec4 out_velocity_active; //tfb:
@@ -85,6 +89,10 @@ uniform bool use_fractional_delta;
 float rand_from_seed(float seed) {
 	return fract(sin(dot(vec2(seed, seed * 1.341), vec2(12.9898, 78.233))) * 43758.5453);
 }
+
+#ifdef MATERIAL_UNIFORMS_USED
+#MATERIAL_UNIFORMS
+#endif
 
 #GLOBALS
 
@@ -132,8 +140,9 @@ void main() {
 	}
 #endif
 
-	float index_normalized = custom.w;
-	int particle_number = int(index_normalized * float(total_particles));
+	int index = int(particle_index);
+	float index_normalized = particle_index / float(total_particles);
+	int particle_number = cycle * total_particles + index;
 
 	if (emitting) {
 		float restart_phase = index_normalized;

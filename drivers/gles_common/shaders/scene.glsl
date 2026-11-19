@@ -202,6 +202,7 @@ uniform float fog_sun_scatter;
 uniform int camera_visible_layers;
 
 uniform highp mat4 world_transform;
+uniform highp vec4 instance_custom_data;
 
 uniform mediump vec2 uv_offset;
 
@@ -327,7 +328,7 @@ void main() {
 	mat4 inv_projection_matrix_local = inv_projection_matrix;
 	vec3 eye_offset = vec3(0.0, 0.0, 0.0);
 
-	vec4 instance_custom = vec4(0.0);
+	vec4 instance_custom = instance_custom_data;
 
 	// Using world coordinates
 #if !defined(SKIP_TRANSFORM_USED) && defined(VERTEX_WORLD_COORDS_USED)
@@ -981,7 +982,7 @@ void main() {
 			directional_shadow = mix(1.0, directional_shadow, directional_lights.data[0].extended_data.z);
 		}
 
-		light_compute(normal, normalize(directional_lights.data[0].direction_energy.xyz), normalize(view), directional_lights.data[0].color_size.w, directional_lights.data[0].color_size.xyz * directional_lights.data[0].direction_energy.w * directional_shadow, 1.0, f0, roughness, metallic, 1.0, albedo, alpha, diffuse_light, specular_light);
+		light_compute(normal, normalize(directional_lights.data[0].direction_energy.xyz), normalize(view), directional_lights.data[0].color_size.w, directional_lights.data[0].color_size.xyz * directional_lights.data[0].direction_energy.w * directional_shadow, 1.0, f0, roughness, metallic, 1.0, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif // BASE_PASS || (USE_ADDITIVE_LIGHTING && ADDITIVE_DIRECTIONAL)
 #endif // !DISABLE_LIGHT_DIRECTIONAL
@@ -995,7 +996,7 @@ void main() {
 		float depth = (length(light_ray) - 0.01) * omni_lights.data[0].position_inv_radius.w;
 		omni_shadow = mix(1.0, step(sm, depth), omni_lights.data[0].cone_attenuation_angle_specular_shadow.w);
 
-		light_process_omni(omni_lights.data[0], vertex, view, normal, f0, roughness, metallic, omni_shadow, albedo, alpha, diffuse_light, specular_light);
+		light_process_omni(omni_lights.data[0], vertex, view, normal, f0, roughness, metallic, omni_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif
 #endif // !DISABLE_LIGHT_OMNI
@@ -1006,7 +1007,7 @@ void main() {
 		float spot_shadow = sample_shadow(spot_shadow_texture, positional_shadow_atlas_pixel_size, shadow_coord);
 		spot_shadow = mix(1.0, spot_shadow, spot_lights.data[0].cone_attenuation_angle_specular_shadow.w);
 
-		light_process_spot(spot_lights.data[0], vertex, view, normal, f0, roughness, metallic, spot_shadow, albedo, alpha, diffuse_light, specular_light);
+		light_process_spot(spot_lights.data[0], vertex, view, normal, f0, roughness, metallic, spot_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif
 #endif // !DISABLE_LIGHT_SPOT

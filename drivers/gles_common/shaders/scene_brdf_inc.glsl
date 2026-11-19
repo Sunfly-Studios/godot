@@ -8,7 +8,7 @@ float get_omni_spot_attenuation(float distance, float inv_range, float decay) {
 	return (nd * nd) * pow(max(distance, 0.0001), -decay);
 }
 
-void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, float attenuation, vec3 f0, float roughness, float metallic, float specular_amount, vec3 albedo, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
+void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, float attenuation, vec3 f0, float roughness, float metallic, float specular_amount, vec3 albedo, vec3 backlight, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
 #if defined(USE_LIGHT_SHADER_CODE)
 	vec3 normal = N;
 	vec3 light = L;
@@ -61,18 +61,18 @@ void light_compute(vec3 N, vec3 L, vec3 V, float A, vec3 light_color, float atte
 }
 
 #ifndef DISABLE_LIGHT_OMNI
-void light_process_omni(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
+void light_process_omni(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, vec3 backlight, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
 	vec3 light_rel_vec = light.position_inv_radius.xyz - vertex;
 	float light_length = length(light_rel_vec);
 	float omni_attenuation = get_omni_spot_attenuation(light_length, light.position_inv_radius.w, light.color_attenuation.w) * shadow;
 	float size_A = light.direction_size.w > 0.0 ? max(0.0, 1.0 - 1.0 / sqrt(1.0 + pow(light.direction_size.w / max(0.001, light_length), 2.0))) : 0.0;
 
-	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, light.color_attenuation.xyz, omni_attenuation, f0, roughness, metallic, light.cone_attenuation_angle_specular_shadow.z, albedo, alpha, diffuse_light, specular_light);
+	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, light.color_attenuation.xyz, omni_attenuation, f0, roughness, metallic, light.cone_attenuation_angle_specular_shadow.z, albedo, backlight, alpha, diffuse_light, specular_light);
 }
 #endif
 
 #ifndef DISABLE_LIGHT_SPOT
-void light_process_spot(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
+void light_process_spot(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, vec3 backlight, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
 	vec3 light_rel_vec = light.position_inv_radius.xyz - vertex;
 	float light_length = length(light_rel_vec);
 	float spot_attenuation = get_omni_spot_attenuation(light_length, light.position_inv_radius.w, light.color_attenuation.w);
@@ -82,6 +82,6 @@ void light_process_spot(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal,
 	spot_attenuation *= (1.0 - pow(spot_rim, light.cone_attenuation_angle_specular_shadow.x)) * shadow;
 	
 	float size_A = light.direction_size.w > 0.0 ? max(0.0, 1.0 - 1.0 / sqrt(1.0 + pow(light.direction_size.w / max(0.001, light_length), 2.0))) : 0.0;
-	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, light.color_attenuation.xyz, spot_attenuation, f0, roughness, metallic, light.cone_attenuation_angle_specular_shadow.z, albedo, alpha, diffuse_light, specular_light);
+	light_compute(normal, normalize(light_rel_vec), eye_vec, size_A, light.color_attenuation.xyz, spot_attenuation, f0, roughness, metallic, light.cone_attenuation_angle_specular_shadow.z, albedo, backlight, alpha, diffuse_light, specular_light);
 }
 #endif

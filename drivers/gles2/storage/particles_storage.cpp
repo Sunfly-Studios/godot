@@ -180,6 +180,11 @@ void ParticlesStorage::_particles_free_data(Particles *particles) {
 		particles->sort_buffer_filled = false;
 		particles->last_frame_buffer_filled = false;
 	}
+
+	if (particles->particle_index_buffer != 0) {
+		GLES2::Utilities::get_singleton()->buffer_free_data(particles->particle_index_buffer);
+		particles->particle_index_buffer = 0;
+	}
 }
 
 void ParticlesStorage::particles_set_amount(RID p_particles, int p_amount) {
@@ -508,11 +513,29 @@ void ParticlesStorage::particles_set_canvas_sdf_collision(RID p_particles, bool 
 // Does one step of processing particles by reading from back_process_buffer and writing to front_process_buffer.
 void GLES2::ParticlesStorage::_particles_process(Particles *p_particles, double p_delta) {
 	ERR_FAIL_NULL(p_particles);
+	if (p_particles->mode == RS::PARTICLES_MODE_2D) {
+		_particles_process_2d(p_particles, p_delta);
+	} else {
+		_particles_process_3d(p_particles, p_delta);
+	}
+}
+
+void GLES2::ParticlesStorage::_particles_process_2d(Particles *p_particles, double p_delta) {
+	_particles_process_common(p_particles, p_delta, 0);
+}
+
+void GLES2::ParticlesStorage::_particles_process_3d(Particles *p_particles, double p_delta) {
+	_particles_process_common(p_particles, p_delta, ParticlesShaderGLES2::MODE_3D);
+}
+
+void GLES2::ParticlesStorage::_particles_process_common(Particles *p_particles, double p_delta, uint32_t p_specialization) {
+	ERR_FAIL_NULL(p_particles);
 	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
 	GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
 	ERR_FAIL_NULL(texture_storage);
 	ERR_FAIL_NULL(material_storage);
 
+	double prev_phase = p_particles->phase;
 	double new_phase = Math::fmod(p_particles->phase + (p_delta / p_particles->lifetime), 1.0);
 
 	if (p_particles->clear) {
@@ -533,54 +556,58 @@ void GLES2::ParticlesStorage::_particles_process(Particles *p_particles, double 
 	ERR_FAIL_NULL(m);
 
 	ParticlesShaderGLES2::ShaderVariant variant = ParticlesShaderGLES2::MODE_DEFAULT;
-	uint32_t specialization = 0;
-
-	if (p_particles->mode == RS::ParticlesMode::PARTICLES_MODE_3D) {
-		specialization |= ParticlesShaderGLES2::MODE_3D;
-	}
 
 	RID version = particles_shader.default_shader_version;
-	if (m->shader_data->version.is_valid() && m->shader_data->valid) {
-		m->bind_uniforms();
+	bool has_valid_material = m->shader_data->version.is_valid() && m->shader_data->valid;
+	if (has_valid_material) {
 		version = m->shader_data->version;
 	}
 
-	bool success = material_storage->shaders.particles_process_shader.version_bind_shader(version, variant, specialization);
+	bool success = material_storage->shaders.particles_process_shader.version_bind_shader(version, variant, p_specialization);
 	if (!success) {
 		return;
 	}
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: version_bind_shader");
+
+	if (has_valid_material) {
+		m->bind_uniforms();
+		GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: bind_uniforms");
+	}
 
 	// Upload standard uniforms
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EMITTING, p_particles->emitting, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::CYCLE, (int)p_particles->cycle_number, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::SYSTEM_PHASE, (float)new_phase, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::PREV_SYSTEM_PHASE, (float)p_particles->phase, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EXPLOSIVENESS, (float)p_particles->explosiveness, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::RANDOMNESS, (float)p_particles->randomness, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::TIME, (float)RSG::rasterizer->get_total_time(), version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::DELTA, (float)p_delta, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::PARTICLE_SIZE, (float)p_particles->collision_base_size, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::RANDOM_SEED, (int)p_particles->random_seed, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::FRAME, (int)(p_particles->frame_counter++), version, variant, specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EMITTING, p_particles->emitting, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::CYCLE, (int)p_particles->cycle_number, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::SYSTEM_PHASE, (float)new_phase, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::PREV_SYSTEM_PHASE, (float)prev_phase, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EXPLOSIVENESS, (float)p_particles->explosiveness, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::RANDOMNESS, (float)p_particles->randomness, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::TIME, (float)RSG::rasterizer->get_total_time(), version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::DELTA, (float)p_delta, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::PARTICLE_SIZE, (float)p_particles->collision_base_size, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::AMOUNT_RATIO, p_particles->amount_ratio, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::RANDOM_SEED, (int)p_particles->random_seed, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::FRAME, (int)(p_particles->frame_counter++), version, variant, p_specialization);
 
 	Transform3D emission_xform;
 	if (!p_particles->use_local_coords) {
 		emission_xform = p_particles->emission_transform;
 	}
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EMISSION_TRANSFORM, emission_xform, version, variant, specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EMISSION_TRANSFORM, emission_xform, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::EMITTER_VELOCITY, p_particles->emitter_velocity, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::INTERP_TO_END, p_particles->interp_to_end, version, variant, p_specialization);
 
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::LIFETIME, (float)p_particles->lifetime, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::CLEAR, p_particles->clear, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::TOTAL_PARTICLES, (int)p_particles->amount, version, variant, specialization);
-	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, specialization);
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process: Set uniforms");
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::LIFETIME, (float)p_particles->lifetime, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::CLEAR, p_particles->clear, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::TOTAL_PARTICLES, (int)p_particles->amount, version, variant, p_specialization);
+	material_storage->shaders.particles_process_shader.version_set_uniform(ParticlesShaderGLES2::USE_FRACTIONAL_DELTA, p_particles->fractional_delta, version, variant, p_specialization);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: Set uniforms");
 
 	p_particles->clear = false;
 	p_particles->has_collision_cache = m->shader_data->uses_collision;
 
 	// Transform feedback binding
 	glBindBufferBaseEXT(GL_TRANSFORM_FEEDBACK_BUFFER_EXT, 0, p_particles->front_process_buffer);
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process: glBindBufferBaseEXT");
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: glBindBufferBaseEXT");
 
 	glBindBuffer(GL_ARRAY_BUFFER, p_particles->back_process_buffer);
 
@@ -590,14 +617,18 @@ void GLES2::ParticlesStorage::_particles_process(Particles *p_particles, double 
 		glEnableVertexAttribArray(j);
 		glVertexAttribPointer(j, 4, GL_FLOAT, GL_FALSE, stride, CAST_INT_TO_UCHAR_PTR(sizeof(float) * 4 * j));
 	}
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process: glVertexAttribPointers");
+	glBindBuffer(GL_ARRAY_BUFFER, p_particles->particle_index_buffer);
+	glEnableVertexAttribArray(6);
+	glVertexAttribPointer(6, 1, GL_FLOAT, GL_FALSE, sizeof(float), nullptr);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: glVertexAttribPointers");
 
 	glBeginTransformFeedbackEXT(GL_POINTS);
 	glDrawArrays(GL_POINTS, 0, p_particles->amount);
 	glEndTransformFeedbackEXT();
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process: glDrawArrays TFB");
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: glDrawArrays TFB");
 
 	// Cleanup state
+	glDisableVertexAttribArray(6);
 	for (uint32_t j = 0; j < p_particles->num_attrib_arrays_cache; j++) {
 		glDisableVertexAttribArray(j);
 	}
@@ -609,7 +640,43 @@ void GLES2::ParticlesStorage::_particles_process(Particles *p_particles, double 
 }
 
 void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
+	Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL(particles);
 
+	if (particles->draw_order != RS::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->transform_align != RS::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD && particles->transform_align != RS::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY) {
+		return;
+	}
+
+	if (particles->front_process_buffer == 0) {
+		return;
+	}
+
+	Vector3 axis = -p_axis;
+	if (particles->use_local_coords) {
+		axis = particles->emission_transform.basis.xform_inv(axis).normalized();
+	}
+
+#if !defined(WEB_ENABLED) && !defined(OPENHARMONY_ENABLED)
+	if (particles->mode == RS::PARTICLES_MODE_3D && particles->draw_order == RS::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->sort_buffer_filled && GLES2_CONFIG->support_mapbuffer) {
+		glBindBuffer(GL_ARRAY_BUFFER, particles->sort_buffer);
+		ParticleInstanceData3D *particle_array = static_cast<ParticleInstanceData3D *>(glMapBufferOES(GL_ARRAY_BUFFER, GL_MAP_READ_BIT_OES | GL_MAP_WRITE_BIT_OES));
+		GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: glMapBufferOES");
+		if (particle_array) {
+			SortArray<ParticleInstanceData3D, ParticlesViewSort> sorter{};
+			sorter.compare.z_dir = axis;
+			sorter.sort(particle_array, particles->amount);
+			glUnmapBufferOES(GL_ARRAY_BUFFER);
+			GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: glUnmapBufferOES");
+		}
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+	}
+#endif
+
+	glEnable(GL_RASTERIZER_DISCARD);
+	glBindFramebuffer(GL_FRAMEBUFFER, GLES2::TextureStorage::system_fbo);
+	_particles_update_instance_buffer(particles, axis, p_up_axis);
+	SWAP(particles->front_instance_buffer, particles->back_instance_buffer);
+	glDisable(GL_RASTERIZER_DISCARD);
 }
 
 void ParticlesStorage::_particles_update_buffers(Particles *particles) {
@@ -644,7 +711,7 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 		particles->userdata_count = userdata_count;
 
 		uint32_t xform_size = particles->mode == RS::PARTICLES_MODE_2D ? 2 : 3;
-		particles->instance_buffer_stride_cache = sizeof(float) * 4 * (xform_size + 1);
+		particles->instance_buffer_stride_cache = sizeof(float) * 4 * (xform_size + 2);
 		particles->instance_buffer_size_cache = particles->instance_buffer_stride_cache * total_amount;
 		particles->num_attrib_arrays_cache = 5 + userdata_count + (xform_size - 2);
 		particles->process_buffer_stride_cache = sizeof(float) * 4 * particles->num_attrib_arrays_cache;
@@ -678,6 +745,16 @@ void ParticlesStorage::_particles_update_buffers(Particles *particles) {
 		glBindBuffer(GL_ARRAY_BUFFER, particles->back_instance_buffer);
 		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->back_instance_buffer, particles->instance_buffer_size_cache, instance_data.ptr(), GL_DYNAMIC_DRAW, "Particles back instance buffer");
 
+		LocalVector<float> index_data;
+		index_data.resize(total_amount);
+		for (int i = 0; i < total_amount; i++) {
+			index_data[i] = float(i);
+		}
+		glGenBuffers(1, &particles->particle_index_buffer);
+		GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_buffers: glGenBuffers particle_index");
+		glBindBuffer(GL_ARRAY_BUFFER, particles->particle_index_buffer);
+		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, particles->particle_index_buffer, sizeof(float) * total_amount, index_data.ptr(), GL_STATIC_DRAW, "Particles index buffer");
+
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 }
@@ -703,13 +780,23 @@ void ParticlesStorage::_particles_allocate_history_buffers(Particles *particles)
 
 void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
 	ERR_FAIL_NULL(particles);
-
-	ParticlesCopyShaderGLES2::ShaderVariant variant = ParticlesCopyShaderGLES2::MODE_DEFAULT;
-	uint64_t specialization = 0;
-	if (particles->mode == RS::ParticlesMode::PARTICLES_MODE_3D) {
-		specialization |= ParticlesCopyShaderGLES2::MODE_3D;
+	if (particles->mode == RS::PARTICLES_MODE_2D) {
+		_particles_update_instance_buffer_2d(particles, p_axis, p_up_axis);
+	} else {
+		_particles_update_instance_buffer_3d(particles, p_axis, p_up_axis);
 	}
+}
 
+void ParticlesStorage::_particles_update_instance_buffer_2d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
+	uint64_t specialization = 0;
+	if (particles->transform_align == RS::PARTICLES_TRANSFORM_ALIGN_Y_TO_VELOCITY) {
+		specialization |= ParticlesCopyShaderGLES2::TRANSFORM_ALIGN_Y_TO_VELOCITY;
+	}
+	_particles_update_instance_buffer_common(particles, p_axis, p_up_axis, specialization);
+}
+
+void ParticlesStorage::_particles_update_instance_buffer_3d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
+	uint64_t specialization = ParticlesCopyShaderGLES2::MODE_3D;
 	if (particles->transform_align == RS::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD) {
 		specialization |= ParticlesCopyShaderGLES2::TRANSFORM_ALIGN_Z_BILLBOARD;
 	} else if (particles->transform_align == RS::PARTICLES_TRANSFORM_ALIGN_Y_TO_VELOCITY) {
@@ -717,27 +804,35 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 	} else if (particles->transform_align == RS::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY) {
 		specialization |= ParticlesCopyShaderGLES2::TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY;
 	}
+	_particles_update_instance_buffer_common(particles, p_axis, p_up_axis, specialization);
+}
 
-	bool success = particles_shader.copy_shader.version_bind_shader(particles_shader.copy_shader_version, variant, specialization);
+void ParticlesStorage::_particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis, uint64_t p_specialization) {
+	ERR_FAIL_NULL(particles);
+
+	ParticlesCopyShaderGLES2::ShaderVariant variant = ParticlesCopyShaderGLES2::MODE_DEFAULT;
+
+	bool success = particles_shader.copy_shader.version_bind_shader(particles_shader.copy_shader_version, variant, p_specialization);
 	if (!success) {
 		return;
 	}
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer_common: version_bind_shader");
 
 	if (particles->use_local_coords) {
-		particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::INV_EMISSION_TRANSFORM, Transform3D(), particles_shader.copy_shader_version, variant, specialization);
+		particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::INV_EMISSION_TRANSFORM, Transform3D(), particles_shader.copy_shader_version, variant, p_specialization);
 	} else {
 		Transform3D inv = particles->emission_transform.affine_inverse();
-		particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::INV_EMISSION_TRANSFORM, inv, particles_shader.copy_shader_version, variant, specialization);
+		particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::INV_EMISSION_TRANSFORM, inv, particles_shader.copy_shader_version, variant, p_specialization);
 	}
 
-	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::FRAME_REMAINDER, particles->interpolate ? particles->frame_remainder : 0.0, particles_shader.copy_shader_version, variant, specialization);
-	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::ALIGN_UP, p_up_axis, particles_shader.copy_shader_version, variant, specialization);
-	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::SORT_DIRECTION, p_axis, particles_shader.copy_shader_version, variant, specialization);
+	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::FRAME_REMAINDER, particles->interpolate ? particles->frame_remainder : 0.0, particles_shader.copy_shader_version, variant, p_specialization);
+	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::ALIGN_UP, p_up_axis, particles_shader.copy_shader_version, variant, p_specialization);
+	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::SORT_DIRECTION, p_axis, particles_shader.copy_shader_version, variant, p_specialization);
 
 	glBindBuffer(GL_ARRAY_BUFFER, particles->back_process_buffer);
 
 	glBindBufferBaseEXT(GL_TRANSFORM_FEEDBACK_BUFFER_EXT, 0, particles->front_instance_buffer);
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer: glBindBufferBase");
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer_common: glBindBufferBaseEXT");
 
 	if (particles->draw_order == RS::PARTICLES_DRAW_ORDER_LIFETIME) {
 		WARN_PRINT_ONCE("PARTICLES_DRAW_ORDER_LIFETIME is not fully supported in GLES2 due to missing glBindBufferRange. Falling back to default sorting order.");
@@ -748,19 +843,59 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 		glEnableVertexAttribArray(j);
 		glVertexAttribPointer(j, 4, GL_FLOAT, GL_FALSE, stride, CAST_INT_TO_UCHAR_PTR(sizeof(float) * 4 * j));
 	}
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer: glVertexAttribPointer");
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer_common: glVertexAttribPointer");
 
 	glBeginTransformFeedbackEXT(GL_POINTS);
 	glDrawArrays(GL_POINTS, 0, particles->amount);
 	glEndTransformFeedbackEXT();
 	glBindBufferBaseEXT(GL_TRANSFORM_FEEDBACK_BUFFER_EXT, 0, 0);
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer: glDrawArrays");
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer_common: glDrawArrays");
 
 	for (uint32_t j = 0; j < particles->num_attrib_arrays_cache; j++) {
 		glDisableVertexAttribArray(j);
 	}
 
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+bool ParticlesStorage::particles_get_instance_data_3d(RID p_particles, LocalVector<ParticleInstanceData3D> &r_data) const {
+	const Particles *particles = particles_owner.get_or_null(p_particles);
+	ERR_FAIL_NULL_V(particles, false);
+
+	if (particles->mode != RS::PARTICLES_MODE_3D || particles->amount <= 0) {
+		return false;
+	}
+
+	GLuint read_buffer = ((particles->draw_order == RS::PARTICLES_DRAW_ORDER_VIEW_DEPTH || particles->draw_order == RS::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME) && particles->sort_buffer_filled)
+			? particles->sort_buffer
+			: particles->back_instance_buffer;
+
+	if (read_buffer == 0 || !GLES2_CONFIG->support_mapbuffer) {
+		return false;
+	}
+
+#if defined(WEB_ENABLED) || defined(OPENHARMONY_ENABLED)
+	return false;
+#else
+	GLint prev_array_buffer = 0;
+	glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+
+	glBindBuffer(GL_ARRAY_BUFFER, read_buffer);
+	const void *data_ptr = glMapBufferOES(GL_ARRAY_BUFFER, GL_MAP_READ_BIT_OES);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_get_instance_data_3d: glMapBufferOES");
+
+	bool ok = false;
+	if (data_ptr) {
+		r_data.resize(particles->amount);
+		memcpy(r_data.ptr(), data_ptr, sizeof(ParticleInstanceData3D) * particles->amount);
+		glUnmapBufferOES(GL_ARRAY_BUFFER);
+		GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_get_instance_data_3d: glUnmapBufferOES");
+		ok = true;
+	}
+
+	glBindBuffer(GL_ARRAY_BUFFER, prev_array_buffer);
+	return ok;
+#endif
 }
 
 void ParticlesStorage::update_particles() {

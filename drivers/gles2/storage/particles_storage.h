@@ -50,23 +50,24 @@ enum ParticlesUniformLocation {
 };
 
 class ParticlesStorage : public RendererParticlesStorage {
-private:
+
 	static ParticlesStorage *singleton;
 
 	/* PARTICLES */
-
+public:
 	struct ParticleInstanceData3D {
 		float xform[12];
-		float color[2]; // Color and custom are packed together into one vec4;
-		float custom[2];
+		float color[4]; // Color and custom are packed together into one vec4;
+		float custom[4];
 	};
 
 	struct ParticleInstanceData2D {
 		float xform[8];
-		float color[2]; // Color and custom are packed together into one vec4;
-		float custom[2];
+		float color[4]; // Color and custom are packed together into one vec4;
+		float custom[4];
 	};
 
+private:
 	struct ParticlesViewSort {
 		Vector3 z_dir;
 		bool operator()(const ParticleInstanceData3D &p_a, const ParticleInstanceData3D &p_b) const {
@@ -202,6 +203,7 @@ private:
 		GLuint back_vertex_array = 0; // Binds process buffer. Used for processing.
 		GLuint back_process_buffer = 0; // Transform + color + custom data + userdata + velocity + flags. Only needed for processing.
 		GLuint back_instance_buffer = 0; // Transform + color + custom data. In packed format needed for rendering.
+		GLuint particle_index_buffer = 0; // Static 0..amount-1 float index buffer for GLES2 without gl_VertexID.
 
 		uint32_t instance_buffer_size_cache = 0;
 		uint32_t instance_buffer_stride_cache = 0;
@@ -259,10 +261,16 @@ private:
 	};
 
 	void _particles_process(Particles *p_particles, double p_delta);
+	void _particles_process_2d(Particles *p_particles, double p_delta);
+	void _particles_process_3d(Particles *p_particles, double p_delta);
+	void _particles_process_common(Particles *p_particles, double p_delta, uint32_t p_specialization);
 	void _particles_free_data(Particles *particles);
 	void _particles_update_buffers(Particles *particles);
 	void _particles_allocate_history_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	void _particles_update_instance_buffer_2d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	void _particles_update_instance_buffer_3d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	void _particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis, uint64_t p_specialization);
 
 	template <typename T>
 	void _particles_reverse_lifetime_sort(Particles *particles);
@@ -379,6 +387,7 @@ public:
 	virtual void particles_remove_collision(RID p_particles, RID p_instance) override;
 
 	void particles_set_canvas_sdf_collision(RID p_particles, bool p_enable, const Transform2D &p_xform, const Rect2 &p_to_screen, GLuint p_texture);
+	bool particles_get_instance_data_3d(RID p_particles, LocalVector<ParticleInstanceData3D> &r_data) const;
 
 	virtual void update_particles() override;
 	virtual bool particles_is_inactive(RID p_particles) const override;

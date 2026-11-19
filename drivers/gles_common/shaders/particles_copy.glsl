@@ -40,11 +40,6 @@ uniform highp int align_mode;
 
 uniform highp mat4 inv_emission_transform;
 
-#define TRANSFORM_ALIGN_DISABLED 0
-#define TRANSFORM_ALIGN_Z_BILLBOARD 1
-#define TRANSFORM_ALIGN_Y_TO_VELOCITY 2
-#define TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY 3
-
 #define FLT_MAX 3.402823466e+38
 
 void main() {
@@ -58,7 +53,9 @@ void main() {
 #endif
 
 #if defined(TRANSFORM_ALIGN_Z_BILLBOARD)
-		mat3 local = mat3(normalize(cross(align_up, sort_direction)), align_up, sort_direction);
+		vec3 side = cross(align_up, sort_direction);
+		side = length(side) > 0.0001 ? normalize(side) : vec3(1.0, 0.0, 0.0);
+		mat3 local = mat3(side, align_up, sort_direction);
 		local = local * mat3(txform);
 		txform[0].xyz = local[0];
 		txform[1].xyz = local[1];

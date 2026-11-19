@@ -168,7 +168,15 @@ void ShaderGLES2::_build_variant_code(StringBuilder &builder, uint32_t p_variant
 
 	// Hardware extensions
 	if (p_stage_type == STAGE_TYPE_VERTEX && GLES2_CONFIG->support_instancing) {
-		builder.append("#extension GL_EXT_draw_instanced : enable\n");
+		if (RasterizerGLES2::is_gles_over_gl()) {
+			if (GLES2_CONFIG->extensions.has("GL_EXT_draw_instanced")) {
+				builder.append("#extension GL_EXT_draw_instanced : enable\n");
+			} else if (GLES2_CONFIG->extensions.has("GL_ARB_draw_instanced")) {
+				builder.append("#extension GL_ARB_draw_instanced : enable\n");
+			}
+		} else {
+			builder.append("#extension GL_EXT_draw_instanced : enable\n");
+		}
 	}
 	if (p_stage_type == STAGE_TYPE_FRAGMENT && GLES2_CONFIG->support_frag_depth) {
 		builder.append("#extension GL_EXT_frag_depth : enable\n");
@@ -209,7 +217,13 @@ void ShaderGLES2::_build_variant_code(StringBuilder &builder, uint32_t p_variant
 
 	// Polyfills
 	if (p_stage_type == STAGE_TYPE_VERTEX && GLES2_CONFIG->support_instancing) {
-		builder.append("#define gl_InstanceID gl_InstanceIDEXT\n");
+		if (RasterizerGLES2::is_gles_over_gl()) {
+			if (!GLES2_CONFIG->extensions.has("GL_EXT_draw_instanced") && GLES2_CONFIG->extensions.has("GL_ARB_draw_instanced")) {
+				builder.append("#define gl_InstanceID gl_InstanceIDARB\n");
+			}
+		} else {
+			builder.append("#define gl_InstanceID gl_InstanceIDEXT\n");
+		}
 	}
 	if (p_stage_type == STAGE_TYPE_FRAGMENT && GLES2_CONFIG->support_frag_depth) {
 		builder.append("#define gl_FragDepth gl_FragDepthEXT\n");

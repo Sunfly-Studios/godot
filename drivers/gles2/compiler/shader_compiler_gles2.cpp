@@ -37,6 +37,7 @@
 #include "core/string/string_buffer.h"
 #include "core/string/string_builder.h"
 #include "drivers/gles2/storage/config.h"
+#include "drivers/gles2/storage/material_storage.h"
 
 static String _mktab(int p_level) {
 	String tb;
@@ -233,7 +234,8 @@ static String get_constant_text(ShaderLanguage::DataType p_type, const Vector<Sh
 }
 
 ShaderLanguage::DataType ShaderCompilerGLES2::_get_variable_type(const StringName &p_type) {
-	RS::GlobalShaderParameterType gvt = RS::GLOBAL_VAR_TYPE_MAX;
+	GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
+	RS::GlobalShaderParameterType gvt = material_storage->global_shader_parameter_get_type_internal(p_type);
 	return static_cast<ShaderLanguage::DataType>(RS::global_shader_uniform_type_get_shader_datatype(gvt));
 }
 
@@ -465,7 +467,9 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 			for (const KeyValue<StringName, ShaderLanguage::ShaderNode::Varying> &E : snode->varyings) {
 				StringBuffer<> varying_code;
 
-				varying_code += "varying ";
+				if (E.value.stage != ShaderLanguage::ShaderNode::Varying::STAGE_FRAGMENT) {
+					varying_code += "varying ";
+				}
 				varying_code += _prestr(E.value.precision);
 				varying_code += _typestr(E.value.type);
 				varying_code += " ";
@@ -479,7 +483,9 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 
 				String final_code = varying_code.as_string();
 
-				vertex_global += final_code;
+				if (E.value.stage != ShaderLanguage::ShaderNode::Varying::STAGE_FRAGMENT) {
+					vertex_global += final_code;
+				}
 				fragment_global += final_code;
 			}
 
@@ -916,6 +922,7 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 				} break;
 
 				case ShaderLanguage::OP_CALL:
+				case ShaderLanguage::OP_STRUCT:
 				case ShaderLanguage::OP_CONSTRUCT: {
 					ERR_FAIL_COND_V(
 						op_node->arguments[0]->type != ShaderLanguage::Node::NODE_TYPE_VARIABLE,
@@ -945,8 +952,8 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 						}
 					}
 
-					if (op_node->op == ShaderLanguage::OP_CONSTRUCT) {
-						if (op_node->get_datatype() == ShaderLanguage::TYPE_STRUCT) {
+					if (op_node->op == ShaderLanguage::OP_CONSTRUCT || op_node->op == ShaderLanguage::OP_STRUCT) {
+						if (op_node->get_datatype() == ShaderLanguage::TYPE_STRUCT || op_node->op == ShaderLanguage::OP_STRUCT) {
 							code += _mkid(var_node->name);
 						} else {
 							code += _typestr(op_node->get_datatype());

@@ -673,7 +673,13 @@ void RasterizerSceneGLES2::_geometry_instance_update(RenderGeometryInstance *p_g
 		}
 	}
 
-	ginstance->store_transform_cache = true;
+	bool store_transform = true;
+	if (ginstance->data->base_type == RS::INSTANCE_PARTICLES) {
+		if (!particles_storage->particles_is_using_local_coords(ginstance->data->base)) {
+			store_transform = false;
+		}
+	}
+	ginstance->store_transform_cache = store_transform;
 
 	if (ginstance->data->dirty_dependencies) {
 		ginstance->data->dependency_tracker.update_end();
@@ -2918,7 +2924,7 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 
 	const GLenum primitive_gl = _gl_get_primitive_type(p_surface->primitive);
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
-	const Transform3D owner_transform = p_surface->owner->transform;
+	const Transform3D owner_transform = p_surface->owner->store_transform_cache ? p_surface->owner->transform : Transform3D();
 
 	LaneDrawContextGLES2 lane_ctx{};
 	lane_ctx.surface = p_surface;
@@ -3218,6 +3224,73 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInst
 	const GLint world_xform_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::WORLD_TRANSFORM, p_shader_version, p_variant, p_spec_constants);
 	const RS::InstanceType base_type = p_surface->owner->data->base_type;
 	const bool is_multimesh = (base_type == RS::INSTANCE_MULTIMESH);
+	const bool is_particles = (base_type == RS::INSTANCE_PARTICLES);
+
+	if (is_particles) {
+		GLES2::ParticlesStorage *particles_storage = GLES2::ParticlesStorage::get_singleton();
+		LocalVector<GLES2::ParticlesStorage::ParticleInstanceData3D> particle_data;
+		if (!particles_storage || !particles_storage->particles_get_instance_data_3d(p_surface->owner->data->base, particle_data)) {
+			return;
+		}
+
+		const GLint instance_custom_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::INSTANCE_CUSTOM_DATA, p_shader_version, p_variant, p_spec_constants);
+		const GLuint color_attrib_slot = p_set_instancing_color ? 15U : static_cast<GLuint>(RS::ARRAY_COLOR);
+		const bool color_array_was_enabled = !p_set_instancing_color && (
+			(scene_state.enabled_vertex_attrib_mask & (1U << RS::ARRAY_COLOR)) != 0
+		);
+		if (color_array_was_enabled) {
+			glDisableVertexAttribArray(RS::ARRAY_COLOR);
+		}
+
+		float mat_buf[16] = {};
+		const int count = MIN(p_instances, (int)particle_data.size());
+		for (int inst = 0; inst < count; inst++) {
+			const GLES2::ParticlesStorage::ParticleInstanceData3D &pd = particle_data[inst];
+			// Inactive particles are zero-scaled in particles_copy.glsl.
+			if (pd.xform[0] == 0.0f && pd.xform[1] == 0.0f && pd.xform[2] == 0.0f &&
+					pd.xform[4] == 0.0f && pd.xform[5] == 0.0f && pd.xform[6] == 0.0f &&
+					pd.xform[8] == 0.0f && pd.xform[9] == 0.0f && pd.xform[10] == 0.0f) {
+				continue;
+			}
+
+			Transform3D xform;
+			xform.basis.rows[0] = Vector3(pd.xform[0], pd.xform[1], pd.xform[2]);
+			xform.origin.x = pd.xform[3];
+			xform.basis.rows[1] = Vector3(pd.xform[4], pd.xform[5], pd.xform[6]);
+			xform.origin.y = pd.xform[7];
+			xform.basis.rows[2] = Vector3(pd.xform[8], pd.xform[9], pd.xform[10]);
+			xform.origin.z = pd.xform[11];
+
+			if (world_xform_loc != -1) {
+				const Transform3D write_xform = p_base_transform * xform;
+				GLES2::MaterialStorage::store_transform(write_xform, mat_buf);
+				glUniformMatrix4fv(world_xform_loc, 1, GL_FALSE, mat_buf);
+			}
+
+			if (instance_custom_loc != -1) {
+				glUniform4f(instance_custom_loc, pd.custom[0], pd.custom[1], pd.custom[2], pd.custom[3]);
+			}
+
+			glVertexAttrib4f(color_attrib_slot, pd.color[0], pd.color[1], pd.color[2], pd.color[3]);
+
+			if (p_use_index_buffer) {
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, 0);
+			} else {
+				glDrawArrays(p_primitive_gl, 0, p_drawn_count);
+			}
+			_record_draw_call_info(scene_state.current_render_info);
+		}
+
+		if (instance_custom_loc != -1) {
+			glUniform4f(instance_custom_loc, 0.0f, 0.0f, 0.0f, 0.0f);
+		}
+		glVertexAttrib4f(color_attrib_slot, 1.0f, 1.0f, 1.0f, 1.0f);
+		if (color_array_was_enabled) {
+			glEnableVertexAttribArray(RS::ARRAY_COLOR);
+		}
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_draw_surface_instances: particles 3d draw");
+		return;
+	}
 
 	if (!is_multimesh && p_instances == 1) {
 		if (world_xform_loc != -1) {

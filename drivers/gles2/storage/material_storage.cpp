@@ -1570,7 +1570,7 @@ MaterialStorage::MaterialStorage() {
 		ShaderCompiler::DefaultIdentifierActions actions;
 
 		actions.renames["COLOR"] = "out_color";
-		actions.renames["VELOCITY"] = "out_velocity_flags.xyz";
+		actions.renames["VELOCITY"] = "out_velocity_active.xyz";
 		actions.renames["ACTIVE"] = "particle_active";
 		actions.renames["RESTART"] = "restart";
 		actions.renames["CUSTOM"] = "out_custom";

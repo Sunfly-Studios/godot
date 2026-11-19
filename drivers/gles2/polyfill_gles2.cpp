@@ -43,7 +43,25 @@ PFNGLGENVERTEXARRAYSPROC Polyfill::genVertexArrays = nullptr;
 PFNGLDELETEVERTEXARRAYSPROC Polyfill::deleteVertexArrays = nullptr;
 
 #if !defined(WEB_ENABLED)
+PFNGLMAPBUFFERPROC Polyfill::mapBuffer = nullptr;
 PFNGLUNMAPBUFFERPROC Polyfill::unmapBuffer = nullptr;
+
+void *Polyfill::map_buffer(GLenum p_target, GLenum p_access) {
+	if (!mapBuffer) {
+		return nullptr;
+	}
+
+	GLenum access = p_access;
+	if (p_access == 0x0001) { // GL_MAP_READ_BIT_OES
+		access = 0x88B8; // GL_READ_ONLY
+	} else if (p_access == 0x0002) { // GL_MAP_WRITE_BIT_OES
+		access = 0x88B9; // GL_WRITE_ONLY
+	} else if (p_access == (0x0001 | 0x0002)) { // GL_MAP_READ_BIT_OES | GL_MAP_WRITE_BIT_OES
+		access = 0x88BA; // GL_READ_WRITE
+	}
+
+	return mapBuffer(p_target, access);
+}
 #endif
 
 Polyfill::Polyfill() {
@@ -92,6 +110,13 @@ Polyfill::Polyfill() {
 		transformFeedbackVaryings = glTransformFeedbackVaryings;
 	} else if (glTransformFeedbackVaryingsEXT != nullptr) {
 		transformFeedbackVaryings = (PFNGLTRANSFORMFEEDBACKVARYINGSPROC)glTransformFeedbackVaryingsEXT;
+	}
+
+	// MapBuffer
+	if (glMapBuffer != nullptr) {
+		mapBuffer = glMapBuffer;
+	} else if (glMapBufferOES != nullptr) {
+		mapBuffer = (PFNGLMAPBUFFERPROC)glMapBufferOES;
 	}
 
 	// UnmapBuffer
