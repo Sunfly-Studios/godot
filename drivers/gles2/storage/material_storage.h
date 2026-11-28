@@ -573,6 +573,8 @@ public:
 	virtual void global_shader_parameters_instance_update(RID p_instance, int p_index, const Variant &p_value, int p_flags_count = 0) override;
 
 	GLuint global_shader_parameters_get_uniform_buffer() const;
+	_FORCE_INLINE_ const GlobalShaderUniforms::Value *global_shader_parameters_get_buffer_values() const { return global_shader_uniforms.buffer_values; }
+	_FORCE_INLINE_ uint32_t global_shader_parameters_get_buffer_size() const { return global_shader_uniforms.buffer_size; }
 
 	/* SHADER API */
 

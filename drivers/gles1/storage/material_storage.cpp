@@ -339,18 +339,84 @@ void MaterialData::update_uniform_buffer(const HashMap<StringName, ShaderLanguag
 }
 
 MaterialData::~MaterialData() {
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	if (!material_storage) {
+		return;
+	}
 
+	if (global_buffer_E) {
+		material_storage->global_shader_uniforms.materials_using_buffer.erase(global_buffer_E);
+		global_buffer_E = nullptr;
+	}
+
+	if (global_texture_E) {
+		for (const KeyValue<StringName, uint64_t> &E : used_global_textures) {
+			GlobalShaderUniforms::Variable *v = material_storage->global_shader_uniforms.variables.getptr(E.key);
+			if (v) {
+				v->texture_materials.erase(self);
+			}
+		}
+		material_storage->global_shader_uniforms.materials_using_texture.erase(global_texture_E);
+		global_texture_E = nullptr;
+	}
 }
 
 void MaterialData::update_textures(const HashMap<StringName, Variant> &p_parameters, const HashMap<StringName, HashMap<int, RID>> &p_default_textures, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, RID *p_textures, bool p_is_3d_shader_type) {
 	TextureStorage *texture_storage = TextureStorage::get_singleton();
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+
+	bool uses_global_textures = false;
+	global_textures_pass++;
 
 	int k = 0;
 	for (int i = 0; i < p_texture_uniforms.size(); i++) {
 		const StringName &uniform_name = p_texture_uniforms[i].name;
-		HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(uniform_name);
-
 		int array_size = p_texture_uniforms[i].array_size > 0 ? p_texture_uniforms[i].array_size : 1;
+
+		if (p_texture_uniforms[i].global) {
+			uses_global_textures = true;
+
+			GLES1::DefaultGLTexture default_tex = GLES1::DEFAULT_GL_TEXTURE_WHITE;
+			if (p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_DEFAULT_BLACK) {
+				default_tex = GLES1::DEFAULT_GL_TEXTURE_BLACK;
+			} else if (p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_DEFAULT_TRANSPARENT) {
+				default_tex = GLES1::DEFAULT_GL_TEXTURE_TRANSPARENT;
+			} else if (p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_NORMAL_ROUGHNESS_TEXTURE || p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_NORMAL) {
+				default_tex = GLES1::DEFAULT_GL_TEXTURE_NORMAL;
+			} else if (p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_ANISOTROPY) {
+				default_tex = GLES1::DEFAULT_GL_TEXTURE_ANISO;
+			}
+			RID gl_texture = texture_storage->texture_gl_get_default(default_tex);
+
+			GlobalShaderUniforms::Variable *v = material_storage->global_shader_uniforms.variables.getptr(uniform_name);
+			if (v) {
+				if (v->buffer_index >= 0) {
+					WARN_PRINT("Shader uses global parameter texture '" + String(uniform_name) + "', but it changed type and is no longer a texture!.");
+				} else {
+					HashMap<StringName, uint64_t>::Iterator E = used_global_textures.find(uniform_name);
+					if (!E) {
+						E = used_global_textures.insert(uniform_name, global_textures_pass);
+						v->texture_materials.insert(self);
+					} else {
+						E->value = global_textures_pass;
+					}
+
+					RID requested = v->override.get_type() != Variant::NIL ? v->override : v->value;
+					if (requested.is_valid() && texture_storage->owns_texture(requested)) {
+						gl_texture = requested;
+					}
+				}
+			} else {
+				WARN_PRINT("Shader uses global parameter texture '" + String(uniform_name) + "', but it was removed at some point. Material will not display correctly.");
+			}
+
+			for (int j = 0; j < array_size; j++) {
+				p_textures[k++] = gl_texture;
+			}
+			continue;
+		}
+
+		HashMap<StringName, Variant>::ConstIterator V = p_parameters.find(uniform_name);
 
 		// Handle Texture Arrays natively
 		if (V && V->value.get_type() == Variant::ARRAY) {
@@ -409,6 +475,34 @@ void MaterialData::update_textures(const HashMap<StringName, Variant> &p_paramet
 			}
 		}
 	}
+
+	{
+		List<StringName> to_delete;
+		for (KeyValue<StringName, uint64_t> &E : used_global_textures) {
+			if (E.value != global_textures_pass) {
+				to_delete.push_back(E.key);
+
+				GlobalShaderUniforms::Variable *v = material_storage->global_shader_uniforms.variables.getptr(E.key);
+				if (v) {
+					v->texture_materials.erase(self);
+				}
+			}
+		}
+
+		while (to_delete.front()) {
+			used_global_textures.erase(to_delete.front()->get());
+			to_delete.pop_front();
+		}
+
+		if (uses_global_textures != (global_texture_E != nullptr)) {
+			if (uses_global_textures) {
+				global_texture_E = material_storage->global_shader_uniforms.materials_using_texture.push_back(self);
+			} else {
+				material_storage->global_shader_uniforms.materials_using_texture.erase(global_texture_E);
+				global_texture_E = nullptr;
+			}
+		}
+	}
 }
 
 void MaterialData::update_parameters_internal(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty, const HashMap<StringName, ShaderLanguage::ShaderNode::Uniform> &p_uniforms, const uint32_t *p_uniform_offsets, const Vector<ShaderCompiler::GeneratedCode::Texture> &p_texture_uniforms, const HashMap<StringName, HashMap<int, RID>> &p_default_texture_params, uint32_t p_ubo_size, bool p_is_3d_shader_type) {
@@ -453,21 +547,30 @@ MaterialStorage::MaterialStorage() {
 
 	static_assert(sizeof(GlobalShaderUniforms::Value) == 16);
 
-	global_shader_uniforms.buffer_size = MAX(4096, (int)GLOBAL_GET("rendering/limits/global_shader_variables/buffer_size"));
-	if (global_shader_uniforms.buffer_size > uint32_t(Config::get_singleton()->max_uniform_buffer_size)) {
-		if (Config::get_singleton()->max_uniform_buffer_size > 0) {
-			global_shader_uniforms.buffer_size = uint32_t(Config::get_singleton()->max_uniform_buffer_size);
-			WARN_PRINT("Project setting \"rendering/limits/global_shader_variables/buffer_size\" exceeds maximum uniform buffer size of: " + itos(Config::get_singleton()->max_uniform_buffer_size));
-		} else {
-			global_shader_uniforms.buffer_size = 0;
-		}
+global_shader_uniforms.buffer_size = MAX(16, (int)GLOBAL_GET("rendering/limits/global_shader_variables/buffer_size"));
+	if (Config::get_singleton()->max_uniform_buffer_size > 0 && global_shader_uniforms.buffer_size * sizeof(GlobalShaderUniforms::Value) > uint32_t(Config::get_singleton()->max_uniform_buffer_size)) {
+		global_shader_uniforms.buffer_size = uint32_t(Config::get_singleton()->max_uniform_buffer_size) / sizeof(GlobalShaderUniforms::Value);
 	}
 
 	global_shader_uniforms.buffer_values = memnew_arr(GlobalShaderUniforms::Value, global_shader_uniforms.buffer_size);
+	ERR_FAIL_NULL(global_shader_uniforms.buffer_values);
 	memset(global_shader_uniforms.buffer_values, 0, sizeof(GlobalShaderUniforms::Value) * global_shader_uniforms.buffer_size);
 	global_shader_uniforms.buffer_usage = memnew_arr(GlobalShaderUniforms::ValueUsage, global_shader_uniforms.buffer_size);
-	global_shader_uniforms.buffer_dirty_regions = memnew_arr(bool, global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE);
-	memset(global_shader_uniforms.buffer_dirty_regions, 0, sizeof(bool) * global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE);
+	if (unlikely(!global_shader_uniforms.buffer_usage)) {
+		memdelete_arr(global_shader_uniforms.buffer_values);
+		global_shader_uniforms.buffer_values = nullptr;
+		ERR_FAIL_MSG("Out of memory in initialisation of MaterialStorage");
+	}
+	uint32_t dirty_region_count = 1 + (global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE);
+	global_shader_uniforms.buffer_dirty_regions = memnew_arr(bool, dirty_region_count);
+	if (unlikely(!global_shader_uniforms.buffer_dirty_regions)) {
+		memdelete_arr(global_shader_uniforms.buffer_values);
+		memdelete_arr(global_shader_uniforms.buffer_usage);
+		global_shader_uniforms.buffer_values = nullptr;
+		global_shader_uniforms.buffer_usage = nullptr;
+		ERR_FAIL_MSG("Out of memory in initialisation of MaterialStorage");
+	}
+	memset(global_shader_uniforms.buffer_dirty_regions, 0, sizeof(bool) * dirty_region_count);
 
 	{
 		// Setup CanvasItem compiler
@@ -862,51 +965,472 @@ MaterialStorage::~MaterialStorage() {
 /* GLOBAL SHADER UNIFORM API */
 
 int32_t MaterialStorage::_global_shader_uniform_allocate(uint32_t p_elements) {
+	int32_t idx = 0;
+	while (idx + p_elements <= global_shader_uniforms.buffer_size) {
+		if (global_shader_uniforms.buffer_usage[idx].elements == 0) {
+			bool valid = true;
+			for (uint32_t i = 1; i < p_elements; i++) {
+				if (global_shader_uniforms.buffer_usage[idx + i].elements > 0) {
+					valid = false;
+					idx += i + global_shader_uniforms.buffer_usage[idx + i].elements;
+					break;
+				}
+			}
+
+			if (!valid) {
+				continue;
+			}
+
+			return idx;
+		} else {
+			idx += global_shader_uniforms.buffer_usage[idx].elements;
+		}
+	}
+
 	return -1;
 }
 
 void MaterialStorage::_global_shader_uniform_store_in_buffer(int32_t p_index, RS::GlobalShaderParameterType p_type, const Variant &p_value) {
+	switch (p_type) {
+		case RS::GLOBAL_VAR_TYPE_BOOL: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			bool b = p_value;
+			bv.x = b ? 1.0 : 0.0;
+			bv.y = 0.0;
+			bv.z = 0.0;
+			bv.w = 0.0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_BVEC2: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			uint32_t bvec = p_value;
+			bv.x = (bvec & 1) ? 1.0 : 0.0;
+			bv.y = (bvec & 2) ? 1.0 : 0.0;
+			bv.z = 0.0;
+			bv.w = 0.0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_BVEC3: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			uint32_t bvec = p_value;
+			bv.x = (bvec & 1) ? 1.0 : 0.0;
+			bv.y = (bvec & 2) ? 1.0 : 0.0;
+			bv.z = (bvec & 4) ? 1.0 : 0.0;
+			bv.w = 0.0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_BVEC4: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			uint32_t bvec = p_value;
+			bv.x = (bvec & 1) ? 1.0 : 0.0;
+			bv.y = (bvec & 2) ? 1.0 : 0.0;
+			bv.z = (bvec & 4) ? 1.0 : 0.0;
+			bv.w = (bvec & 8) ? 1.0 : 0.0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_INT: {
+			GlobalShaderUniforms::ValueInt bv;
+			int32_t v = p_value;
+			bv.x = v;
+			bv.y = 0;
+			bv.z = 0;
+			bv.w = 0;
+			unaligned_write<GlobalShaderUniforms::ValueInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_IVEC2: {
+			GlobalShaderUniforms::ValueInt bv;
+			Vector2i v = convert_to_vector<Vector2i>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = 0;
+			bv.w = 0;
+			unaligned_write<GlobalShaderUniforms::ValueInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_IVEC3: {
+			GlobalShaderUniforms::ValueInt bv;
+			Vector3i v = convert_to_vector<Vector3i>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = v.z;
+			bv.w = 0;
+			unaligned_write<GlobalShaderUniforms::ValueInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_IVEC4: {
+			GlobalShaderUniforms::ValueInt bv;
+			Vector4i v = convert_to_vector<Vector4i>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = v.z;
+			bv.w = v.w;
+			unaligned_write<GlobalShaderUniforms::ValueInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_RECT2I: {
+			GlobalShaderUniforms::ValueInt bv;
+			Rect2i v = p_value;
+			bv.x = v.position.x;
+			bv.y = v.position.y;
+			bv.z = v.size.x;
+			bv.w = v.size.y;
+			unaligned_write<GlobalShaderUniforms::ValueInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_UINT: {
+			GlobalShaderUniforms::ValueUInt bv;
+			uint32_t v = p_value;
+			bv.x = v;
+			bv.y = 0;
+			bv.z = 0;
+			bv.w = 0;
+			unaligned_write<GlobalShaderUniforms::ValueUInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_UVEC2: {
+			GlobalShaderUniforms::ValueUInt bv;
+			Vector2i v = convert_to_vector<Vector2i>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = 0;
+			bv.w = 0;
+			unaligned_write<GlobalShaderUniforms::ValueUInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_UVEC3: {
+			GlobalShaderUniforms::ValueUInt bv;
+			Vector3i v = convert_to_vector<Vector3i>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = v.z;
+			bv.w = 0;
+			unaligned_write<GlobalShaderUniforms::ValueUInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_UVEC4: {
+			GlobalShaderUniforms::ValueUInt bv;
+			Vector4i v = convert_to_vector<Vector4i>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = v.z;
+			bv.w = v.w;
+			unaligned_write<GlobalShaderUniforms::ValueUInt>(&global_shader_uniforms.buffer_values[p_index], bv);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_FLOAT: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			float v = p_value;
+			bv.x = v;
+			bv.y = 0;
+			bv.z = 0;
+			bv.w = 0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_VEC2: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			Vector2 v = convert_to_vector<Vector2>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = 0;
+			bv.w = 0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_VEC3: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			Vector3 v = convert_to_vector<Vector3>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = v.z;
+			bv.w = 0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_VEC4: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			Vector4 v = convert_to_vector<Vector4>(p_value);
+			bv.x = v.x;
+			bv.y = v.y;
+			bv.z = v.z;
+			bv.w = v.w;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_COLOR: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			Color v = p_value;
+			bv.x = v.r;
+			bv.y = v.g;
+			bv.z = v.b;
+			bv.w = v.a;
 
+			GlobalShaderUniforms::Value &bv_linear = global_shader_uniforms.buffer_values[p_index + 1];
+			bv_linear.x = v.r;
+			bv_linear.y = v.g;
+			bv_linear.z = v.b;
+			bv_linear.w = v.a;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_RECT2: {
+			GlobalShaderUniforms::Value &bv = global_shader_uniforms.buffer_values[p_index];
+			Rect2 v = p_value;
+			bv.x = v.position.x;
+			bv.y = v.position.y;
+			bv.z = v.size.x;
+			bv.w = v.size.y;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_MAT2: {
+			GlobalShaderUniforms::Value *bv = &global_shader_uniforms.buffer_values[p_index];
+			Vector<float> m2 = p_value;
+			if (m2.size() < 4) {
+				m2.resize(4);
+			}
+			bv[0].x = m2[0];
+			bv[0].y = m2[1];
+			bv[0].z = 0;
+			bv[0].w = 0;
+
+			bv[1].x = m2[2];
+			bv[1].y = m2[3];
+			bv[1].z = 0;
+			bv[1].w = 0;
+		} break;
+		case RS::GLOBAL_VAR_TYPE_MAT3: {
+			GlobalShaderUniforms::Value *bv = &global_shader_uniforms.buffer_values[p_index];
+			Basis v = p_value;
+			convert_item_std140<Basis>(v, &bv->x);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_MAT4: {
+			GlobalShaderUniforms::Value *bv = &global_shader_uniforms.buffer_values[p_index];
+			Projection m = p_value;
+			convert_item_std140<Projection>(m, &bv->x);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_TRANSFORM_2D: {
+			GlobalShaderUniforms::Value *bv = &global_shader_uniforms.buffer_values[p_index];
+			Transform2D v = p_value;
+			convert_item_std140<Transform2D>(v, &bv->x);
+		} break;
+		case RS::GLOBAL_VAR_TYPE_TRANSFORM: {
+			GlobalShaderUniforms::Value *bv = &global_shader_uniforms.buffer_values[p_index];
+			Transform3D v = p_value;
+			convert_item_std140<Transform3D>(v, &bv->x);
+		} break;
+		default: {
+			ERR_FAIL();
+		}
+	}
 }
 
 void MaterialStorage::_global_shader_uniform_mark_buffer_dirty(int32_t p_index, int32_t p_elements) {
+	int32_t prev_chunk = -1;
 
+	for (int32_t i = 0; i < p_elements; i++) {
+		int32_t chunk = (p_index + i) / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE;
+		if (chunk != prev_chunk) {
+			if (!global_shader_uniforms.buffer_dirty_regions[chunk]) {
+				global_shader_uniforms.buffer_dirty_regions[chunk] = true;
+				global_shader_uniforms.buffer_dirty_region_count++;
+			}
+		}
+
+		prev_chunk = chunk;
+	}
 }
 
 void MaterialStorage::global_shader_parameter_add(const StringName &p_name, RS::GlobalShaderParameterType p_type, const Variant &p_value) {
+	ERR_FAIL_COND(global_shader_uniforms.variables.has(p_name));
+	GlobalShaderUniforms::Variable gv;
+	gv.type = p_type;
+	gv.value = p_value;
+	gv.buffer_index = -1;
 
+	if (p_type >= RS::GLOBAL_VAR_TYPE_SAMPLER2D) {
+		global_shader_uniforms.must_update_texture_materials = true;
+	} else {
+		gv.buffer_elements = 1;
+		if (p_type == RS::GLOBAL_VAR_TYPE_COLOR || p_type == RS::GLOBAL_VAR_TYPE_MAT2) {
+			gv.buffer_elements = 2;
+		}
+		if (p_type == RS::GLOBAL_VAR_TYPE_MAT3 || p_type == RS::GLOBAL_VAR_TYPE_TRANSFORM_2D) {
+			gv.buffer_elements = 3;
+		}
+		if (p_type == RS::GLOBAL_VAR_TYPE_MAT4 || p_type == RS::GLOBAL_VAR_TYPE_TRANSFORM) {
+			gv.buffer_elements = 4;
+		}
+
+		gv.buffer_index = _global_shader_uniform_allocate(gv.buffer_elements);
+		ERR_FAIL_COND_MSG(gv.buffer_index < 0, vformat("Failed allocating global variable '%s' out of buffer memory. Consider increasing rendering/limits/global_shader_variables/buffer_size in the Project Settings. Maximum items supported by this hardware is: %d.", String(p_name), global_shader_uniforms.buffer_size));
+		global_shader_uniforms.buffer_usage[gv.buffer_index].elements = gv.buffer_elements;
+		_global_shader_uniform_store_in_buffer(gv.buffer_index, gv.type, gv.value);
+		_global_shader_uniform_mark_buffer_dirty(gv.buffer_index, gv.buffer_elements);
+
+		global_shader_uniforms.must_update_buffer_materials = true;
+	}
+
+	global_shader_uniforms.variables[p_name] = gv;
 }
 
 void MaterialStorage::global_shader_parameter_remove(const StringName &p_name) {
+	if (!global_shader_uniforms.variables.has(p_name)) {
+		return;
+	}
+	GlobalShaderUniforms::Variable &gv = global_shader_uniforms.variables[p_name];
 
+	if (gv.buffer_index >= 0) {
+		global_shader_uniforms.buffer_usage[gv.buffer_index].elements = 0;
+		global_shader_uniforms.must_update_buffer_materials = true;
+	} else {
+		global_shader_uniforms.must_update_texture_materials = true;
+	}
+
+	global_shader_uniforms.variables.erase(p_name);
 }
 
 Vector<StringName> MaterialStorage::global_shader_parameter_get_list() const {
-    return Vector<StringName>();
+	if (!Engine::get_singleton()->is_editor_hint()) {
+		ERR_FAIL_V_MSG(Vector<StringName>(), "This function should never be used outside the editor, it can severely damage performance.");
+	}
+
+	Vector<StringName> names;
+	for (const KeyValue<StringName, GlobalShaderUniforms::Variable> &E : global_shader_uniforms.variables) {
+		names.push_back(E.key);
+	}
+	names.sort_custom<StringName::AlphCompare>();
+	return names;
 }
 
 void MaterialStorage::global_shader_parameter_set(const StringName &p_name, const Variant &p_value) {
-
+	ERR_FAIL_COND(!global_shader_uniforms.variables.has(p_name));
+	GlobalShaderUniforms::Variable &gv = global_shader_uniforms.variables[p_name];
+	gv.value = p_value;
+	if (gv.override.get_type() == Variant::NIL) {
+		if (gv.buffer_index >= 0) {
+			_global_shader_uniform_store_in_buffer(gv.buffer_index, gv.type, gv.value);
+			_global_shader_uniform_mark_buffer_dirty(gv.buffer_index, gv.buffer_elements);
+		} else {
+			MaterialStorage *material_storage = MaterialStorage::get_singleton();
+			for (const RID &E : gv.texture_materials) {
+				Material *material = material_storage->get_material(E);
+				ERR_CONTINUE(!material);
+				material_storage->_material_queue_update(material, false, true);
+			}
+		}
+	}
 }
 
 void MaterialStorage::global_shader_parameter_set_override(const StringName &p_name, const Variant &p_value) {
+	if (!global_shader_uniforms.variables.has(p_name)) {
+		return;
+	}
 
+	ERR_FAIL_COND(p_value.get_type() == Variant::OBJECT);
+
+	GlobalShaderUniforms::Variable &gv = global_shader_uniforms.variables[p_name];
+
+	gv.override = p_value;
+
+	if (gv.buffer_index >= 0) {
+		if (gv.override.get_type() == Variant::NIL) {
+			_global_shader_uniform_store_in_buffer(gv.buffer_index, gv.type, gv.value);
+		} else {
+			_global_shader_uniform_store_in_buffer(gv.buffer_index, gv.type, gv.override);
+		}
+
+		_global_shader_uniform_mark_buffer_dirty(gv.buffer_index, gv.buffer_elements);
+	} else {
+		MaterialStorage *material_storage = MaterialStorage::get_singleton();
+		for (const RID &E : gv.texture_materials) {
+			Material *material = material_storage->get_material(E);
+			ERR_CONTINUE(!material);
+			material_storage->_material_queue_update(material, false, true);
+		}
+	}
 }
 
 Variant MaterialStorage::global_shader_parameter_get(const StringName &p_name) const {
-    return Variant();
+	if (!Engine::get_singleton()->is_editor_hint()) {
+		ERR_FAIL_V_MSG(Variant(), "This function should never be used outside the editor, it can severely damage performance.");
+	}
+
+	if (!global_shader_uniforms.variables.has(p_name)) {
+		return Variant();
+	}
+
+	return global_shader_uniforms.variables[p_name].value;
 }
 
 RS::GlobalShaderParameterType MaterialStorage::global_shader_parameter_get_type_internal(const StringName &p_name) const {
-    return RS::GLOBAL_VAR_TYPE_MAX;
+	if (!global_shader_uniforms.variables.has(p_name)) {
+		return RS::GLOBAL_VAR_TYPE_MAX;
+	}
+
+	return global_shader_uniforms.variables[p_name].type;
 }
 
 RS::GlobalShaderParameterType MaterialStorage::global_shader_parameter_get_type(const StringName &p_name) const {
-    return RS::GLOBAL_VAR_TYPE_MAX;
+	if (!Engine::get_singleton()->is_editor_hint()) {
+		ERR_FAIL_V_MSG(RS::GLOBAL_VAR_TYPE_MAX, "This function should never be used outside the editor, it can severely damage performance.");
+	}
+
+	return global_shader_parameter_get_type_internal(p_name);
 }
 
 void MaterialStorage::global_shader_parameters_load_settings(bool p_load_textures) {
+	List<PropertyInfo> settings;
+	ProjectSettings::get_singleton()->get_property_list(&settings);
 
+	for (const PropertyInfo &E : settings) {
+		if (E.name.begins_with("shader_globals/")) {
+			StringName name = E.name.get_slice("/", 1);
+			Dictionary d = GLOBAL_GET(E.name);
+
+			ERR_CONTINUE(!d.has("type"));
+			ERR_CONTINUE(!d.has("value"));
+
+			String type = d["type"];
+
+			static const char *global_var_type_names[RS::GLOBAL_VAR_TYPE_MAX] = {
+				"bool",
+				"bvec2",
+				"bvec3",
+				"bvec4",
+				"int",
+				"ivec2",
+				"ivec3",
+				"ivec4",
+				"rect2i",
+				"uint",
+				"uvec2",
+				"uvec3",
+				"uvec4",
+				"float",
+				"vec2",
+				"vec3",
+				"vec4",
+				"color",
+				"rect2",
+				"mat2",
+				"mat3",
+				"mat4",
+				"transform_2d",
+				"transform",
+				"sampler2D",
+				"sampler2DArray",
+				"sampler3D",
+				"samplerCube",
+				"samplerExternalOES"
+			};
+
+			RS::GlobalShaderParameterType gvtype = RS::GLOBAL_VAR_TYPE_MAX;
+
+			for (int i = 0; i < RS::GLOBAL_VAR_TYPE_MAX; i++) {
+				if (global_var_type_names[i] == type) {
+					gvtype = RS::GlobalShaderParameterType(i);
+					break;
+				}
+			}
+
+			ERR_CONTINUE(gvtype == RS::GLOBAL_VAR_TYPE_MAX);
+
+			Variant value = d["value"];
+
+			if (gvtype >= RS::GLOBAL_VAR_TYPE_SAMPLER2D) {
+				String path = value;
+				if (!p_load_textures || path.is_empty()) {
+					value = RID();
+				} else {
+					Ref<Resource> resource = ResourceLoader::load(path);
+					value = resource;
+				}
+			}
+
+			if (global_shader_uniforms.variables.has(name)) {
+				global_shader_parameter_set(name, value);
+			} else {
+				global_shader_parameter_add(name, gvtype, value);
+			}
+		}
+	}
 }
 
 void MaterialStorage::global_shader_parameters_clear() {
@@ -918,19 +1442,115 @@ GLuint MaterialStorage::global_shader_parameters_get_uniform_buffer() const {
 }
 
 int32_t MaterialStorage::global_shader_parameters_instance_allocate(RID p_instance) {
-	return -1;
+	ERR_FAIL_COND_V(global_shader_uniforms.instance_buffer_pos.has(p_instance), -1);
+	int32_t pos = _global_shader_uniform_allocate(ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES);
+	global_shader_uniforms.instance_buffer_pos[p_instance] = pos;
+	ERR_FAIL_COND_V_MSG(pos < 0, -1, vformat("Too many instances using shader instance variables. Consider increasing rendering/limits/global_shader_variables/buffer_size in the Project Settings. Maximum items supported by this hardware is: %d.", global_shader_uniforms.buffer_size));
+	global_shader_uniforms.buffer_usage[pos].elements = ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES;
+	return pos;
 }
 
 void MaterialStorage::global_shader_parameters_instance_free(RID p_instance) {
-
+	ERR_FAIL_COND(!global_shader_uniforms.instance_buffer_pos.has(p_instance));
+	int32_t pos = global_shader_uniforms.instance_buffer_pos[p_instance];
+	if (pos >= 0) {
+		global_shader_uniforms.buffer_usage[pos].elements = 0;
+	}
+	global_shader_uniforms.instance_buffer_pos.erase(p_instance);
 }
 
 void MaterialStorage::global_shader_parameters_instance_update(RID p_instance, int p_index, const Variant &p_value, int p_flags_count) {
+	if (!global_shader_uniforms.instance_buffer_pos.has(p_instance)) {
+		return;
+	}
+	int32_t pos = global_shader_uniforms.instance_buffer_pos[p_instance];
 
+	if (pos < 0) {
+		return;
+	}
+	ERR_FAIL_INDEX(p_index, ShaderLanguage::MAX_INSTANCE_UNIFORM_INDICES);
+
+	Variant::Type value_type = p_value.get_type();
+	ERR_FAIL_COND_MSG(value_type > Variant::COLOR, "Unsupported variant type for instance parameter: " + Variant::get_type_name(value_type));
+
+	static const RS::GlobalShaderParameterType gvtype_from_value[Variant::COLOR + 1] = {
+		RS::GLOBAL_VAR_TYPE_MAX, //nil
+		RS::GLOBAL_VAR_TYPE_BOOL, //bool
+		RS::GLOBAL_VAR_TYPE_INT, //int
+		RS::GLOBAL_VAR_TYPE_FLOAT, //float
+		RS::GLOBAL_VAR_TYPE_MAX, //string
+		RS::GLOBAL_VAR_TYPE_VEC2, //vec2
+		RS::GLOBAL_VAR_TYPE_IVEC2, //vec2i
+		RS::GLOBAL_VAR_TYPE_RECT2, //rect2
+		RS::GLOBAL_VAR_TYPE_RECT2I, //rect2i
+		RS::GLOBAL_VAR_TYPE_VEC3, //vec3
+		RS::GLOBAL_VAR_TYPE_IVEC3, //vec3i
+		RS::GLOBAL_VAR_TYPE_MAX, //xform2d not supported here
+		RS::GLOBAL_VAR_TYPE_VEC4, //vec4
+		RS::GLOBAL_VAR_TYPE_IVEC4, //vec4i
+		RS::GLOBAL_VAR_TYPE_VEC4, //plane
+		RS::GLOBAL_VAR_TYPE_VEC4, //quat
+		RS::GLOBAL_VAR_TYPE_MAX, //aabb not supported here
+		RS::GLOBAL_VAR_TYPE_MAX, //basis not supported here
+		RS::GLOBAL_VAR_TYPE_MAX, //xform not supported here
+		RS::GLOBAL_VAR_TYPE_MAX, //projection not supported here
+		RS::GLOBAL_VAR_TYPE_VEC4 //color (stored as single vec4 slot)
+	};
+
+	RS::GlobalShaderParameterType gvtype = RS::GLOBAL_VAR_TYPE_MAX;
+	if (value_type == Variant::INT && p_flags_count > 0) {
+		switch (p_flags_count) {
+			case 1:
+				gvtype = RS::GLOBAL_VAR_TYPE_BVEC2;
+				break;
+			case 2:
+				gvtype = RS::GLOBAL_VAR_TYPE_BVEC3;
+				break;
+			case 3:
+				gvtype = RS::GLOBAL_VAR_TYPE_BVEC4;
+				break;
+		}
+	} else {
+		gvtype = gvtype_from_value[value_type];
+	}
+
+	ERR_FAIL_COND_MSG(gvtype == RS::GLOBAL_VAR_TYPE_MAX, "Unsupported variant type for instance parameter: " + Variant::get_type_name(value_type));
+
+	pos += p_index;
+
+	_global_shader_uniform_store_in_buffer(pos, gvtype, p_value);
+	_global_shader_uniform_mark_buffer_dirty(pos, 1);
 }
 
 void MaterialStorage::_update_global_shader_uniforms() {
+	MaterialStorage *material_storage = MaterialStorage::get_singleton();
+	if (global_shader_uniforms.buffer_dirty_region_count > 0) {
+		uint32_t total_regions = 1 + (global_shader_uniforms.buffer_size / GlobalShaderUniforms::BUFFER_DIRTY_REGION_SIZE);
+		memset(global_shader_uniforms.buffer_dirty_regions, 0, sizeof(bool) * total_regions);
+		global_shader_uniforms.buffer_dirty_region_count = 0;
+	}
 
+	if (global_shader_uniforms.must_update_buffer_materials) {
+		for (const RID &E : global_shader_uniforms.materials_using_buffer) {
+			Material *material = material_storage->get_material(E);
+			ERR_CONTINUE(!material);
+
+			material_storage->_material_queue_update(material, true, false);
+		}
+
+		global_shader_uniforms.must_update_buffer_materials = false;
+	}
+
+	if (global_shader_uniforms.must_update_texture_materials) {
+		for (const RID &E : global_shader_uniforms.materials_using_texture) {
+			Material *material = material_storage->get_material(E);
+			ERR_CONTINUE(!material);
+
+			material_storage->_material_queue_update(material, false, true);
+		}
+
+		global_shader_uniforms.must_update_texture_materials = false;
+	}
 }
 
 /* SHADER API */
