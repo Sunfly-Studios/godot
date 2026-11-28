@@ -119,6 +119,7 @@ struct BatcherAPISceneGLES1 {
 	using MultiMesh = GLES1::MultiMesh;
 
 	static constexpr bool FORCE_BAKE_MODULATE = true;
+	static constexpr bool MPI_SUPPORTS_PER_INSTANCE_COLORS = false;
 };
 
 class RasterizerSceneGLES1 : public RendererSceneRender, public RasterizerSceneBatcherCommon<BatcherAPISceneGLES1> {
@@ -906,17 +907,22 @@ private:
 	}
 
 	_FORCE_INLINE_ void _gl_set_light_chunk_state(int p_active_count) {
-		int max_lights = GLES1_CONFIG->max_lights;
+		const int max_lights = GLES1_CONFIG->max_lights;
+		const int limit = MIN(max_lights - 1, static_cast<int>(SceneState::MAX_CHUNK_LIGHTS));
+		const int clamped = CLAMP(p_active_count, 0, limit);
+		uint32_t mask = 0;
 		for (int i = 0; i < max_lights - 1; i++) {
-			if (i < p_active_count) {
+			if (i < clamped) {
 				glEnable(GL_LIGHT0 + i);
+				mask |= (1U << i);
 			} else {
 				glDisable(GL_LIGHT0 + i);
 			}
 		}
+		scene_state.active_light_enable_mask = mask;
 	}
 
-	_FORCE_INLINE_ void _gl_setup_common_light_params(int p_gl_light, const float p_pos_or_dir[4], const float p_color[3], float p_linear_attenuation, float p_spot_cutoff = 180.0f, float p_spot_exponent = 0.0f) {
+	_FORCE_INLINE_ void _gl_setup_common_light_params(int p_gl_light, const float p_pos_or_dir[4], const float p_color[3], float p_linear_attenuation, float p_quadratic_attenuation = 0.0f, float p_spot_cutoff = 180.0f, float p_spot_exponent = 0.0f) {
 		constexpr float light_amb[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		glLightfv(p_gl_light, GL_AMBIENT, light_amb);
 		glLightfv(p_gl_light, GL_POSITION, p_pos_or_dir);
@@ -927,7 +933,7 @@ private:
 
 		glLightf(p_gl_light, GL_CONSTANT_ATTENUATION, 1.0f);
 		glLightf(p_gl_light, GL_LINEAR_ATTENUATION, p_linear_attenuation);
-		glLightf(p_gl_light, GL_QUADRATIC_ATTENUATION, 0.0f);
+		glLightf(p_gl_light, GL_QUADRATIC_ATTENUATION, p_quadratic_attenuation);
 		glLightf(p_gl_light, GL_SPOT_CUTOFF, p_spot_cutoff);
 		glLightf(p_gl_light, GL_SPOT_EXPONENT, p_spot_exponent);
 	}
@@ -935,7 +941,7 @@ private:
 	_FORCE_INLINE_ void _gl_setup_directional_light(const DirectionalLightData &p_light, int p_light_idx) {
 		const int gl_light = GL_LIGHT0 + p_light_idx;
 		const float light_dir[4] = { p_light.direction[0], p_light.direction[1], p_light.direction[2], 0.0f };
-		_gl_setup_common_light_params(gl_light, light_dir, p_light.color, 0.0f);
+		_gl_setup_common_light_params(gl_light, light_dir, p_light.color, 0.0f, 0.0f);
 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_directional_light: setup directional light");
 	}
@@ -943,7 +949,9 @@ private:
 	_FORCE_INLINE_ void _gl_setup_omni_light(const LightData &p_light, int p_light_idx) {
 		const int gl_light = GL_LIGHT0 + p_light_idx;
 		const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
-		_gl_setup_common_light_params(gl_light, light_pos, p_light.color, p_light.attenuation * p_light.inv_radius);
+		const float lin_att = p_light.attenuation * p_light.inv_radius;
+		const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
+		_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att);
 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_omni_light: setup omni light");
 	}
@@ -955,7 +963,9 @@ private:
 		glLightfv(gl_light, GL_SPOT_DIRECTION, spot_dir);
 
 		const float cutoff = Math::rad_to_deg(Math::acos(p_light.cos_spot_angle));
-		_gl_setup_common_light_params(gl_light, light_pos, p_light.color, p_light.attenuation * p_light.inv_radius, cutoff, p_light.inv_spot_attenuation * 128.0f);
+		const float lin_att = p_light.attenuation * p_light.inv_radius;
+		const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
+		_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att, cutoff, p_light.inv_spot_attenuation * 128.0f);
 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_spot_light: setup spot light");
 	}
@@ -1280,6 +1290,9 @@ private:
 		if (p_light.type == RS::LIGHT_DIRECTIONAL) {
 			_gl_setup_directional_light(scene_state.directional_lights[p_light.index], p_slot_idx);
 			r_has_directional = true;
+			if (p_slot_idx >= 0 && p_slot_idx < static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)) {
+				scene_state.active_chunk_directional_mask |= (1U << p_slot_idx);
+			}
 		} else {
 			const LightData &ld = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_lights[p_light.index] : scene_state.spot_lights[p_light.index];
 			if (p_light.type == RS::LIGHT_OMNI) {
@@ -1288,6 +1301,10 @@ private:
 				_gl_setup_spot_light(ld, p_slot_idx);
 			}
 			const AABB l_aabb = _compute_positional_light_aabb(ld);
+			if (p_slot_idx >= 0 && p_slot_idx < static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)) {
+				scene_state.active_chunk_positional_mask |= (1U << p_slot_idx);
+				scene_state.active_chunk_light_bounds[p_slot_idx] = l_aabb;
+			}
 			if (!r_bounds_init) {
 				r_bounds = l_aabb;
 				r_bounds_init = true;
@@ -1302,6 +1319,59 @@ private:
 			return false;
 		}
 		return !scene_state.active_light_bounds.intersects(p_aabb);
+	}
+
+	_FORCE_INLINE_ uint32_t _compute_active_light_mask_for_aabb(const AABB &p_aabb) const {
+		if (!scene_state.is_additive_pass || scene_state.active_chunk_light_count == 0) {
+			return scene_state.active_light_enable_mask;
+		}
+		uint32_t desired_mask = scene_state.active_chunk_directional_mask;
+		uint32_t pos_mask = scene_state.active_chunk_positional_mask;
+		if (pos_mask != 0) {
+			if (!scene_state.has_active_light_bounds || scene_state.active_light_bounds.intersects(p_aabb)) {
+				for (uint32_t i = 0; i < scene_state.active_chunk_light_count; i++) {
+					const uint32_t bit = (1U << i);
+					if ((pos_mask & bit) && scene_state.active_chunk_light_bounds[i].intersects(p_aabb)) {
+						desired_mask |= bit;
+					}
+				}
+			}
+		}
+		return desired_mask;
+	}
+
+	_FORCE_INLINE_ void _set_active_light_enable_mask(uint32_t p_desired_mask) {
+		const uint32_t diff = scene_state.active_light_enable_mask ^ p_desired_mask;
+		if (diff == 0) {
+			return;
+		}
+		for (uint32_t i = 0; i < scene_state.active_chunk_light_count; i++) {
+			const uint32_t bit = (1U << i);
+			if (diff & bit) {
+				if (p_desired_mask & bit) {
+					glEnable(GL_LIGHT0 + i);
+				} else {
+					glDisable(GL_LIGHT0 + i);
+				}
+			}
+		}
+		scene_state.active_light_enable_mask = p_desired_mask;
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_set_active_light_enable_mask: diff toggle lights");
+	}
+
+	_FORCE_INLINE_ bool _apply_active_light_mask_for_aabb(const AABB &p_aabb) {
+		if (!scene_state.is_additive_pass || scene_state.active_chunk_light_count == 0) {
+			return true;
+		}
+		if (scene_state.active_chunk_positional_mask == 0) {
+			return true;
+		}
+		const uint32_t desired_mask = _compute_active_light_mask_for_aabb(p_aabb);
+		if (desired_mask == 0) {
+			return false;
+		}
+		_set_active_light_enable_mask(desired_mask);
+		return true;
 	}
 
 	_FORCE_INLINE_ void _record_draw_call_info(RenderingMethod::RenderInfo *r_rendering_info) {
@@ -1619,6 +1689,14 @@ private:
 		bool is_additive_pass = false;
 		bool has_active_light_bounds = false;
 		AABB active_light_bounds;
+
+		// Light chunks
+		static constexpr uint32_t MAX_CHUNK_LIGHTS = 32;
+		uint32_t active_chunk_light_count = 0;
+		uint32_t active_chunk_directional_mask = 0;
+		uint32_t active_chunk_positional_mask = 0;
+		uint32_t active_light_enable_mask = 0;
+		AABB active_chunk_light_bounds[MAX_CHUNK_LIGHTS];
 		bool immediate_surface_has_colors = false;
 
 		GLuint current_shadow_texture = 0;

@@ -176,6 +176,9 @@ uniform highp mat4 directional_shadow_matrix2;
 
 #if defined(USE_INSTANCING)
 uniform highp vec4 multimesh_palette[96];
+#if defined(COLOR_USED)
+uniform mediump vec4 multimesh_color_palette[32];
+#endif
 #endif
 
 uniform mat3 radiance_inverse_xform;
@@ -298,7 +301,8 @@ void main() {
 #if defined(COLOR_USED)
 	color_interp = color_attrib;
 #ifdef USE_INSTANCING
-	vec4 instance_color = instance_color_custom_data;
+	int mm_color_idx = int(instance_xform0.x + 0.5);
+	vec4 instance_color = instance_color_custom_data * multimesh_color_palette[mm_color_idx];
 	color_interp *= instance_color;
 #endif
 #endif

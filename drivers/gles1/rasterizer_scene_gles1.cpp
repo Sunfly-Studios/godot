@@ -3258,6 +3258,10 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		return _batch_render_mpi(p_material_data, p_primitive, p_batch, p_transparent);
 	}
 
+	if (!_apply_active_light_mask_for_aabb(p_batch.bounding_aabb)) {
+		return true;
+	}
+
 	const BatchType::BItemRef3D &first_ref = bdata.item_refs[p_batch.first_item_ref];
 	GeometryInstanceSurface *first_surf = static_cast<GeometryInstanceSurface *>(first_ref.surface);
 	if (!first_surf || !first_surf->owner) {
@@ -4022,7 +4026,19 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 		if (!surf || !surf->owner || ref.instance_count == 0) {
 			continue;
 		}
-		if (_is_aabb_culled_by_active_light(surf->owner->transformed_aabb)) {
+		if (scene_state.is_additive_pass && scene_state.active_chunk_positional_mask != 0) {
+			// Evaluate which lights in the active additive chunk intersect this instance's bounds.
+			const uint32_t desired_mask = _compute_active_light_mask_for_aabb(surf->owner->transformed_aabb);
+			if (desired_mask == 0) {
+				continue;
+			}
+			if (desired_mask != scene_state.active_light_enable_mask) {
+				// Flush any queued palette instances.
+				_batch_util_mpi_flush_chunk(chunk_count, primitive_gl, base_indices, is_strip, gl_ibo, p_batch.ibo_byte_offset);
+				_set_active_light_enable_mask(desired_mask);
+			}
+		} else if (_is_aabb_culled_by_active_light(surf->owner->transformed_aabb)) {
+			// Fallback to chunk-wide bounds culling.
 			continue;
 		}
 
@@ -4061,7 +4077,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 		return;
 	}
 
-	if (_is_aabb_culled_by_active_light(p_surface->owner->transformed_aabb)) {
+	if (!_apply_active_light_mask_for_aabb(p_surface->owner->transformed_aabb)) {
 		return;
 	}
 
@@ -4355,7 +4371,7 @@ void RasterizerSceneGLES1::_batch_util_draw_item_ref_instances(const BatchType::
 	if (!surf || !surf->owner || p_ref.instance_count == 0) {
 		return;
 	}
-	if (_is_aabb_culled_by_active_light(surf->owner->transformed_aabb)) {
+	if (!_apply_active_light_mask_for_aabb(surf->owner->transformed_aabb)) {
 		return;
 	}
 	const bool is_multimesh = (surf->owner->data->base_type == RS::INSTANCE_MULTIMESH);
@@ -6524,7 +6540,10 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 	int max_lights = GLES1_CONFIG->max_lights;
 	glDisable(GL_LIGHT0 + (max_lights - 1));
 
-	int chunk_capacity = max_lights - 1; // 0 to max_lights - 2 are available
+	int chunk_capacity = MIN(
+		max_lights - 1,
+		static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)
+	); // 0 to max_lights - 2 are available
 
 	// How big our array needs to be to fill all lights
 	int total_lights = (
@@ -6579,6 +6598,10 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 		for (int chunk_start = 0; chunk_start < total_lights; chunk_start += chunk_capacity) {
 			int chunk_count = MIN(chunk_capacity, total_lights - chunk_start);
 
+			// Capture the current chunk mask
+			scene_state.active_chunk_light_count = static_cast<uint32_t>(chunk_count);
+			scene_state.active_chunk_directional_mask = 0;
+			scene_state.active_chunk_positional_mask = 0;
 			_gl_set_light_chunk_state(chunk_count);
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_additive_light_passes: chunk boundary begin");
 
@@ -6600,6 +6623,11 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 			// and uses the VBO offsets calculated during the base pass.
 			_render_list_template<p_pass_mode>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 			scene_state.has_active_light_bounds = false;
+
+			// Reset current chunk
+			scene_state.active_chunk_light_count = 0;
+			scene_state.active_chunk_directional_mask = 0;
+			scene_state.active_chunk_positional_mask = 0;
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_additive_light_passes: chunk boundary end");
 		}
 	}
@@ -6661,7 +6689,10 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		return;
 	}
 
-	// Capture and fill the shadows
+	// Capture and fill the shadows and light chunks
+	scene_state.active_chunk_light_count = 1;
+	scene_state.active_chunk_directional_mask = 0;
+	scene_state.active_chunk_positional_mask = 0;
 	_gl_set_light_chunk_state(1); // Enable GL_LIGHT0 only
 	glMatrixMode(GL_MODELVIEW);
 	glLoadMatrixf(_gl_load_transform(p_render_data->inv_cam_transform));
@@ -6769,6 +6800,9 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 
 	// Clean up
 	scene_state.has_active_light_bounds = false;
+	scene_state.active_chunk_light_count = 0;
+	scene_state.active_chunk_directional_mask = 0;
+	scene_state.active_chunk_positional_mask = 0;
 	glMatrixMode(GL_MODELVIEW);
 
 	_gl_set_light_chunk_state(0);

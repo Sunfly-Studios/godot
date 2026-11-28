@@ -2898,8 +2898,7 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 	}
 
 	const uint64_t item_hash = batch_get_state_hash(p_surface);
-	const bool promote_to_instancing = _batch_util_promote_to_instancing(bdata.fvf, p_surface->flags);
-	const SceneShaderGLES2::ShaderVariant variant = _get_shader_variant(promote_to_instancing);
+	const SceneShaderGLES2::ShaderVariant variant = _get_shader_variant(false);
 	const uint64_t spec_constants = _get_pass_spec_constants();
 	const bool is_transparent = (
 		bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT ||
@@ -2921,22 +2920,13 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
 	const Transform3D owner_transform = p_surface->owner->transform;
 
-	if (promote_to_instancing) {
-		// Provide default values when we promote
-		// to instancing.
-		scene_state.instancing_attribs_dirty = true;
-		_gl_reset_instancing_attributes();
-		scene_state.instancing_attribs_dirty = true;
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::RasterizerSceneGLES2::render_single_item_immediate: glVertexAttrib4f instancing defaults");
-	}
-
 	LaneDrawContextGLES2 lane_ctx{};
 	lane_ctx.surface = p_surface;
 	lane_ctx.material = p_surface->material;
 	lane_ctx.shader = shader;
 	lane_ctx.primitive = p_surface->primitive;
 	lane_ctx.world_xform = owner_transform;
-	lane_ctx.promote_to_instancing = promote_to_instancing;
+	lane_ctx.promote_to_instancing = false;
 	lane_ctx.use_index_buffer = use_index_buffer;
 	lane_ctx.primitive_gl = primitive_gl;
 	lane_ctx.drawn_count = drawn_count;
@@ -2945,23 +2935,17 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 	lane_ctx.mm = &mm;
 
 	_batch_util_execute_lane_passes<LANE_RSII>(lane_ctx, variant, spec_constants);
-
-	// Unbind state
-	if (promote_to_instancing) {
-		glVertexAttrib4f(15, 1.0f, 1.0f, 1.0f, 1.0f);
-		scene_state.instancing_attribs_dirty = false;
-	}
 }
 
 template <RasterizerSceneGLES2::BatchLaneGLES2 p_lane>
-void RasterizerSceneGLES2::_batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc, const LightData *p_cull_light, AdditiveLightType p_light_type, uint32_t p_light_gl_id) {
+void RasterizerSceneGLES2::_batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc, GLint p_color_palette_loc, const LightData *p_cull_light, AdditiveLightType p_light_type, uint32_t p_light_gl_id) {
 	if constexpr (p_lane == LANE_BRI_SMDD) {
 		if (p_ctx.bound_state && p_ctx.bound_state->valid) {
 			_batch_util_batch_draw_bound_buffers(p_ctx.primitive, 0, p_ctx.draw_count, *p_ctx.bound_state);
 		}
 	} else if constexpr (p_lane == LANE_MPI) {
 		if (p_ctx.batch && p_ctx.bound_state && p_ctx.bound_state->valid) {
-			_batch_dispatch_mpi_chunks(*p_ctx.batch, p_ctx.primitive, *p_ctx.bound_state, p_palette_loc, p_cull_light);
+			_batch_dispatch_mpi_chunks(*p_ctx.batch, p_ctx.primitive, *p_ctx.bound_state, p_palette_loc, p_color_palette_loc, p_cull_light);
 		}
 	} else if constexpr (p_lane == LANE_SMSG) {
 		if (!p_ctx.batch || !p_ctx.shader) {
@@ -3007,11 +2991,13 @@ void RasterizerSceneGLES2::_batch_util_render_lane_additive_light_type(const Loc
 	_bind_scene_camera_uniforms(p_ctx.shader->version, p_additive_variant, pass_spec);
 
 	GLint palette_loc = -1;
+	GLint color_palette_loc = -1;
 	if constexpr (p_lane == LANE_BRI_SMDD || p_lane == LANE_MPI) {
 		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::WORLD_TRANSFORM, p_ctx.world_xform, p_ctx.shader->version, p_additive_variant, pass_spec);
 	}
 	if constexpr (p_lane == LANE_MPI) {
 		palette_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::MULTIMESH_PALETTE, p_ctx.shader->version, p_additive_variant, pass_spec);
+		color_palette_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::MULTIMESH_COLOR_PALETTE, p_ctx.shader->version, p_additive_variant, pass_spec);
 	}
 
 	const LightData *lights = (p_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_lights : scene_state.spot_lights;
@@ -3019,7 +3005,7 @@ void RasterizerSceneGLES2::_batch_util_render_lane_additive_light_type(const Loc
 	for (uint32_t u = 0; u < light_count; u++) {
 		const uint32_t gl_id = p_unique_lights[u];
 		_upload_additive_light_uniforms<p_light_type>(gl_id, p_ctx.shader->version, p_additive_variant, pass_spec);
-		_batch_util_dispatch_lane_draw<p_lane>(p_ctx, p_additive_variant, pass_spec, palette_loc, &lights[gl_id], p_light_type, gl_id);
+		_batch_util_dispatch_lane_draw<p_lane>(p_ctx, p_additive_variant, pass_spec, palette_loc, color_palette_loc, &lights[gl_id], p_light_type, gl_id);
 	}
 
 	if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI) {
@@ -3072,12 +3058,16 @@ void RasterizerSceneGLES2::_batch_util_execute_lane_passes(const LaneDrawContext
 	// Base pass (directional, ambient, IBL)
 	// =====================================
 	GLint base_palette_loc = -1;
+	GLint base_color_palette_loc = -1;
 	if constexpr (p_lane == LANE_MPI) {
+		GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
+
 		if (p_ctx.shader) {
-			base_palette_loc = GLES2::MaterialStorage::get_singleton()->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::MULTIMESH_PALETTE, p_ctx.shader->version, p_base_variant, p_spec_constants);
+			base_palette_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::MULTIMESH_PALETTE, p_ctx.shader->version, p_base_variant, p_spec_constants);
+			base_color_palette_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::MULTIMESH_COLOR_PALETTE, p_ctx.shader->version, p_base_variant, p_spec_constants);
 		}
 	}
-	_batch_util_dispatch_lane_draw<p_lane>(p_ctx, p_base_variant, p_spec_constants, base_palette_loc);
+	_batch_util_dispatch_lane_draw<p_lane>(p_ctx, p_base_variant, p_spec_constants, base_palette_loc, base_color_palette_loc);
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_execute_lane_passes: BASE_PASS");
 
 	// =====================================
@@ -3121,13 +3111,18 @@ void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const 
 	r_index_type = r_use_index_buffer ? mesh_storage->mesh_surface_get_index_type(p_surface->surface) : 0;
 }
 
-void RasterizerSceneGLES2::_batch_util_mpi_flush_chunk(GLint p_palette_loc, const float *p_palette_buf, uint32_t &r_chunk_count, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state) {
+void RasterizerSceneGLES2::_batch_util_mpi_flush_chunk(GLint p_palette_loc, const float *p_palette_buf, GLint p_color_palette_loc, const float *p_color_palette_buf, uint32_t &r_chunk_count, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state) {
 	if (r_chunk_count == 0) {
 		return;
 	}
 
 	glUniform4fv(p_palette_loc, static_cast<GLsizei>(r_chunk_count * 3), p_palette_buf);
-	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_mpi_flush_chunk: glUniform4fv");
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_mpi_flush_chunk: glUniform4fv transform palette");
+
+	if (p_color_palette_loc != -1) {
+		glUniform4fv(p_color_palette_loc, static_cast<GLsizei>(r_chunk_count), p_color_palette_buf);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_mpi_flush_chunk: glUniform4fv color palette");
+	}
 
 	const uint32_t stitches = (p_is_strip && r_chunk_count > 1) ? ((r_chunk_count - 1) * 2) : 0;
 	const uint32_t draw_indices = (r_chunk_count * p_base_indices) + stitches;
@@ -3135,7 +3130,7 @@ void RasterizerSceneGLES2::_batch_util_mpi_flush_chunk(GLint p_palette_loc, cons
 	r_chunk_count = 0;
 }
 
-void RasterizerSceneGLES2::_batch_util_mpi_push_transform(const Transform3D &p_xform, GLint p_palette_loc, float *p_palette_buf, uint32_t &r_chunk_count, uint32_t p_cap, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state) {
+void RasterizerSceneGLES2::_batch_util_mpi_push_transform(const Transform3D &p_xform, const Color &p_color, GLint p_palette_loc, float *p_palette_buf, GLint p_color_palette_loc, float *p_color_palette_buf, uint32_t &r_chunk_count, uint32_t p_cap, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state) {
 	float *d = p_palette_buf + (r_chunk_count * 12);
 	d[0] = p_xform.basis.rows[0][0];
 	d[1] = p_xform.basis.rows[0][1];
@@ -3150,13 +3145,21 @@ void RasterizerSceneGLES2::_batch_util_mpi_push_transform(const Transform3D &p_x
 	d[10] = p_xform.basis.rows[2][2];
 	d[11] = p_xform.origin.z;
 
+	if (p_color_palette_loc != -1) {
+		float *c = p_color_palette_buf + (r_chunk_count * 4);
+		c[0] = p_color.r;
+		c[1] = p_color.g;
+		c[2] = p_color.b;
+		c[3] = p_color.a;
+	}
+
 	r_chunk_count++;
 	if (r_chunk_count == p_cap) {
-		_batch_util_mpi_flush_chunk(p_palette_loc, p_palette_buf, r_chunk_count, p_primitive, p_base_indices, p_is_strip, p_bound_state);
+		_batch_util_mpi_flush_chunk(p_palette_loc, p_palette_buf, p_color_palette_loc, p_color_palette_buf, r_chunk_count, p_primitive, p_base_indices, p_is_strip, p_bound_state);
 	}
 }
 
-bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &p_batch, RS::PrimitiveType p_primitive, const BatchBoundGeometryStateGLES2 &p_bound_state, GLint p_palette_loc, const LightData *p_cull_light) {
+bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &p_batch, RS::PrimitiveType p_primitive, const BatchBoundGeometryStateGLES2 &p_bound_state, GLint p_palette_loc, GLint p_color_palette_loc, const LightData *p_cull_light) {
 	if (p_palette_loc == -1 || p_batch.mpi_palette_capacity == 0) {
 		return false;
 	}
@@ -3170,7 +3173,9 @@ bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &
 	const uint32_t cap = MIN(p_batch.mpi_palette_capacity, 32U);
 
 	float palette_buf[96 * 4] = {};
+	float color_palette_buf[32 * 4] = {};
 	uint32_t chunk_count = 0;
+	const Color white_color(1.0f, 1.0f, 1.0f, 1.0f);
 
 	for (uint32_t r = 0; r < p_batch.num_item_refs; r++) {
 		const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch.first_item_ref + r];
@@ -3188,18 +3193,19 @@ bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &
 				continue;
 			}
 			const float *src_base = mm.data + (ref.instance_offset * mm.stride);
-			Color dummy_color;
+			const bool decode_colors = (p_color_palette_loc != -1) && mm.uses_colors;
 			for (uint32_t inst = 0; inst < ref.instance_count; inst++) {
 				Transform3D inst_xform;
-				_gl_batch_decode_multimesh_instance(src_base + (inst * mm.stride), mm.format, false, 0, inst_xform, dummy_color);
-				_batch_util_mpi_push_transform(ref.transform * inst_xform, p_palette_loc, palette_buf, chunk_count, cap, p_primitive, base_indices, is_strip, p_bound_state);
+				Color inst_color(1.0f, 1.0f, 1.0f, 1.0f);
+				_gl_batch_decode_multimesh_instance(src_base + (inst * mm.stride), mm.format, decode_colors, mm.color_offset, inst_xform, inst_color);
+				_batch_util_mpi_push_transform(ref.transform * inst_xform, inst_color, p_palette_loc, palette_buf, p_color_palette_loc, color_palette_buf, chunk_count, cap, p_primitive, base_indices, is_strip, p_bound_state);
 			}
 		} else {
-			_batch_util_mpi_push_transform(ref.transform, p_palette_loc, palette_buf, chunk_count, cap, p_primitive, base_indices, is_strip, p_bound_state);
+			_batch_util_mpi_push_transform(ref.transform, white_color, p_palette_loc, palette_buf, p_color_palette_loc, color_palette_buf, chunk_count, cap, p_primitive, base_indices, is_strip, p_bound_state);
 		}
 	}
 
-	_batch_util_mpi_flush_chunk(p_palette_loc, palette_buf, chunk_count, p_primitive, base_indices, is_strip, p_bound_state);
+	_batch_util_mpi_flush_chunk(p_palette_loc, palette_buf, p_color_palette_loc, color_palette_buf, chunk_count, p_primitive, base_indices, is_strip, p_bound_state);
 	return true;
 }
 

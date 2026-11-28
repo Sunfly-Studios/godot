@@ -1242,6 +1242,7 @@ template <class T_SURFACE>
 void RasterizerSceneBatcherCommon<T_API>::render_bypassed_items(bool p_transparent) {
 	// Reset the tracker before bypassing
 	_render_item_state.reset();
+	bdata.fvf = BatcherEnums::FVF_UNBATCHED;
 
 	if (!p_transparent) {
 		for (uint32_t i = 0; i < (uint32_t)bdata.bypassed_opaque_items.size(); i++) {
@@ -1396,10 +1397,12 @@ bool RasterizerSceneBatcherCommon<T_API>::_should_use_mpi(uint32_t p_base_verts,
 	if (p_is_strip && (p_base_indices & 1U) != 0U) {
 		return false;
 	}
-	// MultiMeshes with per-instance colors require per-instance
-	// color variation not carried in the matrix palette.
-	if (p_is_multimesh && (p_surf_flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) {
-		return false;
+	if constexpr (!T_API::MPI_SUPPORTS_PER_INSTANCE_COLORS) {
+		// MultiMeshes with per-instance colors require per-instance
+		// color variation not carried in the matrix palette.
+		if (p_is_multimesh && (p_surf_flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) {
+			return false;
+		}
 	}
 	if (_compute_mpi_palette_capacity(p_base_verts, p_base_indices, p_is_strip) < 2) {
 		return false;

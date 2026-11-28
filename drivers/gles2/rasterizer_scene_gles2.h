@@ -117,6 +117,7 @@ struct BatcherAPISceneGLES2 {
 	using MultiMesh = GLES2::MultiMesh;
 
 	static constexpr bool FORCE_BAKE_MODULATE = false;
+	static constexpr bool MPI_SUPPORTS_PER_INSTANCE_COLORS = true;
 };
 
 class RasterizerSceneGLES2 : public RendererSceneRender, public RasterizerSceneBatcherCommon<BatcherAPISceneGLES2> {
@@ -1201,7 +1202,7 @@ private:
 	_FORCE_INLINE_ void _upload_additive_light_uniforms(uint32_t p_light_gl_id, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
 
 	template <BatchLaneGLES2 p_lane>
-	_FORCE_INLINE_ void _batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc = -1, const LightData *p_cull_light = nullptr, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI, uint32_t p_light_gl_id = 0);
+	_FORCE_INLINE_ void _batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc = -1, GLint p_color_palette_loc = -1, const LightData *p_cull_light = nullptr, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI, uint32_t p_light_gl_id = 0);
 
 	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
 	_FORCE_INLINE_ void _batch_util_render_lane_additive_light_type(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_additive_base_spec);
@@ -1266,9 +1267,9 @@ private:
 
 	// Lane 5: MPI
 	bool _batch_render_mpi(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent);
-	bool _batch_dispatch_mpi_chunks(const BatchType::Batch3D &p_batch, RS::PrimitiveType p_primitive, const BatchBoundGeometryStateGLES2 &p_bound_state, GLint p_palette_loc, const LightData *p_cull_light = nullptr);
-	void _batch_util_mpi_flush_chunk(GLint p_palette_loc, const float *p_palette_buf, uint32_t &r_chunk_count, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state);
-	void _batch_util_mpi_push_transform(const Transform3D &p_xform, GLint p_palette_loc, float *p_palette_buf, uint32_t &r_chunk_count, uint32_t p_cap, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state);
+	bool _batch_dispatch_mpi_chunks(const BatchType::Batch3D &p_batch, RS::PrimitiveType p_primitive, const BatchBoundGeometryStateGLES2 &p_bound_state, GLint p_palette_loc, GLint p_color_palette_loc = -1, const LightData *p_cull_light = nullptr);
+	void _batch_util_mpi_flush_chunk(GLint p_palette_loc, const float *p_palette_buf, GLint p_color_palette_loc, const float *p_color_palette_buf, uint32_t &r_chunk_count, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state);
+	void _batch_util_mpi_push_transform(const Transform3D &p_xform, const Color &p_color, GLint p_palette_loc, float *p_palette_buf, GLint p_color_palette_loc, float *p_color_palette_buf, uint32_t &r_chunk_count, uint32_t p_cap, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state);
 
 	// Lane 3: RSII
 	void render_single_item_immediate(const GeometryInstanceSurface *p_surface);
