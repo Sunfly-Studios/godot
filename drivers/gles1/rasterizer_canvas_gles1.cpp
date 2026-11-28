@@ -2739,13 +2739,10 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 
 	_set_canvas_uniforms();
 
-	bool is_color_picker_mat = (
-		p_material && p_material->shader_data &&
-		p_material->shader_data->color_picker_mode != GLES1::ColorPickerMaterialState::MODE_NONE
-	);
-	if ((rebind && p_material) || is_color_picker_mat) {
+	bool procedural_mat = is_procedural_material(p_material);
+	if ((rebind && p_material) || procedural_mat) {
 		p_material->bind_uniforms();
-		if (is_color_picker_mat) {
+		if (procedural_mat) {
 			state.state_dirty = true;
 		}
 	}
@@ -2854,7 +2851,7 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 		}
 	}
 
-	if (is_color_picker_mat) {
+	if (procedural_mat) {
 		glDisableClientState(GL_COLOR_ARRAY);
 	} else if (!colored_verts) {
 		glDisableClientState(GL_COLOR_ARRAY);
@@ -2928,8 +2925,8 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 	}
 
 	// Restore baseline color if the vertex array or
-	// material override messed it up
-	if (colored_verts || is_color_picker_mat) {
+	// material override, or a procedural material messed it up
+	if (colored_verts || procedural_mat) {
 		glColor4f(
 			state.uniforms.final_modulate.r,
 			state.uniforms.final_modulate.g,
@@ -3099,13 +3096,10 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							Color combined_color = r->modulate * state.uniforms.final_modulate;
 							glColor4f(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
 
-							bool is_color_picker_mat = (
-								p_material && p_material->shader_data &&
-								p_material->shader_data->color_picker_mode != GLES1::ColorPickerMaterialState::MODE_NONE
-							);
-							if ((rebind && p_material) || is_color_picker_mat) {
+							bool procedural_mat = is_procedural_material(p_material);
+							if ((rebind && p_material) || procedural_mat) {
 								p_material->bind_uniforms();
-								if (is_color_picker_mat) {
+								if (procedural_mat) {
 									state.state_dirty = true;
 								}
 							}

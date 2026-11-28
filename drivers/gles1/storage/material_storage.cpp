@@ -1384,6 +1384,7 @@ void CanvasShaderData::set_code(const String &p_code) {
 	uses_custom1 = false;
 
 	color_picker_mode = ColorPickerMaterialProcessor::detect_shader_mode(p_code);
+	is_directional_sun = DirectionalSunMaterialProcessor::detect_shader(p_code);
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error
@@ -1477,6 +1478,7 @@ CanvasShaderData::CanvasShaderData() {
 	uses_custom0 = false;
 	uses_custom1 = false;
 	color_picker_mode = ColorPickerMaterialState::MODE_NONE;
+	is_directional_sun = false;
 	vertex_input_mask = 0;
 	blend_mode = BLEND_MODE_MIX;
 	ubo_size = 0;
@@ -1516,6 +1518,17 @@ void CanvasMaterialData::update_parameters(const HashMap<StringName, Variant> &p
 		memdelete(color_picker_state);
 		color_picker_state = nullptr;
 	}
+
+	if (shader_data && shader_data->is_directional_sun) {
+		if (!directional_sun_state) {
+			directional_sun_state = memnew(DirectionalSunMaterialState);
+		}
+		DirectionalSunMaterialProcessor::update_state(*directional_sun_state, p_parameters);
+	} else if (directional_sun_state) {
+		DirectionalSunMaterialProcessor::free_state(*directional_sun_state);
+		memdelete(directional_sun_state);
+		directional_sun_state = nullptr;
+	}
 }
 
 void CanvasMaterialData::bind_uniforms() {
@@ -1546,6 +1559,27 @@ void CanvasMaterialData::bind_uniforms() {
 		// Return early since the processor binds its own
 		// procedurally generated texture to GL_TEXTURE0 and mutates it,
 		// and the ColorPicker shaders declare no texture uniforms.
+		return;
+	}
+
+	if (shader_data->is_directional_sun) {
+		if (!directional_sun_state) {
+			directional_sun_state = memnew(DirectionalSunMaterialState);
+			DirectionalSunMaterialProcessor::update_state(*directional_sun_state, HashMap<StringName, Variant>());
+		}
+		DirectionalSunMaterialProcessor::bind_state(*directional_sun_state);
+
+		for (int i = 3; i < max_texture_units; i++) {
+			glActiveTexture(GL_TEXTURE0 + i);
+			glBindTexture(GL_TEXTURE_2D, 0);
+			glDisable(GL_TEXTURE_2D);
+		}
+		if (max_texture_units > 1) {
+			glActiveTexture(GL_TEXTURE0);
+		}
+		GL_CHECK_ERROR("GLES1::CanvasMaterialData::bind_uniforms: directional_sun_state scrub");
+
+		// Same for directional sun preview
 		return;
 	}
 
@@ -1625,6 +1659,11 @@ CanvasMaterialData::~CanvasMaterialData() {
 		ColorPickerMaterialProcessor::free_state(*color_picker_state);
 		memdelete(color_picker_state);
 		color_picker_state = nullptr;
+	}
+	if (directional_sun_state) {
+		DirectionalSunMaterialProcessor::free_state(*directional_sun_state);
+		memdelete(directional_sun_state);
+		directional_sun_state = nullptr;
 	}
 }
 

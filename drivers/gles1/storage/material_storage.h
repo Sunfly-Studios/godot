@@ -42,6 +42,7 @@
 
 #include "drivers/gles1/transpiler/shader_transpiler_gles1.h"
 #include "drivers/gles1/storage/materials/2d/color_picker_material_2d.h"
+#include "drivers/gles1/storage/materials/2d/directional_sun_material_2d.h"
 #include "drivers/gles1/storage/materials/3d/standard_material_3d.h"
 #include "drivers/gles1/storage/materials/3d/orm_material_3d.h"
 #include "drivers/gles1/shaders/canvas.glsl.gen.h"
@@ -176,6 +177,7 @@ struct CanvasShaderData : public ShaderData {
 	bool uses_custom0;
 	bool uses_custom1;
 	ColorPickerMaterialState::Mode color_picker_mode;
+	bool is_directional_sun;
 
 	uint64_t vertex_input_mask;
 
@@ -201,6 +203,9 @@ struct CanvasMaterialData : public MaterialData {
 
 	// Colour picker
 	ColorPickerMaterialState *color_picker_state = nullptr;
+
+	// Directional sun preview
+	DirectionalSunMaterialState *directional_sun_state = nullptr;
 
 	virtual void set_render_priority(int p_priority) {}
 	virtual void set_next_pass(RID p_pass) {}

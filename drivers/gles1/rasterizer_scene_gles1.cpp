@@ -902,6 +902,16 @@ void RasterizerSceneGLES1::_free_sky_data(Sky *p_sky) {
 			p_sky->sky_uvw_vbo = 0;
 		}
 	}
+	if (p_sky->sun_tex_id != 0) {
+		if (p_sky->sun_tex_context_generation == GLES1_CONFIG->context_generation) {
+			glDeleteTextures(1, &p_sky->sun_tex_id);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_free_sky_data: glDeleteTextures sun_tex_id");
+		}
+		p_sky->sun_tex_id = 0;
+		p_sky->baked_sun_angle_max = -1.0f;
+		p_sky->baked_sun_curve = -1.0f;
+		p_sky->baked_sun_size = -1.0f;
+	}
 }
 
 RID RasterizerSceneGLES1::sky_allocate() {
@@ -1065,6 +1075,9 @@ void RasterizerSceneGLES1::_setup_sky(const RenderDataGLES1 *p_render_data, cons
 				_sky_fetch_colour(sky_material, "ground_horizon_color", sky->ground_horizon_color);
 				_sky_fetch_float(sky_material, "ground_curve", StringName(), sky->ground_curve);
 				_sky_fetch_float(sky_material, "ground_energy_multiplier", "ground_energy", sky->ground_energy);
+
+				_sky_fetch_float(sky_material, "sun_angle_max", StringName(), sky->sun_angle_max);
+				_sky_fetch_float(sky_material, "sun_curve", StringName(), sky->sun_curve);
 
 				_sky_fetch_float(sky_material, "exposure", StringName(), sky->exposure);
 			}
@@ -1472,6 +1485,10 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 
 		glDrawArrays(GL_TRIANGLES, 0, NUM_VERTICES * MAX_SKY_PROCESSING_LAYERS);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glDrawArrays (Dome)");
+
+		if (sky && sky_globals.directional_light_count > 0) {
+			_draw_sky_suns(sky, 0.7f, p_sky_energy_multiplier);
+		}
 	}
 
 	// Unbind state
@@ -1491,6 +1508,198 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	// Restore state
 	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glColor4f restore");
+}
+
+void RasterizerSceneGLES1::_update_sky_sun_texture(Sky *p_sky, float p_sun_size) {
+	ERR_FAIL_NULL(p_sky);
+
+	const float sun_angle_max = MAX(p_sky->sun_angle_max, 0.001f);
+	const float sun_curve = MAX(p_sky->sun_curve, 0.0001f);
+	const float sun_size = CLAMP(p_sun_size, 0.0f, sun_angle_max);
+	const uint32_t current_gen = GLES1_CONFIG->context_generation;
+
+	const bool needs_bake = (
+		p_sky->sun_tex_id == 0 ||
+		p_sky->sun_tex_context_generation != current_gen ||
+		!Math::is_equal_approx(p_sky->baked_sun_angle_max, sun_angle_max) ||
+		!Math::is_equal_approx(p_sky->baked_sun_curve, sun_curve) ||
+		!Math::is_equal_approx(p_sky->baked_sun_size, sun_size)
+	);
+
+	if (!needs_bake) {
+		return;
+	}
+
+	constexpr int SUN_TEX_SIZE = 128;
+	const int size = (GLES1_CONFIG->max_texture_size > 0) ? MIN(SUN_TEX_SIZE, (int)GLES1_CONFIG->max_texture_size) : SUN_TEX_SIZE;
+	ERR_FAIL_COND(size <= 0);
+
+	Vector<uint8_t> pixels;
+	pixels.resize(size * size * 4);
+	uint8_t *ptr = pixels.ptrw();
+	ERR_FAIL_NULL(ptr);
+
+	const float inv_size = 1.0f / static_cast<float>(size);
+	const float inv_range = 1.0f / MAX(sun_angle_max - sun_size, 0.0001f);
+	const float inv_curve = 1.0f / sun_curve;
+
+	for (int iy = 0; iy < size; iy++) {
+		const float ny = ((static_cast<float>(iy) + 0.5f) * inv_size) * 2.0f - 1.0f;
+		const float ny_sq = ny * ny;
+		for (int ix = 0; ix < size; ix++) {
+			const float nx = ((static_cast<float>(ix) + 0.5f) * inv_size) * 2.0f - 1.0f;
+			const float r = Math::sqrt(nx * nx + ny_sq);
+
+			float alpha = 0.0f;
+			if (r < 1.0f) {
+				const float sun_angle = r * sun_angle_max;
+				if (sun_angle <= sun_size) {
+					alpha = 1.0f;
+				} else {
+					const float c2 = CLAMP((sun_angle - sun_size) * inv_range, 0.0f, 1.0f);
+					alpha = CLAMP(Math::pow(1.0f - c2, inv_curve), 0.0f, 1.0f);
+				}
+			}
+
+			const int idx = (iy * size + ix) * 4;
+			ptr[idx + 0] = 255;
+			ptr[idx + 1] = 255;
+			ptr[idx + 2] = 255;
+			ptr[idx + 3] = static_cast<uint8_t>(CLAMP(alpha * 255.0f + 0.5f, 0.0f, 255.0f));
+		}
+	}
+
+	bool is_new = false;
+	if (p_sky->sun_tex_id != 0 && p_sky->sun_tex_context_generation != current_gen) {
+		p_sky->sun_tex_id = 0;
+	}
+	if (p_sky->sun_tex_id == 0) {
+		glGenTextures(1, &p_sky->sun_tex_id);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_sun_texture: glGenTextures");
+		p_sky->sun_tex_context_generation = current_gen;
+		is_new = true;
+	}
+	ERR_FAIL_COND(p_sky->sun_tex_id == 0);
+
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
+	glBindTexture(GL_TEXTURE_2D, p_sky->sun_tex_id);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_sun_texture: glBindTexture");
+
+	if (is_new) {
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_sun_texture: glTexImage2D");
+	} else {
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, ptr);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_sun_texture: glTexSubImage2D");
+	}
+
+	p_sky->baked_sun_angle_max = sun_angle_max;
+	p_sky->baked_sun_curve = sun_curve;
+	p_sky->baked_sun_size = sun_size;
+}
+
+void RasterizerSceneGLES1::_draw_sky_suns(Sky *p_sky, float p_scale, float p_energy_multiplier) {
+	if (!p_sky || sky_globals.directional_light_count == 0) {
+		return;
+	}
+
+	const float sun_angle_max = CLAMP(p_sky->sun_angle_max, 0.001f, static_cast<float>(Math_PI) * 0.45f);
+	const float half_extent = Math::tan(sun_angle_max) * p_scale;
+	const float exposure = p_sky->exposure * p_energy_multiplier;
+
+	const bool prev_blend = scene_state.current_blend_enabled;
+	const RS::CullMode prev_cull = scene_state.cull_mode;
+
+	scene_state.set_gl_cull_mode(RS::CULL_MODE_DISABLED);
+	scene_state.enable_gl_blend(true);
+	if (GLES1_CONFIG->support_blend_subtract) {
+		glBlendEquationOES(GL_FUNC_ADD_OES);
+	}
+	if (GLES1_CONFIG->support_blend_func_separate) {
+		glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+	} else {
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	}
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky_suns: blend setup");
+
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+		glClientActiveTexture(GL_TEXTURE0);
+	}
+	glEnable(GL_TEXTURE_2D);
+	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_TEXCOORD);
+
+	if (GLES1_CONFIG->support_vbo) {
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+	}
+
+	static constexpr float SUN_UVS[8] = {
+		0.0f, 0.0f,
+		1.0f, 0.0f,
+		0.0f, 1.0f,
+		1.0f, 1.0f,
+	};
+	glTexCoordPointer(2, GL_FLOAT, 0, SUN_UVS);
+
+	for (uint32_t i = 0; i < sky_globals.directional_light_count; i++) {
+		const DirectionalLightData &light = sky_globals.directional_lights[i];
+		if (!light.enabled) {
+			continue;
+		}
+
+		Vector3 dir(light.direction[0], light.direction[1], light.direction[2]);
+		if (dir.length_squared() < 1e-8f) {
+			continue;
+		}
+		dir.normalize();
+
+		_update_sky_sun_texture(p_sky, light.size);
+		if (p_sky->sun_tex_id == 0) {
+			continue;
+		}
+		glBindTexture(GL_TEXTURE_2D, p_sky->sun_tex_id);
+
+		Vector3 ref_up = (Math::abs(dir.y) > 0.99f) ? Vector3(0.0f, 0.0f, 1.0f) : Vector3(0.0f, 1.0f, 0.0f);
+		Vector3 right = ref_up.cross(dir).normalized() * half_extent;
+		Vector3 up = dir.cross(right).normalized() * half_extent;
+		Vector3 center = dir * p_scale;
+
+		const Vector3 v0 = center - right - up;
+		const Vector3 v1 = center + right - up;
+		const Vector3 v2 = center - right + up;
+		const Vector3 v3 = center + right + up;
+
+		const float sun_verts[12] = {
+			static_cast<float>(v0.x), static_cast<float>(v0.y), static_cast<float>(v0.z),
+			static_cast<float>(v1.x), static_cast<float>(v1.y), static_cast<float>(v1.z),
+			static_cast<float>(v2.x), static_cast<float>(v2.y), static_cast<float>(v2.z),
+			static_cast<float>(v3.x), static_cast<float>(v3.y), static_cast<float>(v3.z),
+		};
+
+		const float r = CLAMP(light.color[0] * light.energy * exposure, 0.0f, 1.0f);
+		const float g = CLAMP(light.color[1] * light.energy * exposure, 0.0f, 1.0f);
+		const float b = CLAMP(light.color[2] * light.energy * exposure, 0.0f, 1.0f);
+		glColor4f(r, g, b, 1.0f);
+
+		glVertexPointer(3, GL_FLOAT, 0, sun_verts);
+		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky_suns: glDrawArrays");
+	}
+
+	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDisable(GL_TEXTURE_2D);
+	_gl_set_client_states(0);
+	scene_state.enable_gl_blend(prev_blend);
+	scene_state.set_gl_cull_mode(prev_cull);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky_suns: cleanup");
 }
 
 void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier) {
@@ -1723,6 +1932,30 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 
 					glDrawArrays(GL_TRIANGLES, 0, NUM_VERTICES);
 					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: glDrawArrays");
+
+					if (sky_globals.directional_light_count > 0) {
+						static const Vector3 FACE_NORMALS[6] = {
+							Vector3(+1, 0, 0), Vector3(-1, 0, 0), Vector3(0, +1, 0),
+							Vector3(0, -1, 0), Vector3(0, 0, +1), Vector3(0, 0, -1)
+						};
+						static const Vector3 FACE_UP[6] = {
+							Vector3(0, -1, 0), Vector3(0, -1, 0), Vector3(0, 0, +1),
+							Vector3(0, 0, -1), Vector3(0, -1, 0), Vector3(0, -1, 0)
+						};
+
+						Projection face_proj;
+						face_proj.set_perspective(90.0f, 1.0f, 0.01f, 10.0f);
+						Transform3D face_view(Basis::looking_at(FACE_NORMALS[i], FACE_UP[i]).transposed(), Vector3());
+
+						GLMatrixScope sun_proj_scope(GL_PROJECTION);
+						glLoadMatrixf(_gl_load_projection(face_proj));
+
+						GLMatrixScope sun_mod_scope(GL_MODELVIEW);
+						glLoadMatrixf(_gl_load_transform(face_view));
+
+						_draw_sky_suns(sky, 1.0f, 1.0f);
+						_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_COLOR | GL_CLIENT_STATE_TEXCOORD);
+					}
 				}
 			}
 

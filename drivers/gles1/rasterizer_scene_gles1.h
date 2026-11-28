@@ -2011,6 +2011,15 @@ protected:
 		float ground_curve = 0.02f;
 		float ground_energy = 1.0f;
 
+		float sun_angle_max = Math::deg_to_rad(30.0f);
+		float sun_curve = 0.15f;
+
+		GLuint sun_tex_id = 0;
+		uint32_t sun_tex_context_generation = 0;
+		float baked_sun_angle_max = -1.0f;
+		float baked_sun_curve = -1.0f;
+		float baked_sun_size = -1.0f;
+
 		float exposure = 1.0f;
 		float sky_uvw_cache[12];
 		GLuint sky_uvw_vbo = 0;
@@ -2022,6 +2031,8 @@ protected:
 	void _setup_sky(const RenderDataGLES1 *p_render_data, const PagedArray<RID> &p_lights, const Projection &p_projection, const Transform3D &p_transform, const Size2i p_screen_size);
 	void _invalidate_sky(Sky *p_sky);
 	void _update_dirty_skys();
+	void _update_sky_sun_texture(Sky *p_sky, float p_sun_size);
+	void _draw_sky_suns(Sky *p_sky, float p_scale, float p_energy_multiplier);
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
 	void _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post);
 	void _free_sky_data(Sky *p_sky);

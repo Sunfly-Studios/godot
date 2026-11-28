@@ -416,6 +416,18 @@ public:
 		return true;
 	}
 
+	_FORCE_INLINE_ bool is_procedural_material(GLES1::CanvasMaterialData *p_material_data) {
+		if (!p_material_data || !p_material_data->shader_data) {
+			return false;
+		}
+		GLES1::CanvasShaderData *shader_data = p_material_data->shader_data;
+
+		return (
+			shader_data->color_picker_mode != GLES1::ColorPickerMaterialState::MODE_NONE ||
+			shader_data->is_directional_sun
+		);
+	}
+
 private:
 	// The Batcher Bridge
 	void canvas_render_items_implementation(Item *p_item_list, int p_z, const Color &p_modulate, Light *p_light, const Transform2D &p_base_transform);
