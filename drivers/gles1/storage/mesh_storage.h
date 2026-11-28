@@ -89,6 +89,7 @@ struct Mesh {
 
 		uint32_t uncompressed_stride = 0;
 		Vector<uint8_t> uncompressed_buffer;
+		Vector<uint8_t> uncompressed_blend_shape_buffer;
 		Vector<uint8_t> skin_data_cache;
 		FlatMap<uint64_t, uint32_t> version_index_map;
 
@@ -330,8 +331,9 @@ private:
 	SparseSet<uint32_t> active_skinning_instances;
 
 	_FORCE_INLINE_ void _skeleton_make_dirty(Skeleton *skeleton);
+	void _compute_blend_shapes_3d(MeshInstance *p_mi, uint32_t p_surface, float p_base_weight, bool p_upload_to_gpu);
 	void _compute_skeleton_2d(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface);
-	void _compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface);
+	void _compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface, const uint8_t *p_src_vertices = nullptr);
 
 	Skeleton *skeleton_dirty_list = nullptr;
 

@@ -145,6 +145,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 
 	RS::SurfaceData surface_data = p_surface;
 	_decompress_surface_data(surface_data, s);
+	s->uncompressed_blend_shape_buffer = surface_data.blend_shape_data;
 
 	s->format = surface_data.format;
 	s->primitive = surface_data.primitive;
@@ -333,6 +334,7 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	}
 
 	s->uncompressed_buffer.clear();
+	s->uncompressed_blend_shape_buffer.clear();
 	s->uncompressed_stride = 0;
 
 	// Clean up VAOs
@@ -2353,9 +2355,9 @@ void MeshStorage::_compute_skeleton_2d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 	GL_CHECK_ERROR("GLES2::MeshStorage::_compute_skeleton_2d: glBindBuffer");
 }
 
-void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface) {
+void MeshStorage::_compute_blend_shapes_3d(MeshInstance *p_mi, uint32_t p_surface, float p_base_weight, bool p_upload_to_gpu) {
 	ERR_FAIL_NULL(p_mi);
-	ERR_FAIL_NULL(p_sk);
+	ERR_FAIL_NULL(p_mi->mesh);
 
 	Mesh::Surface *s = p_mi->mesh->surfaces[p_surface];
 	MeshInstance::Surface &mis = p_mi->surfaces[p_surface];
@@ -2363,11 +2365,168 @@ void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 	if (s->uncompressed_buffer.is_empty() && s->vertex_buffer != 0) {
 		s->uncompressed_buffer = GLES2::Utilities::get_singleton()->buffer_get_data(GL_ARRAY_BUFFER, s->vertex_buffer, s->vertex_buffer_size);
 	}
+
+	if (
+		s->uncompressed_buffer.is_empty() ||
+		s->uncompressed_blend_shape_buffer.is_empty() ||
+		s->vertex_count == 0
+	) {
+		return;
+	}
+
+	const uint32_t vertex_count = s->vertex_count;
+	const uint32_t dst_vertex_stride = mis.vertex_stride_cache;
+	const uint32_t src_vertex_stride = s->uncompressed_buffer.size() / vertex_count;
+	const uint32_t required_bytes = vertex_count * dst_vertex_stride;
+	const uint32_t shape_bytes = vertex_count * src_vertex_stride;
+	if (shape_bytes == 0) {
+		return;
+	}
+
+	const uint32_t avail_shapes = s->uncompressed_blend_shape_buffer.size() / shape_bytes;
+	const uint32_t blend_count = MIN(MIN(p_mi->mesh->blend_shape_count, (uint32_t)p_mi->blend_weights.size()), avail_shapes);
+	if (blend_count == 0) {
+		return;
+	}
+
+	if (unlikely(mis.skinning_scratch_buffer.size() != required_bytes)) {
+		mis.skinning_scratch_buffer.resize(required_bytes);
+	}
+
+	const bool has_normal = (mis.format_cache & RS::ARRAY_FORMAT_NORMAL) != 0;
+	const bool has_tangent = (mis.format_cache & RS::ARRAY_FORMAT_TANGENT) != 0;
+	const uint32_t tang_offset = has_normal ? 24 : 12;
+
+	uint8_t *RESTRICT v_w = mis.skinning_scratch_buffer.ptr();
+	const uint8_t *RESTRICT base_r = s->uncompressed_buffer.ptr();
+	const uint8_t *RESTRICT bs_base_r = s->uncompressed_blend_shape_buffer.ptr();
+	const float *RESTRICT weights = p_mi->blend_weights.ptr();
+
+	for (uint32_t i = 0; i < vertex_count; i++) {
+		const uint8_t *p32 = base_r + i * src_vertex_stride;
+
+		Vector3 dst_pos(
+			unaligned_read<float>(p32 + 0) * p_base_weight,
+			unaligned_read<float>(p32 + 4) * p_base_weight,
+			unaligned_read<float>(p32 + 8) * p_base_weight
+		);
+
+		Vector3 dst_norm;
+		if (has_normal) {
+			dst_norm = Vector3(
+				unaligned_read<float>(p32 + 12) * p_base_weight,
+				unaligned_read<float>(p32 + 16) * p_base_weight,
+				unaligned_read<float>(p32 + 20) * p_base_weight
+			);
+		}
+
+		Vector3 dst_tang;
+		float dst_binorm_sign = 1.0f;
+		if (has_tangent) {
+			dst_tang = Vector3(
+				unaligned_read<float>(p32 + tang_offset + 0) * p_base_weight,
+				unaligned_read<float>(p32 + tang_offset + 4) * p_base_weight,
+				unaligned_read<float>(p32 + tang_offset + 8) * p_base_weight
+			);
+			dst_binorm_sign = unaligned_read<float>(p32 + tang_offset + 12);
+		}
+
+		for (uint32_t bs = 0; bs < blend_count; bs++) {
+			const float w = weights[bs];
+			if (w == 0.0f) {
+				continue;
+			}
+			const uint8_t *b32 = bs_base_r + (bs * shape_bytes) + (i * src_vertex_stride);
+			dst_pos.x += unaligned_read<float>(b32 + 0) * w;
+			dst_pos.y += unaligned_read<float>(b32 + 4) * w;
+			dst_pos.z += unaligned_read<float>(b32 + 8) * w;
+
+			if (has_normal) {
+				dst_norm.x += unaligned_read<float>(b32 + 12) * w;
+				dst_norm.y += unaligned_read<float>(b32 + 16) * w;
+				dst_norm.z += unaligned_read<float>(b32 + 20) * w;
+			}
+
+			if (has_tangent) {
+				dst_tang.x += unaligned_read<float>(b32 + tang_offset + 0) * w;
+				dst_tang.y += unaligned_read<float>(b32 + tang_offset + 4) * w;
+				dst_tang.z += unaligned_read<float>(b32 + tang_offset + 8) * w;
+			}
+		}
+
+		if (has_normal) {
+			const float len_sq = dst_norm.length_squared();
+			if (len_sq > 0.0f) {
+				dst_norm *= (1.0f / Math::sqrt(len_sq));
+			}
+		}
+
+		if (has_tangent) {
+			const float len_sq = dst_tang.length_squared();
+			if (len_sq > 0.0f) {
+				dst_tang *= (1.0f / Math::sqrt(len_sq));
+			}
+		}
+
+		uint8_t *w32 = v_w + i * dst_vertex_stride;
+		unaligned_write<float>(w32 + 0, dst_pos.x);
+		unaligned_write<float>(w32 + 4, dst_pos.y);
+		unaligned_write<float>(w32 + 8, dst_pos.z);
+
+		uint32_t current_offset = 12;
+		if (has_normal) {
+			unaligned_write<float>(w32 + current_offset + 0, dst_norm.x);
+			unaligned_write<float>(w32 + current_offset + 4, dst_norm.y);
+			unaligned_write<float>(w32 + current_offset + 8, dst_norm.z);
+			current_offset += 12;
+		}
+		if (has_tangent) {
+			unaligned_write<float>(w32 + current_offset + 0, dst_tang.x);
+			unaligned_write<float>(w32 + current_offset + 4, dst_tang.y);
+			unaligned_write<float>(w32 + current_offset + 8, dst_tang.z);
+			unaligned_write<float>(w32 + current_offset + 12, dst_binorm_sign);
+			current_offset += 16;
+		}
+
+		if (src_vertex_stride > current_offset && dst_vertex_stride >= src_vertex_stride) {
+			memcpy(w32 + current_offset, p32 + current_offset, src_vertex_stride - current_offset);
+		}
+	}
+
+	if (p_upload_to_gpu) {
+		glBindBuffer(GL_ARRAY_BUFFER, mis.vertex_buffer);
+		GLES2::Utilities::get_singleton()->buffer_update_data(
+			GL_ARRAY_BUFFER,
+			mis.vertex_buffer,
+			0,
+			required_bytes,
+			v_w
+		);
+		GL_CHECK_ERROR("GLES2::MeshStorage::_compute_blend_shapes_3d: buffer_update_data");
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		GL_CHECK_ERROR("GLES2::MeshStorage::_compute_blend_shapes_3d: glBindBuffer");
+	}
+}
+
+void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface, const uint8_t *p_src_vertices) {
+	ERR_FAIL_NULL(p_mi);
+	ERR_FAIL_NULL(p_sk);
+
+	Mesh::Surface *s = p_mi->mesh->surfaces[p_surface];
+	MeshInstance::Surface &mis = p_mi->surfaces[p_surface];
+
+	if (!p_src_vertices && s->uncompressed_buffer.is_empty() && s->vertex_buffer != 0) {
+		s->uncompressed_buffer = GLES2::Utilities::get_singleton()->buffer_get_data(GL_ARRAY_BUFFER, s->vertex_buffer, s->vertex_buffer_size);
+	}
 	if (s->skin_data_cache.is_empty() && s->skin_buffer != 0) {
 		s->skin_data_cache = GLES2::Utilities::get_singleton()->buffer_get_data(GL_ARRAY_BUFFER, s->skin_buffer, s->skin_buffer_size);
 	}
 
-	if (s->uncompressed_buffer.is_empty() || s->skin_data_cache.is_empty() || s->vertex_count == 0) {
+	if (
+		(!p_src_vertices && s->uncompressed_buffer.is_empty()) ||
+		s->skin_data_cache.is_empty() ||
+		s->vertex_count == 0
+	) {
 		return;
 	}
 
@@ -2377,7 +2536,7 @@ void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 
 	const uint32_t vertex_count = s->vertex_count;
 	const uint32_t dst_vertex_stride = mis.vertex_stride_cache;
-	const uint32_t src_vertex_stride = s->uncompressed_buffer.size() / vertex_count;
+	const uint32_t src_vertex_stride = p_src_vertices ? dst_vertex_stride : (s->uncompressed_buffer.size() / vertex_count);
 	const uint32_t skin_stride = s->skin_data_cache.size() / vertex_count;
 	const uint32_t required_bytes = vertex_count * dst_vertex_stride;
 
@@ -2385,8 +2544,8 @@ void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 		mis.skinning_scratch_buffer.resize(required_bytes);
 	}
 
-	uint8_t *RESTRICT v_w = mis.skinning_scratch_buffer.ptr();
-	const uint8_t *RESTRICT v_r = s->uncompressed_buffer.ptr();
+	uint8_t *v_w = mis.skinning_scratch_buffer.ptr();
+	const uint8_t *v_r = p_src_vertices ? p_src_vertices : s->uncompressed_buffer.ptr();
 	const uint8_t *RESTRICT s_r = s->skin_data_cache.ptr();
 	const float *RESTRICT bone_data = p_sk->data.ptr();
 
@@ -2564,14 +2723,24 @@ void MeshStorage::_update_mesh_instance_surface_2d(MeshInstance *p_mi, Skeleton 
 }
 
 void MeshStorage::_update_mesh_instance_surface_3d(MeshInstance *p_mi, Skeleton *p_sk, uint32_t p_surface, float p_base_weight) {
-	bool can_use_skeleton = (
+	const bool has_blend_shapes = (
+		p_mi->mesh != nullptr &&
+		p_mi->mesh->blend_shape_count > 0 &&
+		!p_mi->mesh->surfaces[p_surface]->uncompressed_blend_shape_buffer.is_empty()
+	);
+	const bool can_use_skeleton = (
 		p_sk != nullptr &&
 		!p_sk->use_2d &&
 		(p_mi->surfaces[p_surface].format_cache & RS::ARRAY_FORMAT_BONES)
 	);
 
+	if (has_blend_shapes) {
+		_compute_blend_shapes_3d(p_mi, p_surface, p_base_weight, !can_use_skeleton);
+	}
+
 	if (can_use_skeleton) {
-		_compute_skeleton_3d(p_mi, p_sk, p_surface);
+		const uint8_t *src_verts = has_blend_shapes ? p_mi->surfaces[p_surface].skinning_scratch_buffer.ptr() : nullptr;
+		_compute_skeleton_3d(p_mi, p_sk, p_surface, src_verts);
 	}
 }
 
