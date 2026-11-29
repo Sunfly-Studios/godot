@@ -7290,7 +7290,15 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 	}
 
 #if WINVER >= 0x0601
-	SetCurrentProcessExplicitAppUserModelID((PCWSTR)appname.utf16().get_data());
+	HMODULE shell32_lib = LoadLibraryW(L"shell32.dll");
+	if (shell32_lib) {
+		typedef HRESULT(WINAPI * SetCurrentProcessExplicitAppUserModelIDPtr)(PCWSTR);
+		SetCurrentProcessExplicitAppUserModelIDPtr set_app_user_model_id = (SetCurrentProcessExplicitAppUserModelIDPtr)GetProcAddress(shell32_lib, "SetCurrentProcessExplicitAppUserModelID");
+		if (set_app_user_model_id) {
+			set_app_user_model_id((PCWSTR)appname.utf16().get_data());
+		}
+		FreeLibrary(shell32_lib);
+	}
 #endif
 
 	mouse_monitor = SetWindowsHookEx(WH_MOUSE, ::MouseProc, nullptr, GetCurrentThreadId());
@@ -7455,7 +7463,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 		if (rendering_driver_failed) {
 			bool fallback_to_opengl1 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl1");
 			if (fallback_to_opengl1) {
-				tested_drivers.set_flag(DRIVER_ID_COMPAT_OPENGL2);
+				tested_drivers.set_flag(DRIVER_ID_COMPAT_OPENGL1);
 				WARN_PRINT("Your video card drivers seem not to support Direct3D 12, Vulkan, OpenGL 3, or OpenGL 2, switching to OpenGL 1.");
 				rendering_driver = "opengl1";
 				OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
@@ -7472,6 +7480,26 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 	}
 #endif
 
+	bool should_create_main_window = true;
+	bool no_redirection_bitmap = false;
+
+#ifdef RD_ENABLED
+#ifdef DCOMP_ENABLED
+	no_redirection_bitmap = OS::get_singleton()->is_layered_allowed() && rendering_driver == "d3d12";
+#endif
+
+	// The window may still need to be recreated when all RD backends fail and it falls back to OpenGL.
+	if (main_window_created) {
+		if (no_redirection_bitmap != cur_no_redirection_bitmap_value) {
+			DEV_ASSERT(rendering_context == nullptr);
+			_destroy_window(MAIN_WINDOW_ID);
+			main_window_created = false;
+		} else {
+			should_create_main_window = false;
+		}
+	}
+#endif
+
 	if (rendering_driver.begins_with("opengl")) {
 		// Init context and rendering device multi-layer fallback
 		bool multilayer_fallback = GLOBAL_GET("rendering/rendering_device/driver_fallback_multilayer");
@@ -7482,108 +7510,70 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 		Vector<String> driver_attempts;
 
 		if (multilayer_fallback) {
-			Vector<String> native_attempts;
-			Vector<String> angle_attempts;
-			Vector<String> forced_attempts;
+			bool prefer_angle = rendering_driver.ends_with("_angle");
+			Vector<String> tier_order;
 
 			if (rendering_driver.begins_with("opengl3")) {
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
+				tier_order.push_back("opengl3");
 #endif
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_angle3 || rendering_driver == "opengl3_angle") {
-					angle_attempts.push_back("opengl3_angle");
-				}
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_angle2) {
-					angle_attempts.push_back("opengl2_angle");
-				}
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_angle1) {
-					angle_attempts.push_back("opengl1_angle");
-				}
+				tier_order.push_back("opengl1");
 #endif
 			} else if (rendering_driver.begins_with("opengl2")) {
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
+				tier_order.push_back("opengl1");
 #endif
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_angle2 || rendering_driver == "opengl2_angle") {
-					angle_attempts.push_back("opengl2_angle");
-				}
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_angle1) {
-					angle_attempts.push_back("opengl1_angle");
-				}
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_angle3) {
-					angle_attempts.push_back("opengl3_angle");
-				}
+				tier_order.push_back("opengl3");
 #endif
 			} else if (rendering_driver.begins_with("opengl1")) {
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
+				tier_order.push_back("opengl1");
 #endif
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_angle1 || rendering_driver == "opengl1_angle") {
-					angle_attempts.push_back("opengl1_angle");
-				}
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_angle2) {
-					angle_attempts.push_back("opengl2_angle");
-				}
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_angle3) {
-					angle_attempts.push_back("opengl3_angle");
-				}
+				tier_order.push_back("opengl3");
 #endif
 			} else {
-				native_attempts.push_back(rendering_driver);
-				forced_attempts.push_back(rendering_driver + "_forced");
+				tier_order.push_back(rendering_driver.replace("_angle", ""));
 			} // rendering_driver.begins_with("opengl3")
 
-			if (rendering_driver.ends_with("_angle")) {
-				driver_attempts.append_array(angle_attempts);
-				driver_attempts.append_array(native_attempts);
-				driver_attempts.append_array(forced_attempts);
-			} else {
-				driver_attempts.append_array(native_attempts);
-				driver_attempts.append_array(angle_attempts);
-				driver_attempts.append_array(forced_attempts);
+			Vector<String> forced_attempts;
+			for (int t = 0; t < tier_order.size(); t++) {
+				const String &tier = tier_order[t];
+				bool allow_angle = false;
+				if (tier == "opengl3") {
+					allow_angle = fb_angle3 || rendering_driver == "opengl3_angle";
+				} else if (tier == "opengl2") {
+					allow_angle = fb_angle2 || rendering_driver == "opengl2_angle";
+				} else if (tier == "opengl1") {
+					allow_angle = fb_angle1 || rendering_driver == "opengl1_angle";
+				}
+
+				if (prefer_angle) {
+					if (allow_angle) {
+						driver_attempts.push_back(tier + "_angle");
+					}
+					driver_attempts.push_back(tier);
+				} else {
+					driver_attempts.push_back(tier);
+					if (allow_angle) {
+						driver_attempts.push_back(tier + "_angle");
+					}
+				}
+				forced_attempts.push_back(tier + "_forced");
 			}
+
+			driver_attempts.append_array(forced_attempts);
 		} else {
 			// Use only the one the game requested, plus its direct ANGLE fallback
 			driver_attempts.push_back(rendering_driver);
@@ -7619,7 +7609,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 			bool driver_compiled = false;
 			bool ignore_blacklist = false;
 			r_error = OK;
-			
+
 			if (rendering_driver.ends_with("_forced")) {
 				ignore_blacklist = true;
 				rendering_driver = rendering_driver.replace("_forced", "");
@@ -7643,7 +7633,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 					// There's no native OpenGL drivers on Windows for ARM, always enable fallback.
 					bool is_bad_driver = false;
 					bool show_warning = true;
-					
+
 					if (!ignore_blacklist) {
 #if defined(__arm__) || defined(__aarch64__) || defined(_M_ARM) || defined(_M_ARM64)
 						is_bad_driver = true;
@@ -7917,10 +7907,36 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 			}
 
 			if (!init_failed) {
+				if (should_create_main_window) {
+					if (_create_window(MAIN_WINDOW_ID, p_mode, p_flags, Rect2i(window_position, p_resolution), false, INVALID_WINDOW_ID, parent_hwnd, no_redirection_bitmap) != OK) {
+						r_error = ERR_UNAVAILABLE;
+						ERR_FAIL_MSG("Failed to create main window.");
+					}
+					should_create_main_window = false;
+				}
+
+				if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
+					if (gl_manager_native) {
+						memdelete(gl_manager_native);
+						gl_manager_native = nullptr;
+					}
+					if (gl_manager_angle) {
+						memdelete(gl_manager_angle);
+						gl_manager_angle = nullptr;
+					}
+					// Destroy and recreate HWND on next attempt so SetPixelFormat does not poison subsequent drivers.
+					_destroy_window(MAIN_WINDOW_ID);
+					should_create_main_window = true;
+					init_failed = true;
+					r_error = ERR_UNAVAILABLE;
+				}
+			}
+
+			if (!init_failed) {
 				opengl_initialized = true;
-				if (driver_attempts[attempt_idx] != requested_driver) {
+				if (rendering_driver != requested_driver) {
 					// Set the fallback to the driver that won the battle.
-					OS::get_singleton()->set_current_rendering_driver_name(driver_attempts[attempt_idx], OS::RENDERING_SOURCE_FALLBACK);
+					OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
 
 					String req_api;
 					String req_method;
@@ -7947,10 +7963,10 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 					String fallback_type;
 					String fallback_api;
 
-					if (driver_attempts[attempt_idx].begins_with("opengl3")) {
+					if (rendering_driver.begins_with("opengl3")) {
 						fallback_method = "Compatibility";
 						fallback_api = "GLES3";
-					} else if (driver_attempts[attempt_idx].begins_with("opengl2")) {
+					} else if (rendering_driver.begins_with("opengl2")) {
 						fallback_method = "Legacy";
 						fallback_api = "GLES2";
 					} else {
@@ -7958,7 +7974,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 						fallback_api = "GLES1";
 					}
 
-					if (driver_attempts[attempt_idx].ends_with("_angle")) {
+					if (rendering_driver.ends_with("_angle")) {
 						fallback_type = "ANGLE";
 					} else {
 						fallback_type = "Native";
@@ -7974,28 +7990,10 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 		// Should only happen when running on the Microsoft Basic Display Driver,
 		// which is not a "real" driver anyway.
 		if (!rendering_driver_failed && !opengl_initialized) {
+			r_error = ERR_UNAVAILABLE;
 			ERR_FAIL_MSG("Could not initialize any OpenGL drivers.");
 		}
 	} // rendering_device.begins_with("opengl")
-
-	bool should_create_main_window = true;
-	bool no_redirection_bitmap = false;
-
-#ifdef RD_ENABLED
-#ifdef DCOMP_ENABLED
-	no_redirection_bitmap = OS::get_singleton()->is_layered_allowed() && rendering_driver == "d3d12";
-#endif
-
-	// The window may still need to be recreated when all RD backends fail and it falls back to OpenGL.
-	if (main_window_created) {
-		if (no_redirection_bitmap != cur_no_redirection_bitmap_value) {
-			DEV_ASSERT(rendering_context == nullptr);
-			_destroy_window(MAIN_WINDOW_ID);
-		} else {
-			should_create_main_window = false;
-		}
-	}
-#endif
 
 	if (should_create_main_window) {
 		if (_create_window(MAIN_WINDOW_ID, p_mode, p_flags, Rect2i(window_position, p_resolution), false, INVALID_WINDOW_ID, parent_hwnd, no_redirection_bitmap) != OK) {
@@ -8007,69 +8005,27 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 
 #ifdef GLES3_ENABLED
 	if (rendering_driver == "opengl3") {
-		if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
-			memdelete(gl_manager_native);
-			gl_manager_native = nullptr;
-			windows.erase(MAIN_WINDOW_ID);
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		RasterizerGLES3::make_current(true);
 	}
 	if (rendering_driver == "opengl3_angle") {
-		if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
-			memdelete(gl_manager_angle);
-			gl_manager_angle = nullptr;
-			windows.erase(MAIN_WINDOW_ID);
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		RasterizerGLES3::make_current(false);
 	}
 #endif
 
 #ifdef GLES2_ENABLED
 	if (rendering_driver == "opengl2") {
-		if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
-			memdelete(gl_manager_native);
-			gl_manager_native = nullptr;
-			windows.erase(MAIN_WINDOW_ID);
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		RasterizerGLES2::make_current(true);
 	}
 	if (rendering_driver == "opengl2_angle") {
-		if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
-			memdelete(gl_manager_angle);
-			gl_manager_angle = nullptr;
-			windows.erase(MAIN_WINDOW_ID);
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		RasterizerGLES2::make_current(false);
 	}
 #endif
 
 #ifdef GLES1_ENABLED
 	if (rendering_driver == "opengl1") {
-		if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
-			memdelete(gl_manager_native);
-			gl_manager_native = nullptr;
-			windows.erase(MAIN_WINDOW_ID);
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		RasterizerGLES1::make_current(true);
 	}
 	if (rendering_driver == "opengl1_angle") {
-		if (_create_gl_window(MAIN_WINDOW_ID) != OK) {
-			memdelete(gl_manager_angle);
-			gl_manager_angle = nullptr;
-			windows.erase(MAIN_WINDOW_ID);
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		RasterizerGLES1::make_current(false);
 	}
 #endif

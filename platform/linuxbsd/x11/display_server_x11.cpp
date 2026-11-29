@@ -6647,6 +6647,9 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 		return;
 	}
 
+	// Install error handler early so older X11/GLX probing do not call exit(1).
+	XSetErrorHandler(&default_window_error_handler);
+
 	if (xshaped_ext_ok) {
 		int version_major = 0;
 		int version_minor = 0;
@@ -6683,7 +6686,10 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 	{
 		int version_major = 0;
 		int version_minor = 0;
-		int rc = XRenderQueryVersion(x11_display, &version_major, &version_minor);
+		int rc = 0;
+		if (XRenderQueryVersion) {
+			rc = XRenderQueryVersion(x11_display, &version_major, &version_minor);
+		}
 		print_verbose(vformat("Xrender %d.%d detected.", version_major, version_minor));
 		if (rc != 1 || (version_major == 0 && version_minor <= 10)) {
 			print_verbose("Legacy Xrender detected.");
@@ -6691,6 +6697,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 		}
 	}
 
+	bool xinput2_available = false;
 	{
 		int version_major = 2;
 		int version_minor = 2;
@@ -6700,21 +6707,17 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 			version_major = 0;
 			version_minor = 0;
 		}
-		
+
 		if (XIQueryVersion) {
 			rc = XIQueryVersion(x11_display, &version_major, &version_minor);
 		}
-		
+
 		print_verbose(vformat("Xinput %d.%d detected.", version_major, version_minor));
 		if (rc != Success || (version_major < 2)) {
-			if (OS::get_singleton()->has_environment("GODOT_LEGACY_X11_STUB")) {
-				print_verbose("XInput 2 not found. Proceeding with legacy stub.");
-			} else {
-				ERR_PRINT("Unsupported Xinput2 library version.");
-				r_error = ERR_UNAVAILABLE;
-				XCloseDisplay(x11_display);
-				return;
-			}
+			print_verbose("XInput 2 not found. Proceeding with legacy stub.");
+			OS::get_singleton()->set_environment("GODOT_LEGACY_X11_STUB", "1");
+		} else {
+			xinput2_available = true;
 		}
 	}
 
@@ -6744,30 +6747,36 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 	int xrandr_major = 0;
 	int xrandr_minor = 0;
 	int event_base, error_base;
-	xrandr_ext_ok = XRRQueryExtension(x11_display, &event_base, &error_base);
-	xrandr_handle = dlopen("libXrandr.so.2", RTLD_LAZY);
-	if (!xrandr_handle) {
-		err = dlerror();
-		// dlopen on OpenBSD searches for shared objects, whereas on NetBSD it is a link to the correct library.
-		xrandr_handle = dlopen("libXrandr.so", RTLD_LAZY);
-		if (!xrandr_handle) {
-			fprintf(stderr, "could not load libXrandr.so.2, Error: %s\n", err);
-		}
+	if (xrandr_ext_ok && XRRQueryExtension) {
+		xrandr_ext_ok = XRRQueryExtension(x11_display, &event_base, &error_base);
+	} else {
+		xrandr_ext_ok = false;
 	}
+	if (xrandr_ext_ok) {
+		xrandr_handle = dlopen("libXrandr.so.2", RTLD_LAZY);
+		if (!xrandr_handle) {
+			err = dlerror();
+			// dlopen on OpenBSD searches for shared objects, whereas on NetBSD it is a link to the correct library.
+			xrandr_handle = dlopen("libXrandr.so", RTLD_LAZY);
+			if (!xrandr_handle) {
+				fprintf(stderr, "could not load libXrandr.so.2, Error: %s\n", err);
+			}
+		}
 
-	if (xrandr_handle) {
-		XRRQueryVersion(x11_display, &xrandr_major, &xrandr_minor);
-		if (((xrandr_major << 8) | xrandr_minor) >= 0x0105) {
-			xrr_get_monitors = (xrr_get_monitors_t)dlsym(xrandr_handle, "XRRGetMonitors");
-			if (!xrr_get_monitors) {
-				err = dlerror();
-				fprintf(stderr, "could not find symbol XRRGetMonitors\nError: %s\n", err);
-			} else {
-				xrr_free_monitors = (xrr_free_monitors_t)dlsym(xrandr_handle, "XRRFreeMonitors");
-				if (!xrr_free_monitors) {
+		if (xrandr_handle && XRRQueryVersion) {
+			XRRQueryVersion(x11_display, &xrandr_major, &xrandr_minor);
+			if (((xrandr_major << 8) | xrandr_minor) >= 0x0105) {
+				xrr_get_monitors = (xrr_get_monitors_t)dlsym(xrandr_handle, "XRRGetMonitors");
+				if (!xrr_get_monitors) {
 					err = dlerror();
-					fprintf(stderr, "could not find XRRFreeMonitors\nError: %s\n", err);
-					xrr_get_monitors = nullptr;
+					fprintf(stderr, "could not find symbol XRRGetMonitors\nError: %s\n", err);
+				} else {
+					xrr_free_monitors = (xrr_free_monitors_t)dlsym(xrandr_handle, "XRRFreeMonitors");
+					if (!xrr_free_monitors) {
+						err = dlerror();
+						fprintf(stderr, "could not find XRRFreeMonitors\nError: %s\n", err);
+						xrr_get_monitors = nullptr;
+					}
 				}
 			}
 		}
@@ -6850,9 +6859,23 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 	bool driver_found = false;
 	String executable_name = OS::get_singleton()->get_executable_path().get_file();
 
+	Point2i window_position;
+	if (p_position != nullptr) {
+		window_position = *p_position;
+	} else {
+		if (p_screen == SCREEN_OF_MAIN_WINDOW) {
+			p_screen = SCREEN_PRIMARY;
+		}
+		Rect2i scr_rect = screen_get_usable_rect(p_screen);
+		window_position = scr_rect.position + (scr_rect.size - p_resolution) / 2;
+	}
+
+	WindowID main_window = INVALID_WINDOW_ID;
+
 	// Initialize context and rendering device.
 
 #if defined(RD_ENABLED)
+	bool rd_requested = (rendering_driver == "vulkan");
 #if defined(VULKAN_ENABLED)
 	if (rendering_driver == "vulkan") {
 		rendering_context = memnew(RenderingContextDriverVulkanX11);
@@ -6860,112 +6883,131 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 #endif // VULKAN_ENABLED
 
 	if (rendering_context) {
-		if (rendering_context->initialize() != OK) {
-			memdelete(rendering_context);
-			rendering_context = nullptr;
-			
-			bool fallback_triggered = false;
-			
-#if defined(GLES3_ENABLED)
-			bool fallback_to_opengl3 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3");
-			if (!fallback_triggered && fallback_to_opengl3 && rendering_driver != "opengl3" && rendering_driver != "opengl2") {
-				WARN_PRINT("Your video card drivers seem not to support the required Vulkan version, switching to OpenGL 3.");
-				rendering_driver = "opengl3";
-				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
-				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
-				fallback_triggered = true;
-			}
-#endif // GLES3_ENABLED
-			
-#if defined(GLES2_ENABLED)
-			bool fallback_to_opengl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
-			if (!fallback_triggered && fallback_to_opengl2 && rendering_driver != "opengl2") {
-				WARN_PRINT("Your video card drivers seem not to support Vulkan or OpenGL 3, switching to OpenGL 2.");
-				rendering_driver = "opengl2";
-				OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
-				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
-				fallback_triggered = true;
-			}
-#endif // GLES2_ENABLED
-			
-#if defined(GLES1_ENABLED)
-			bool fallback_to_opengl1 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl1");
-			if (!fallback_triggered && fallback_to_opengl1 && rendering_driver != "opengl1") {
-				WARN_PRINT("Your video card drivers seem not to support Vulkan, OpenGL 3, or OpenGL 2, switching to OpenGL 1.");
-				rendering_driver = "opengl1";
-				OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
-				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
-				fallback_triggered = true;
-			}
-#endif // GLES1_ENABLED
-			
-			if (!fallback_triggered) {
-				r_error = ERR_CANT_CREATE;
-				
-				if (p_rendering_driver == "vulkan") {
-					OS::get_singleton()->alert(
-					vformat("Your video card drivers seem not to support the required Vulkan version.\n\n"
-						"If possible, consider updating your video card drivers or using the OpenGL drivers.\n\n"
-						"You can enable the OpenGL 3 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl3\n\n"
-						"You can enable the OpenGL 2 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl2\n\n"
-						"You can enable the OpenGL 1 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl1\n\n"
-						"If you recently updated your video card drivers, try rebooting.",
-							executable_name, executable_name, executable_name),
-							"Unable to initialize Vulkan video driver");
-				} else if (p_rendering_driver == "opengl3") {
-					OS::get_singleton()->alert(
-					vformat("Your video card drivers seem not to support the required OpenGL 3 version.\n\n"
-						"If possible, consider updating your video card drivers, using the Vulkan driver, using the OpenGL 2 driver, or using the OpenGL 1 driver.\n\n"
-						"You can enable the Vulkan driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver vulkan\n\n"
-						"You can enable the OpenGL 2 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl2\n\n"
-						"You can enable the OpenGL 1 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl1\n\n"
-						"If you recently updated your video card drivers, try rebooting.",
-							executable_name, executable_name, executable_name),
-							"Unable to initialize OpenGL 3 video driver");
-				} else if (p_rendering_driver == "opengl2") {
-					OS::get_singleton()->alert(
-					vformat("Your video card drivers seem not to support the required OpenGL 2 version.\n\n"
-						"If possible, consider updating your video card drivers, using the Vulkan driver, using the OpenGL 3 driver, or using the OpenGL 1 driver.\n\n"
-						"You can enable the Vulkan driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver vulkan\n\n"
-						"You can enable the OpenGL 3 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl3\n\n"
-						"You can enable the OpenGL 1 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl1\n\n"
-						"If you recently updated your video card drivers, try rebooting.",
-							executable_name, executable_name, executable_name),
-							"Unable to initialize OpenGL 2 video driver");
+		bool rd_ok = false;
+		if (rendering_context->initialize() == OK) {
+			main_window = _create_window(p_mode, p_vsync_mode, p_flags, Rect2i(window_position, p_resolution), p_parent_window);
+			if (main_window != INVALID_WINDOW_ID) {
+				rendering_device = memnew_allocator(RenderingDevice, RenderingDeviceAllocator);
+				if (rendering_device->initialize(rendering_context, MAIN_WINDOW_ID) == OK) {
+					rd_ok = true;
 				} else {
-					OS::get_singleton()->alert(
-					vformat("Your video card drivers seem not to support the required OpenGL 1 version.\n\n"
-						"If possible, consider updating your video card drivers, using the OpenGL 3 driver, using the OpenGL 2 driver, or using the Vulkan driver.\n\n"
-						"You can enable the OpenGL 2 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl2\n\n"
-						"You can enable the OpenGL 3 driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver opengl3\n\n"
-						"You can enable the Vulkan driver by starting the engine from the\n"
-						"command line with the command:\n\n    \"%s\" --rendering-driver vulkan\n\n"
-						"If you recently updated your video card drivers, try rebooting.",
-							executable_name, executable_name, executable_name),
-							"Unable to initialize OpenGL 1 video driver");
+					memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rendering_device);
+					rendering_device = nullptr;
+					delete_sub_window(main_window);
+					main_window = INVALID_WINDOW_ID;
 				}
-				
-				ERR_FAIL_MSG(vformat("Could not initialize %s", rendering_driver));
 			}
 		}
-		driver_found = true;
+
+		if (rd_ok) {
+			driver_found = true;
+		} else {
+			memdelete(rendering_context);
+			rendering_context = nullptr;
+		}
+	}
+
+	if (rd_requested && !driver_found) {
+		bool fallback_triggered = false;
+
+#if defined(GLES3_ENABLED)
+		bool fallback_to_opengl3 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3");
+		if (!fallback_triggered && fallback_to_opengl3 && rendering_driver != "opengl3" && rendering_driver != "opengl2") {
+			WARN_PRINT("Your video card drivers seem not to support the required Vulkan version, switching to OpenGL 3.");
+			rendering_driver = "opengl3";
+			OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+			fallback_triggered = true;
+		}
+#endif // GLES3_ENABLED
+
+#if defined(GLES2_ENABLED)
+		bool fallback_to_opengl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
+		if (!fallback_triggered && fallback_to_opengl2 && rendering_driver != "opengl2") {
+			WARN_PRINT("Your video card drivers seem not to support Vulkan or OpenGL 3, switching to OpenGL 2.");
+			rendering_driver = "opengl2";
+			OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+			fallback_triggered = true;
+		}
+#endif // GLES2_ENABLED
+
+#if defined(GLES1_ENABLED)
+		bool fallback_to_opengl1 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl1");
+		if (!fallback_triggered && fallback_to_opengl1 && rendering_driver != "opengl1") {
+			WARN_PRINT("Your video card drivers seem not to support Vulkan, OpenGL 3, or OpenGL 2, switching to OpenGL 1.");
+			rendering_driver = "opengl1";
+			OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+			fallback_triggered = true;
+		}
+#endif // GLES1_ENABLED
+
+		if (!fallback_triggered) {
+			r_error = ERR_CANT_CREATE;
+
+			if (p_rendering_driver == "vulkan") {
+				OS::get_singleton()->alert(
+				vformat("Your video card drivers seem not to support the required Vulkan version.\n\n"
+					"If possible, consider updating your video card drivers or using the OpenGL drivers.\n\n"
+					"You can enable the OpenGL 3 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl3\n\n"
+					"You can enable the OpenGL 2 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl2\n\n"
+					"You can enable the OpenGL 1 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl1\n\n"
+					"If you recently updated your video card drivers, try rebooting.",
+						executable_name, executable_name, executable_name),
+						"Unable to initialize Vulkan video driver");
+			} else if (p_rendering_driver == "opengl3") {
+				OS::get_singleton()->alert(
+				vformat("Your video card drivers seem not to support the required OpenGL 3 version.\n\n"
+					"If possible, consider updating your video card drivers, using the Vulkan driver, using the OpenGL 2 driver, or using the OpenGL 1 driver.\n\n"
+					"You can enable the Vulkan driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver vulkan\n\n"
+					"You can enable the OpenGL 2 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl2\n\n"
+					"You can enable the OpenGL 1 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl1\n\n"
+					"If you recently updated your video card drivers, try rebooting.",
+						executable_name, executable_name, executable_name),
+						"Unable to initialize OpenGL 3 video driver");
+			} else if (p_rendering_driver == "opengl2") {
+				OS::get_singleton()->alert(
+				vformat("Your video card drivers seem not to support the required OpenGL 2 version.\n\n"
+					"If possible, consider updating your video card drivers, using the Vulkan driver, using the OpenGL 3 driver, or using the OpenGL 1 driver.\n\n"
+					"You can enable the Vulkan driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver vulkan\n\n"
+					"You can enable the OpenGL 3 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl3\n\n"
+					"You can enable the OpenGL 1 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl1\n\n"
+					"If you recently updated your video card drivers, try rebooting.",
+						executable_name, executable_name, executable_name),
+						"Unable to initialize OpenGL 2 video driver");
+			} else {
+				OS::get_singleton()->alert(
+				vformat("Your video card drivers seem not to support the required OpenGL 1 version.\n\n"
+					"If possible, consider updating your video card drivers, using the OpenGL 3 driver, using the OpenGL 2 driver, or using the Vulkan driver.\n\n"
+					"You can enable the OpenGL 2 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl2\n\n"
+					"You can enable the OpenGL 3 driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver opengl3\n\n"
+					"You can enable the Vulkan driver by starting the engine from the\n"
+					"command line with the command:\n\n    \"%s\" --rendering-driver vulkan\n\n"
+					"If you recently updated your video card drivers, try rebooting.",
+						executable_name, executable_name, executable_name),
+						"Unable to initialize OpenGL 1 video driver");
+			}
+
+			ERR_FAIL_MSG(vformat("Could not initialize %s", rendering_driver));
+		}
 	}
 #endif // RD_ENABLED
 
 	Vector<String> driver_attempts;
-	
-	if (p_rendering_driver.begins_with("opengl")) {
+
+	if (rendering_driver.begins_with("opengl")) {
 		// Init context and rendering device multi-layer fallback
 		bool multilayer_fallback = GLOBAL_GET("rendering/rendering_device/driver_fallback_multilayer");
 		bool fb_gles3 = GLOBAL_GET("rendering/gl_compatibility/fallback_to_gles");
@@ -6973,126 +7015,97 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 		bool fb_gles1 = GLOBAL_GET("rendering/gl_classic/fallback_to_gles");
 
 		if (multilayer_fallback) {
-			Vector<String> native_attempts;
-			Vector<String> es_attempts;
+			bool prefer_es = rendering_driver.ends_with("_es");
+			Vector<String> tier_order;
 
-			if (p_rendering_driver.begins_with("opengl3")) {
+			if (rendering_driver.begins_with("opengl3")) {
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
+				tier_order.push_back("opengl3");
 #endif
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
+				tier_order.push_back("opengl1");
+#endif
+			} else if (rendering_driver.begins_with("opengl2")) {
+#ifdef GLES2_ENABLED
+				tier_order.push_back("opengl2");
+#endif
+#ifdef GLES1_ENABLED
+				tier_order.push_back("opengl1");
 #endif
 #ifdef GLES3_ENABLED
-				if (fb_gles3 || rendering_driver == "opengl3_es") {
-					es_attempts.push_back("opengl3_es");
-				}
+				tier_order.push_back("opengl3");
+#endif
+			} else if (rendering_driver.begins_with("opengl1")) {
+#ifdef GLES1_ENABLED
+				tier_order.push_back("opengl1");
 #endif
 #ifdef GLES2_ENABLED
-				if (fb_gles2) {
-					es_attempts.push_back("opengl2_es");
-				}
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_gles1) {
-					es_attempts.push_back("opengl1_es");
-				}
-#endif
-			} else if (p_rendering_driver.begins_with("opengl2")) {
-#ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-#endif
-#ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_gles2 || rendering_driver == "opengl2_es") {
-					es_attempts.push_back("opengl2_es");
-				}
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_gles1) {
-					es_attempts.push_back("opengl1_es");
-				}
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_gles3) {
-					es_attempts.push_back("opengl3_es");
-				}
-#endif
-			} else if (p_rendering_driver.begins_with("opengl1")) {
-#ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-#endif
-#ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-#endif
-#ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_gles1 || rendering_driver == "opengl1_es") {
-					es_attempts.push_back("opengl1_es");
-				}
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_gles2) {
-					es_attempts.push_back("opengl2_es");
-				}
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_gles3) {
-					es_attempts.push_back("opengl3_es");
-				}
+				tier_order.push_back("opengl3");
 #endif
 			} else {
-				driver_attempts.push_back(rendering_driver);
+				tier_order.push_back(rendering_driver.replace("_es", ""));
 			} // rendering_driver.begins_with("opengl3")
 
-			if (p_rendering_driver.ends_with("_es")) {
-				driver_attempts.append_array(es_attempts);
-				driver_attempts.append_array(native_attempts);
-			} else {
-				driver_attempts.append_array(native_attempts);
-				driver_attempts.append_array(es_attempts);
+			for (int t = 0; t < tier_order.size(); t++) {
+				const String &tier = tier_order[t];
+				bool allow_es = false;
+				if (tier == "opengl3") {
+					allow_es = fb_gles3 || rendering_driver == "opengl3_es";
+				} else if (tier == "opengl2") {
+					allow_es = fb_gles2 || rendering_driver == "opengl2_es";
+				} else if (tier == "opengl1") {
+					allow_es = fb_gles1 || rendering_driver == "opengl1_es";
+				}
+
+				if (prefer_es) {
+					if (allow_es) {
+						driver_attempts.push_back(tier + "_es");
+					}
+					driver_attempts.push_back(tier);
+				} else {
+					driver_attempts.push_back(tier);
+					if (allow_es) {
+						driver_attempts.push_back(tier + "_es");
+					}
+				}
 			}
 		} else {
 			// Use only the one the game requested
 			driver_attempts.push_back(rendering_driver);
 
 #ifdef GLES3_ENABLED
-			if (p_rendering_driver == "opengl3" && fb_gles3) {
+			if (rendering_driver == "opengl3" && fb_gles3) {
 				driver_attempts.push_back("opengl3_es");
 			}
 #endif
-			
+
 #ifdef GLES2_ENABLED
-			if (p_rendering_driver == "opengl2" && fb_gles2) {
+			if (rendering_driver == "opengl2" && fb_gles2) {
 				driver_attempts.push_back("opengl2_es");
 			}
 #endif
 
 #ifdef GLES1_ENABLED
-			if (p_rendering_driver == "opengl1" && fb_gles1) {
+			if (rendering_driver == "opengl1" && fb_gles1) {
 				driver_attempts.push_back("opengl1_es");
 			}
 #endif
 		}
-		
-		String requested_driver = p_rendering_driver;
+
+		String requested_driver = rendering_driver;
 
 		for (int attempt_idx = 0; attempt_idx < driver_attempts.size(); attempt_idx++) {
 			rendering_driver = driver_attempts[attempt_idx];
 			bool init_failed = false;
 			bool driver_compiled = false;
 			r_error = OK;
-			
+
 			// Inform the OS of the fallback state.
 			if (rendering_driver.begins_with("opengl3")) {
 				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
@@ -7101,7 +7114,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 			} else if (rendering_driver.begins_with("opengl1")) {
 				OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
 			}
-			
+
 			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
 
 #if defined(GLES3_ENABLED)
@@ -7109,7 +7122,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 				driver_compiled = true;
 				if (getenv("DRI_PRIME") == nullptr) {
 					int use_prime = -1;
-		
+
 					if (getenv("PRIMUS_DISPLAY") ||
 							getenv("PRIMUS_libGLd") ||
 							getenv("PRIMUS_libGLa") ||
@@ -7119,7 +7132,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 						print_verbose("Optirun/primusrun detected. Skipping GPU detection");
 						use_prime = 0;
 					}
-					
+
 					if (OS::get_singleton()->has_environment("GODOT_LEGACY_X11_STUB")) {
 						print_verbose("Legacy X11 stub active. Skipping GPU detection");
 						use_prime = 0;
@@ -7131,7 +7144,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					if (use_prime == -1 && getenv("LD_LIBRARY_PATH") && !getenv("STEAM_RUNTIME_LIBRARY_PATH")) {
 						String ld_library_path(getenv("LD_LIBRARY_PATH"));
 						Vector<String> libraries = ld_library_path.split(":");
-		
+
 						for (int i = 0; i < libraries.size(); ++i) {
 							if (FileAccess::exists(libraries[i] + "/libGL.so.1") ||
 									FileAccess::exists(libraries[i] + "/libGL.so")) {
@@ -7140,12 +7153,12 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 							}
 						}
 					}
-		
+
 					if (use_prime == -1) {
 						print_verbose("Detecting GPUs, set DRI_PRIME in the environment to override GPU detection logic.");
 						use_prime = DetectPrimeX11::detect_prime(3, 3);
 					}
-		
+
 					if (use_prime) {
 						print_line("Found discrete GPU, setting DRI_PRIME=1 to use it.");
 						print_line("Note: Set DRI_PRIME=0 in the environment to disable Godot from using the discrete GPU.");
@@ -7153,7 +7166,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					}
 				}
 			}
-			
+
 			if (rendering_driver == "opengl3") {
 				gl_manager = memnew(GLManager_X11(p_resolution, GLManager_X11::GLES_3_0_COMPATIBLE));
 				if (gl_manager->initialize(x11_display) != OK || gl_manager->open_display(x11_display) != OK) {
@@ -7162,12 +7175,9 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					r_error = ERR_UNAVAILABLE;
 					ERR_PRINT("Could not initialize OpenGL 3 video driver.");
 					init_failed = true;
-				} else {
-					driver_found = true;
-					RasterizerGLES3::make_current(true);
 				}
 			}
-		
+
 			if (rendering_driver == "opengl3_es") {
 				gl_manager_egl = memnew(GLManagerEGL_X11(3, 3));
 				if (gl_manager_egl->initialize() != OK || gl_manager_egl->open_display(x11_display) != OK) {
@@ -7176,9 +7186,6 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					r_error = ERR_UNAVAILABLE;
 					ERR_PRINT("Could not initialize OpenGL ES 3.0 video driver.");
 					init_failed = true;
-				} else {
-					driver_found = true;
-					RasterizerGLES3::make_current(false);
 				}
 			}
 #endif // GLES3_ENABLED
@@ -7188,7 +7195,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 				driver_compiled = true;
 				if (getenv("DRI_PRIME") == nullptr) {
 					int use_prime = -1;
-		
+
 					if (getenv("PRIMUS_DISPLAY") ||
 							getenv("PRIMUS_libGLd") ||
 							getenv("PRIMUS_libGLa") ||
@@ -7198,19 +7205,19 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 						print_verbose("Optirun/primusrun detected. Skipping GPU detection");
 						use_prime = 0;
 					}
-					
+
 					if (OS::get_singleton()->has_environment("GODOT_LEGACY_X11_STUB")) {
 						print_verbose("Legacy X11 stub active. Skipping GPU detection");
 						use_prime = 0;
 					}
-					
+
 					// Some tools use fake libGL libraries and have them override the real one using
 					// LD_LIBRARY_PATH, so we skip them. *But* Steam also sets LD_LIBRARY_PATH for its
 					// runtime and includes system `/lib` and `/lib64`... so ignore Steam.
 					if (use_prime == -1 && getenv("LD_LIBRARY_PATH") && !getenv("STEAM_RUNTIME_LIBRARY_PATH")) {
 						String ld_library_path(getenv("LD_LIBRARY_PATH"));
 						Vector<String> libraries = ld_library_path.split(":");
-		
+
 						for (int i = 0; i < libraries.size(); ++i) {
 							if (FileAccess::exists(libraries[i] + "/libGL.so.1") ||
 									FileAccess::exists(libraries[i] + "/libGL.so")) {
@@ -7219,12 +7226,12 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 							}
 						}
 					}
-		
+
 					if (use_prime == -1) {
 						print_verbose("Detecting GPUs, set DRI_PRIME in the environment to override GPU detection logic.");
 						use_prime = DetectPrimeX11::detect_prime(2, 1);
 					}
-		
+
 					if (use_prime) {
 						print_line("Found discrete GPU, setting DRI_PRIME=1 to use it.");
 						print_line("Note: Set DRI_PRIME=0 in the environment to disable Godot from using the discrete GPU.");
@@ -7232,7 +7239,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					}
 				}
 			}
-			
+
 			if (rendering_driver == "opengl2") {
 				gl_manager = memnew(GLManager_X11(p_resolution, GLManager_X11::GLES_2_1_COMPATIBLE));
 				if (gl_manager->initialize(x11_display) != OK || gl_manager->open_display(x11_display) != OK) {
@@ -7241,12 +7248,9 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					r_error = ERR_UNAVAILABLE;
 					ERR_PRINT("Could not initialize OpenGL 2 video driver.");
 					init_failed = true;
-				} else {
-					driver_found = true;
-					RasterizerGLES2::make_current(true);
 				}
 			}
-		
+
 			if (rendering_driver == "opengl2_es") {
 				gl_manager_egl = memnew(GLManagerEGL_X11(2, 1));
 				if (gl_manager_egl->initialize() != OK || gl_manager_egl->open_display(x11_display) != OK) {
@@ -7255,9 +7259,6 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					r_error = ERR_UNAVAILABLE;
 					ERR_PRINT("Could not initialize OpenGL ES 2.1 video driver.");
 					init_failed = true;
-				} else {
-					driver_found = true;
-					RasterizerGLES2::make_current(false);
 				}
 			}
 #endif // GLES2_ENABLED
@@ -7267,7 +7268,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 				driver_compiled = true;
 				if (getenv("DRI_PRIME") == nullptr) {
 					int use_prime = -1;
-		
+
 					if (getenv("PRIMUS_DISPLAY") ||
 							getenv("PRIMUS_libGLd") ||
 							getenv("PRIMUS_libGLa") ||
@@ -7277,19 +7278,19 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 						print_verbose("Optirun/primusrun detected. Skipping GPU detection");
 						use_prime = 0;
 					}
-					
+
 					if (OS::get_singleton()->has_environment("GODOT_LEGACY_X11_STUB")) {
 						print_verbose("Legacy X11 stub active. Skipping GPU detection");
 						use_prime = 0;
 					}
-		
+
 					// Some tools use fake libGL libraries and have them override the real one using
 					// LD_LIBRARY_PATH, so we skip them. *But* Steam also sets LD_LIBRARY_PATH for its
 					// runtime and includes system `/lib` and `/lib64`... so ignore Steam.
 					if (use_prime == -1 && getenv("LD_LIBRARY_PATH") && !getenv("STEAM_RUNTIME_LIBRARY_PATH")) {
 						String ld_library_path(getenv("LD_LIBRARY_PATH"));
 						Vector<String> libraries = ld_library_path.split(":");
-		
+
 						for (int i = 0; i < libraries.size(); ++i) {
 							if (FileAccess::exists(libraries[i] + "/libGL.so.1") ||
 									FileAccess::exists(libraries[i] + "/libGL.so")) {
@@ -7298,12 +7299,12 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 							}
 						}
 					}
-		
+
 					if (use_prime == -1) {
 						print_verbose("Detecting GPUs, set DRI_PRIME in the environment to override GPU detection logic.");
 						use_prime = DetectPrimeX11::detect_prime(1, 5);
 					}
-		
+
 					if (use_prime) {
 						print_line("Found discrete GPU, setting DRI_PRIME=1 to use it.");
 						print_line("Note: Set DRI_PRIME=0 in the environment to disable Godot from using the discrete GPU.");
@@ -7319,12 +7320,9 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					r_error = ERR_UNAVAILABLE;
 					ERR_PRINT("Could not initialize OpenGL 1 video driver.");
 					init_failed = true;
-				} else {
-					driver_found = true;
-					RasterizerGLES1::make_current(true);
 				}
 			}
-		
+
 			if (rendering_driver == "opengl1_es") {
 				gl_manager_egl = memnew(GLManagerEGL_X11(1, 5));
 				if (gl_manager_egl->initialize() != OK || gl_manager_egl->open_display(x11_display) != OK) {
@@ -7333,9 +7331,6 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					r_error = ERR_UNAVAILABLE;
 					ERR_PRINT("Could not initialize OpenGL ES 1.1 video driver.");
 					init_failed = true;
-				} else {
-					driver_found = true;
-					RasterizerGLES1::make_current(false);
 				}
 			}
 #endif // GLES1_ENABLED
@@ -7346,9 +7341,49 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 			}
 
 			if (!init_failed) {
-				if (driver_attempts[attempt_idx] != requested_driver) {
+				main_window = _create_window(p_mode, p_vsync_mode, p_flags, Rect2i(window_position, p_resolution), p_parent_window);
+				if (main_window == INVALID_WINDOW_ID) {
+					if (gl_manager) {
+						memdelete(gl_manager);
+						gl_manager = nullptr;
+					}
+					if (gl_manager_egl) {
+						memdelete(gl_manager_egl);
+						gl_manager_egl = nullptr;
+					}
+					init_failed = true;
+					r_error = ERR_UNAVAILABLE;
+				}
+			}
+
+			if (!init_failed) {
+				driver_found = true;
+
+#if defined(GLES3_ENABLED)
+				if (rendering_driver == "opengl3") {
+					RasterizerGLES3::make_current(true);
+				} else if (rendering_driver == "opengl3_es") {
+					RasterizerGLES3::make_current(false);
+				}
+#endif
+#if defined(GLES2_ENABLED)
+				if (rendering_driver == "opengl2") {
+					RasterizerGLES2::make_current(true);
+				} else if (rendering_driver == "opengl2_es") {
+					RasterizerGLES2::make_current(false);
+				}
+#endif
+#if defined(GLES1_ENABLED)
+				if (rendering_driver == "opengl1") {
+					RasterizerGLES1::make_current(true);
+				} else if (rendering_driver == "opengl1_es") {
+					RasterizerGLES1::make_current(false);
+				}
+#endif
+
+				if (rendering_driver != requested_driver) {
 					// Set the fallback to the driver that won the battle.
-					OS::get_singleton()->set_current_rendering_driver_name(driver_attempts[attempt_idx], OS::RENDERING_SOURCE_FALLBACK);
+					OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
 
 					String req_api;
 					String req_method;
@@ -7375,10 +7410,10 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 					String fallback_type;
 					String fallback_api;
 
-					if (driver_attempts[attempt_idx].begins_with("opengl3")) {
+					if (rendering_driver.begins_with("opengl3")) {
 						fallback_method = "Compatibility";
 						fallback_api = "GLES3";
-					} else if (driver_attempts[attempt_idx].begins_with("opengl2")) {
+					} else if (rendering_driver.begins_with("opengl2")) {
 						fallback_method = "Legacy";
 						fallback_api = "GLES2";
 					} else {
@@ -7386,7 +7421,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 						fallback_api = "GLES1";
 					}
 
-					if (driver_attempts[attempt_idx].ends_with("_es")) {
+					if (rendering_driver.ends_with("_es")) {
 						fallback_type = "ES";
 					} else {
 						fallback_type = "Native";
@@ -7403,7 +7438,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 	if (unlikely(!driver_found)) {
 		r_error = ERR_UNAVAILABLE;
 
-		if (p_rendering_driver.begins_with("opengl")) {
+		if (rendering_driver.begins_with("opengl")) {
 			OS::get_singleton()->alert(
 				vformat("Your video card drivers seem to not support the required %s version.\n\n"
 						"if possible, consider updating your video card drivers.\n\n"
@@ -7416,21 +7451,12 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 		ERR_FAIL_MSG("Video driver not found.");
 	}
 
-	Point2i window_position;
-	if (p_position != nullptr) {
-		window_position = *p_position;
-	} else {
-		if (p_screen == SCREEN_OF_MAIN_WINDOW) {
-			p_screen = SCREEN_PRIMARY;
-		}
-		Rect2i scr_rect = screen_get_usable_rect(p_screen);
-		window_position = scr_rect.position + (scr_rect.size - p_resolution) / 2;
-	}
-
-	WindowID main_window = _create_window(p_mode, p_vsync_mode, p_flags, Rect2i(window_position, p_resolution), p_parent_window);
 	if (main_window == INVALID_WINDOW_ID) {
-		r_error = ERR_CANT_CREATE;
-		return;
+		main_window = _create_window(p_mode, p_vsync_mode, p_flags, Rect2i(window_position, p_resolution), p_parent_window);
+		if (main_window == INVALID_WINDOW_ID) {
+			r_error = ERR_CANT_CREATE;
+			return;
+		}
 	}
 	for (int i = 0; i < WINDOW_FLAG_MAX; i++) {
 		if (p_flags & (1 << i)) {
@@ -7441,22 +7467,13 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 
 #if defined(RD_ENABLED)
 	if (rendering_context) {
-		rendering_device = memnew_allocator(RenderingDevice, RenderingDeviceAllocator);
-		if (rendering_device->initialize(rendering_context, MAIN_WINDOW_ID) != OK) {
-			memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rendering_device);
-			rendering_device = nullptr;
-			memdelete(rendering_context);
-			rendering_context = nullptr;
-			r_error = ERR_UNAVAILABLE;
-			return;
-		}
 		rendering_device->screen_create(MAIN_WINDOW_ID);
 
 		RendererCompositorRD::make_current();
 	}
 #endif // RD_ENABLED
 
-	{
+	if (xinput2_available && XISelectEvents) {
 		//set all event master mask
 		XIEventMask all_master_event_mask;
 		static unsigned char all_master_mask_data[XIMaskLen(XI_LASTEVENT)] = {};
@@ -7465,9 +7482,7 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 		all_master_event_mask.mask = all_master_mask_data;
 		XISetMask(all_master_event_mask.mask, XI_DeviceChanged);
 		XISetMask(all_master_event_mask.mask, XI_RawMotion);
-		if (XISelectEvents) {
-			XISelectEvents(x11_display, DefaultRootWindow(x11_display), &all_master_event_mask, 1);
-		}
+		XISelectEvents(x11_display, DefaultRootWindow(x11_display), &all_master_event_mask, 1);
 	}
 
 	cursor_size = XcursorGetDefaultSize(x11_display);

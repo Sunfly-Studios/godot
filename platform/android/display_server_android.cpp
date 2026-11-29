@@ -819,19 +819,62 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 	}
 #endif
 
+#if defined(GLES3_ENABLED) || defined(GLES2_ENABLED) || defined(GLES1_ENABLED)
+	if (rendering_driver.begins_with("opengl")) {
+		EGLDisplay egl_display = eglGetCurrentDisplay();
+		EGLContext egl_context = eglGetCurrentContext();
+		EGLint actual_major = 0;
+
+		if (egl_display != EGL_NO_DISPLAY && egl_context != EGL_NO_CONTEXT) {
+			eglQueryContext(egl_display, egl_context, EGL_CONTEXT_CLIENT_VERSION, &actual_major);
+		}
+
+		String synced_driver = rendering_driver;
+		if (actual_major == 3) {
+			synced_driver = "opengl3";
+		} else if (actual_major == 2) {
+			synced_driver = "opengl2";
+		} else if (actual_major == 1) {
+			synced_driver = "opengl1";
+		}
+
+		if (synced_driver != rendering_driver) {
+			WARN_PRINT(vformat("Java EGL context initialized as %s instead of %s. Syncing native renderer.", synced_driver, rendering_driver));
+			rendering_driver = synced_driver;
+			if (rendering_driver == "opengl3") {
+				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+			} else if (rendering_driver == "opengl2") {
+				OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
+			} else if (rendering_driver == "opengl1") {
+				OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
+			}
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+		}
+
+		bool gl_initialized = false;
 #if defined(GLES3_ENABLED)
-	if (rendering_driver == "opengl3") {
-		RasterizerGLES3::make_current(false);
-	}
+		if (rendering_driver == "opengl3") {
+			RasterizerGLES3::make_current(false);
+			gl_initialized = true;
+		}
 #endif
 #if defined(GLES2_ENABLED)
-	if (rendering_driver == "opengl2") {
-		RasterizerGLES2::make_current(false);
-	}
+		if (rendering_driver == "opengl2") {
+			RasterizerGLES2::make_current(false);
+			gl_initialized = true;
+		}
 #endif
 #if defined(GLES1_ENABLED)
-	if (rendering_driver == "opengl1") {
-		RasterizerGLES1::make_current(false);
+		if (rendering_driver == "opengl1") {
+			RasterizerGLES1::make_current(false);
+			gl_initialized = true;
+		}
+#endif
+		if (!gl_initialized) {
+			ERR_PRINT(vformat("OpenGL driver %s was selected by EGL but is not compiled into this build.", rendering_driver));
+			r_error = ERR_UNAVAILABLE;
+			return;
+		}
 	}
 #endif
 

@@ -4052,10 +4052,31 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 	//TODO - do Vulkan and OpenGL support checks, driver selection and fallback
 	rendering_driver = p_rendering_driver;
 
+	Point2i window_position;
+	if (p_position != nullptr) {
+		window_position = *p_position;
+	} else {
+		if (p_screen == SCREEN_OF_MAIN_WINDOW) {
+			p_screen = SCREEN_PRIMARY;
+		}
+		Rect2i scr_rect = screen_get_usable_rect(p_screen);
+		window_position = scr_rect.position + (scr_rect.size - p_resolution) / 2;
+	}
+
+	WindowID main_window = INVALID_WINDOW_ID;
+
 #if defined(RD_ENABLED)
-#if defined(VULKAN_ENABLED)
-#if defined(__x86_64__)
 	bool fallback_to_vulkan = GLOBAL_GET("rendering/rendering_device/fallback_to_vulkan");
+	bool fallback_to_metal = GLOBAL_GET("rendering/rendering_device/fallback_to_metal");
+
+#ifndef VULKAN_ENABLED
+	fallback_to_metal = true; // Always enable fallback if engine was built w/o other driver support.
+#endif
+#ifndef METAL_ENABLED
+	fallback_to_vulkan = true; // Always enable fallback if engine was built w/o other driver support.
+#endif
+
+#if defined(__x86_64__)
 	if (!fallback_to_vulkan) {
 		WARN_PRINT("Metal is not supported on Intel Macs, switching to Vulkan.");
 	}
@@ -4064,61 +4085,110 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 		rendering_driver = "vulkan";
 		OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
 	}
+	fallback_to_metal = false;
 #endif
-	if (rendering_driver == "vulkan") {
-		rendering_context = memnew(RenderingContextDriverVulkanMacOS);
+
+	String rendering_drivers[2];
+	uint32_t rendering_driver_count = 0;
+
+	if (rendering_driver == "metal") {
+#if defined(METAL_ENABLED) && !defined(__x86_64__)
+		rendering_drivers[rendering_driver_count++] = "metal";
+#endif
+#if defined(VULKAN_ENABLED)
+		if (fallback_to_vulkan) {
+			rendering_drivers[rendering_driver_count++] = "vulkan";
+		}
+#endif
+	} else if (rendering_driver == "vulkan") {
+#if defined(VULKAN_ENABLED)
+		rendering_drivers[rendering_driver_count++] = "vulkan";
+#endif
+#if defined(METAL_ENABLED) && !defined(__x86_64__)
+		if (fallback_to_metal) {
+			rendering_drivers[rendering_driver_count++] = "metal";
+		}
+#endif
 	}
+
+	bool rd_requested = (rendering_driver == "vulkan" || rendering_driver == "metal");
+
+	for (uint32_t i = 0; i < rendering_driver_count; i++) {
+		const String &tested_rendering_driver = rendering_drivers[i];
+
+#if defined(VULKAN_ENABLED)
+		if (tested_rendering_driver == "vulkan") {
+			rendering_context = memnew(RenderingContextDriverVulkanMacOS);
+		}
 #endif
 #if defined(METAL_ENABLED)
-	if (rendering_driver == "metal") {
-		rendering_context = memnew(RenderingContextDriverMetal);
-	}
+		if (tested_rendering_driver == "metal") {
+			rendering_context = memnew(RenderingContextDriverMetal);
+		}
 #endif
+		if (rendering_context != nullptr) {
+			if (rendering_context->initialize() == OK) {
+#ifdef METAL_ENABLED
+				if (rendering_driver == "metal" && tested_rendering_driver == "vulkan") {
+					WARN_PRINT("Your video card drivers seem not to support Metal, switching to Vulkan.");
+				}
+#endif
+#ifdef VULKAN_ENABLED
+				if (rendering_driver == "vulkan" && tested_rendering_driver == "metal") {
+					WARN_PRINT("Your video card drivers seem not to support Vulkan, switching to Metal.");
+				}
+#endif
+				rendering_driver = tested_rendering_driver;
+				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, i > 0 ? OS::RENDERING_SOURCE_FALLBACK : OS::get_singleton()->get_current_rendering_driver_name_source());
+				break;
+			}
 
-	if (rendering_context) {
-		if (rendering_context->initialize() != OK) {
 			memdelete(rendering_context);
 			rendering_context = nullptr;
-			
-			bool fallback_triggered = false;
-			
+		}
+	}
+
+	bool rendering_driver_failed = rd_requested && rendering_context == nullptr;
+
+	if (rendering_driver_failed) {
+		bool fallback_triggered = false;
+
 #if defined(GLES3_ENABLED)
-			bool fallback_to_opengl3 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3");
-			if (!fallback_triggered && fallback_to_opengl3 && rendering_driver != "opengl3" && rendering_driver != "opengl2") {
-				WARN_PRINT("Your device seem not to support MoltenVK or Metal, switching to OpenGL 3.");
-				rendering_driver = "opengl3";
-				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
-				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
-				fallback_triggered = true;
-			}
+		bool fallback_to_opengl3 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3");
+		if (!fallback_triggered && fallback_to_opengl3 && rendering_driver != "opengl3" && rendering_driver != "opengl2") {
+			WARN_PRINT("Your device seem not to support MoltenVK or Metal, switching to OpenGL 3.");
+			rendering_driver = "opengl3";
+			OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+			fallback_triggered = true;
+		}
 #endif // GLES3_ENABLED
-			
+
 #if defined(GLES2_ENABLED)
-			bool fallback_to_opengl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
-			if (!fallback_triggered && fallback_to_opengl2 && rendering_driver != "opengl2") {
-				WARN_PRINT("Your device seem not to support MoltenVK, Metal, or OpenGL 3, switching to OpenGL 2.");
-				rendering_driver = "opengl2";
-				OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
-				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
-				fallback_triggered = true;
-			}
+		bool fallback_to_opengl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
+		if (!fallback_triggered && fallback_to_opengl2 && rendering_driver != "opengl2") {
+			WARN_PRINT("Your device seem not to support MoltenVK, Metal, or OpenGL 3, switching to OpenGL 2.");
+			rendering_driver = "opengl2";
+			OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+			fallback_triggered = true;
+		}
 #endif // GLES2_ENABLED
-			
+
 #if defined(GLES1_ENABLED)
-			bool fallback_to_opengl1 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl1");
-			if (!fallback_triggered && fallback_to_opengl1 && rendering_driver != "opengl1") {
-				WARN_PRINT("Your device seem not to support MoltenVK, Metal, OpenGL 3, or OpenGL 2, switching to OpenGL 1.");
-				rendering_driver = "opengl1";
-				OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
-				OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
-				fallback_triggered = true;
-			}
+		bool fallback_to_opengl1 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl1");
+		if (!fallback_triggered && fallback_to_opengl1 && rendering_driver != "opengl1") {
+			WARN_PRINT("Your device seem not to support MoltenVK, Metal, OpenGL 3, or OpenGL 2, switching to OpenGL 1.");
+			rendering_driver = "opengl1";
+			OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+			fallback_triggered = true;
+		}
 #endif // GLES1_ENABLED
 
-			if (!fallback_triggered) {
-				r_error = ERR_CANT_CREATE;
-				ERR_FAIL_MSG("Could not initialize " + rendering_driver);
-			}
+		if (!fallback_triggered) {
+			r_error = ERR_CANT_CREATE;
+			ERR_FAIL_MSG("Could not initialize " + rendering_driver);
 		}
 	}
 #endif
@@ -4133,108 +4203,70 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 		Vector<String> driver_attempts;
 
 		if (multilayer_fallback) {
-			Vector<String> native_attempts;
-			Vector<String> angle_attempts;
-			Vector<String> forced_attempts;
+			bool prefer_angle = rendering_driver.ends_with("_angle");
+			Vector<String> tier_order;
 
 			if (rendering_driver.begins_with("opengl3")) {
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
+				tier_order.push_back("opengl3");
 #endif
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_angle3 || rendering_driver == "opengl3_angle") {
-					angle_attempts.push_back("opengl3_angle");
-				}
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_angle2) {
-					angle_attempts.push_back("opengl2_angle");
-				}
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_angle1) {
-					angle_attempts.push_back("opengl1_angle");
-				}
+				tier_order.push_back("opengl1");
 #endif
 			} else if (rendering_driver.begins_with("opengl2")) {
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
+				tier_order.push_back("opengl1");
 #endif
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_angle2 || rendering_driver == "opengl2_angle") {
-					angle_attempts.push_back("opengl2_angle");
-				}
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_angle1) {
-					angle_attempts.push_back("opengl1_angle");
-				}
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_angle3) {
-					angle_attempts.push_back("opengl3_angle");
-				}
+				tier_order.push_back("opengl3");
 #endif
 			} else if (rendering_driver.begins_with("opengl1")) {
 #ifdef GLES1_ENABLED
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
+				tier_order.push_back("opengl1");
 #endif
 #ifdef GLES2_ENABLED
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				tier_order.push_back("opengl2");
 #endif
 #ifdef GLES3_ENABLED
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
-#endif
-#ifdef GLES1_ENABLED
-				if (fb_angle1 || rendering_driver == "opengl1_angle") {
-					angle_attempts.push_back("opengl1_angle");
-				}
-#endif
-#ifdef GLES2_ENABLED
-				if (fb_angle2) {
-					angle_attempts.push_back("opengl2_angle");
-				}
-#endif
-#ifdef GLES3_ENABLED
-				if (fb_angle3) {
-					angle_attempts.push_back("opengl3_angle");
-				}
+				tier_order.push_back("opengl3");
 #endif
 			} else {
-				native_attempts.push_back(rendering_driver);
-				forced_attempts.push_back(rendering_driver + "_forced");
+				tier_order.push_back(rendering_driver.replace("_angle", ""));
 			} // rendering_driver.begins_with("opengl3")
 
-			if (rendering_driver.ends_with("_angle")) {
-				driver_attempts.append_array(angle_attempts);
-				driver_attempts.append_array(native_attempts);
-				driver_attempts.append_array(forced_attempts);
-			} else {
-				driver_attempts.append_array(native_attempts);
-				driver_attempts.append_array(angle_attempts);
-				driver_attempts.append_array(forced_attempts);
+			Vector<String> forced_attempts;
+			for (int t = 0; t < tier_order.size(); t++) {
+				const String &tier = tier_order[t];
+				bool allow_angle = false;
+				if (tier == "opengl3") {
+					allow_angle = fb_angle3 || rendering_driver == "opengl3_angle";
+				} else if (tier == "opengl2") {
+					allow_angle = fb_angle2 || rendering_driver == "opengl2_angle";
+				} else if (tier == "opengl1") {
+					allow_angle = fb_angle1 || rendering_driver == "opengl1_angle";
+				}
+
+				if (prefer_angle) {
+					if (allow_angle) {
+						driver_attempts.push_back(tier + "_angle");
+					}
+					driver_attempts.push_back(tier);
+				} else {
+					driver_attempts.push_back(tier);
+					if (allow_angle) {
+						driver_attempts.push_back(tier + "_angle");
+					}
+				}
+				forced_attempts.push_back(tier + "_forced");
 			}
+
+			driver_attempts.append_array(forced_attempts);
 		} else {
 			// Use only the one the game requested, plus its direct ANGLE fallback
 			driver_attempts.push_back(rendering_driver);
@@ -4260,7 +4292,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 			}
 #endif
 		}
-		
+
 		String requested_driver = rendering_driver;
 		bool opengl_initialized = false;
 
@@ -4270,7 +4302,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 			bool driver_compiled = false;
 			bool ignore_blacklist = false;
 			r_error = OK;
-			
+
 			if (rendering_driver.ends_with("_forced")) {
 				ignore_blacklist = true;
 				rendering_driver = rendering_driver.replace("_forced", "");
@@ -4397,10 +4429,26 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 			}
 
 			if (!init_failed) {
+				main_window = _create_window(p_mode, p_vsync_mode, Rect2i(window_position, p_resolution));
+				if (main_window == INVALID_WINDOW_ID) {
+					if (gl_manager_legacy) {
+						memdelete(gl_manager_legacy);
+						gl_manager_legacy = nullptr;
+					}
+					if (gl_manager_angle) {
+						memdelete(gl_manager_angle);
+						gl_manager_angle = nullptr;
+					}
+					init_failed = true;
+					r_error = ERR_UNAVAILABLE;
+				}
+			}
+
+			if (!init_failed) {
 				opengl_initialized = true;
-				if (driver_attempts[attempt_idx] != requested_driver) {
+				if (rendering_driver != requested_driver) {
 					// Set the fallback to the driver that won the battle.
-					OS::get_singleton()->set_current_rendering_driver_name(driver_attempts[attempt_idx], OS::RENDERING_SOURCE_FALLBACK);
+					OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
 
 					String req_api;
 					String req_method;
@@ -4427,10 +4475,10 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 					String fallback_type;
 					String fallback_api;
 
-					if (driver_attempts[attempt_idx].begins_with("opengl3")) {
+					if (rendering_driver.begins_with("opengl3")) {
 						fallback_method = "Compatibility";
 						fallback_api = "GLES3";
-					} else if (driver_attempts[attempt_idx].begins_with("opengl2")) {
+					} else if (rendering_driver.begins_with("opengl2")) {
 						fallback_method = "Legacy";
 						fallback_api = "GLES2";
 					} else {
@@ -4438,7 +4486,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 						fallback_api = "GLES1";
 					}
 
-					if (driver_attempts[attempt_idx].ends_with("_angle")) {
+					if (rendering_driver.ends_with("_angle")) {
 						fallback_type = "ANGLE";
 					} else {
 						fallback_type = "Native";
@@ -4453,23 +4501,15 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 
 		// Really should NOT happen under any circumstance.
 		if (unlikely(!opengl_initialized)) {
+			r_error = ERR_UNAVAILABLE;
 			ERR_FAIL_MSG("Could not initialize any OpenGL drivers.");
 		}
 	} // rendering_device.begins_with("opengl")
 
-	Point2i window_position;
-	if (p_position != nullptr) {
-		window_position = *p_position;
-	} else {
-		if (p_screen == SCREEN_OF_MAIN_WINDOW) {
-			p_screen = SCREEN_PRIMARY;
-		}
-		Rect2i scr_rect = screen_get_usable_rect(p_screen);
-		window_position = scr_rect.position + (scr_rect.size - p_resolution) / 2;
+	if (main_window == INVALID_WINDOW_ID) {
+		main_window = _create_window(p_mode, p_vsync_mode, Rect2i(window_position, p_resolution));
+		ERR_FAIL_COND(main_window == INVALID_WINDOW_ID);
 	}
-
-	WindowID main_window = _create_window(p_mode, p_vsync_mode, Rect2i(window_position, p_resolution));
-	ERR_FAIL_COND(main_window == INVALID_WINDOW_ID);
 	for (int i = 0; i < WINDOW_FLAG_MAX; i++) {
 		if (p_flags & (1 << i)) {
 			window_set_flag(WindowFlags(i), true, main_window);

@@ -335,7 +335,8 @@ class GodotGLRenderView extends GLSurfaceView implements GodotRenderView {
 
 				setEGLConfigChooser(
 						new RegularFallbackConfigChooser(8, 8, 8, 8, 24, 0, glMajor,
-								new RegularConfigChooser(8, 8, 8, 8, 16, 0, glMajor)));
+								new RegularFallbackConfigChooser(8, 8, 8, 8, 16, 0, glMajor,
+										new RegularConfigChooser(5, 6, 5, 0, 16, 0, glMajor))));
 				break;
 		}
 	}

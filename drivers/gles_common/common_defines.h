@@ -99,4 +99,10 @@
 #define GL_MAX_VERTEX_UNITS_OES 0x86A4
 #endif
 
+// Platform specifics
+
+#ifndef EGL_CONTEXT_CLIENT_VERSION
+#define EGL_CONTEXT_CLIENT_VERSION 0x3098
+#endif
+
 #endif // COMMON_DEFINES_GLES_COMMON_H

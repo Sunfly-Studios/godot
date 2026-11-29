@@ -1145,65 +1145,133 @@ DisplayServerWeb::DisplayServerWeb(const String &p_rendering_driver, WindowMode 
 
 	bool webgl_inited = false;
 
+	if (p_rendering_driver == "dummy") {
+		RasterizerDummy::make_current();
+		webgl_inited = true;
+	} else {
+		bool multilayer_fallback = GLOBAL_GET("rendering/rendering_device/driver_fallback_multilayer");
+		bool fallback_to_opengl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
+
+		Vector<String> driver_attempts;
+		if (p_rendering_driver == "opengl3") {
 #ifdef GLES3_ENABLED
-	if (p_rendering_driver == "opengl3") {
-		if (godot_js_display_has_webgl(2)) {
-			EmscriptenWebGLContextAttributes attributes;
-			emscripten_webgl_init_context_attributes(&attributes);
-			attributes.alpha = OS::get_singleton()->is_layered_allowed();
-			attributes.antialias = false;
-			attributes.majorVersion = 2;
-			attributes.explicitSwapControl = true;
-
-			webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
-			webgl_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;
-		}
-
-		if (webgl_inited) {
-			if (!emscripten_webgl_enable_extension(webgl_ctx, "OVR_multiview2")) {
-				print_verbose("Failed to enable WebXR extension.");
-			}
-			RasterizerGLES3::make_current(false);
-		}
-	}
-#endif // GLES3_ENABLED
-	
+			driver_attempts.push_back("opengl3");
+#endif
 #ifdef GLES2_ENABLED
-	bool fallback_to_opengl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
-	bool attempting_fallback = !webgl_inited && p_rendering_driver == "opengl3" && fallback_to_opengl2;
-
-	if (p_rendering_driver == "opengl2" || attempting_fallback) {
-		if (attempting_fallback) {
-			print_verbose("WebGL2 failed to initialize. Initializing WebGL1.");
+			if (fallback_to_opengl2 || multilayer_fallback) {
+				driver_attempts.push_back("opengl2");
+			}
+#endif
+		} else if (p_rendering_driver == "opengl2") {
+#ifdef GLES2_ENABLED
+			driver_attempts.push_back("opengl2");
+#endif
+#ifdef GLES3_ENABLED
+			if (multilayer_fallback) {
+				driver_attempts.push_back("opengl3");
+			}
+#endif
+		} else {
+#ifdef GLES3_ENABLED
+			driver_attempts.push_back("opengl3");
+#endif
+#ifdef GLES2_ENABLED
+			if (fallback_to_opengl2 || multilayer_fallback) {
+				driver_attempts.push_back("opengl2");
+			}
+#endif
 		}
 
-		if (godot_js_display_has_webgl(1)) {
-			EmscriptenWebGLContextAttributes attributes;
-			emscripten_webgl_init_context_attributes(&attributes);
-			attributes.alpha = OS::get_singleton()->is_layered_allowed();
-			attributes.antialias = false;
-			attributes.majorVersion = 1;
+		for (int attempt_idx = 0; attempt_idx < driver_attempts.size(); attempt_idx++) {
+			const String &tested_driver = driver_attempts[attempt_idx];
 
-			// Must be false unlike in WebGL2 because Emscripten's
-			// polyfill for explicit swapping is notoriously fragile
-			// and _will_ cause issues on some browsers under WebGL1.
-			attributes.explicitSwapControl = false;
+#ifdef GLES3_ENABLED
+			if (tested_driver == "opengl3") {
+				if (godot_js_display_has_webgl(2)) {
+					EmscriptenWebGLContextAttributes attributes;
+					emscripten_webgl_init_context_attributes(&attributes);
+					attributes.alpha = OS::get_singleton()->is_layered_allowed();
+					attributes.antialias = false;
+					attributes.majorVersion = 2;
+					attributes.explicitSwapControl = true;
 
-			webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
-			webgl_inited = webgl_ctx && emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS;
-		}
+					webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
+					if (webgl_ctx > 0) {
+						if (emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS) {
+							webgl_inited = true;
+						} else {
+							emscripten_webgl_destroy_context(webgl_ctx);
+							webgl_ctx = 0;
+						}
+					} else {
+						webgl_ctx = 0;
+					}
+				}
 
-		if (webgl_inited) {
-			RasterizerGLES2::make_current(false);
+				if (webgl_inited) {
+					if (tested_driver != p_rendering_driver) {
+						OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+						OS::get_singleton()->set_current_rendering_driver_name("opengl3", OS::RENDERING_SOURCE_FALLBACK);
+					}
+					if (!emscripten_webgl_enable_extension(webgl_ctx, "OVR_multiview2")) {
+						print_verbose("Failed to enable WebXR extension.");
+					}
+					RasterizerGLES3::make_current(false);
+					break;
+				}
+			}
+#endif // GLES3_ENABLED
+
+#ifdef GLES2_ENABLED
+			if (tested_driver == "opengl2") {
+				if (tested_driver != p_rendering_driver) {
+					print_verbose("WebGL2 failed to initialize. Initializing WebGL1.");
+				}
+
+				if (godot_js_display_has_webgl(1)) {
+					EmscriptenWebGLContextAttributes attributes;
+					emscripten_webgl_init_context_attributes(&attributes);
+					attributes.alpha = OS::get_singleton()->is_layered_allowed();
+					attributes.antialias = false;
+					attributes.majorVersion = 1;
+
+					// Must be false unlike in WebGL2 because Emscripten's
+					// polyfill for explicit swapping is fragile and WILL
+					// cause issues on some browsers under WebGL1.
+					attributes.explicitSwapControl = false;
+
+					webgl_ctx = emscripten_webgl_create_context(canvas_id, &attributes);
+					if (webgl_ctx > 0) {
+						if (emscripten_webgl_make_context_current(webgl_ctx) == EMSCRIPTEN_RESULT_SUCCESS) {
+							webgl_inited = true;
+						} else {
+							emscripten_webgl_destroy_context(webgl_ctx);
+							webgl_ctx = 0;
+						}
+					} else {
+						webgl_ctx = 0;
+					}
+				}
+
+				if (webgl_inited) {
+					if (tested_driver != p_rendering_driver) {
+						OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
+						OS::get_singleton()->set_current_rendering_driver_name("opengl2", OS::RENDERING_SOURCE_FALLBACK);
+					}
+					RasterizerGLES2::make_current(false);
+					break;
+				}
+			}
+#endif // GLES2_ENABLED
 		}
 	}
-#endif // GLES2_ENABLED
 
 	if (!webgl_inited) {
 		OS::get_singleton()->alert(
 				"Your browser seems not to support WebGL 2 or WebGL 1.\n\n"
 				"If possible, consider updating your browser version and video card drivers.",
 				"Unable to initialize WebGL video driver");
+		OS::get_singleton()->set_current_rendering_driver_name("dummy", OS::RENDERING_SOURCE_FALLBACK);
 		RasterizerDummy::make_current();
 	}
 

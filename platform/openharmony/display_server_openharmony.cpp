@@ -92,7 +92,7 @@ DisplayServer *DisplayServerOpenHarmony::create_func(const String &p_rendering_d
 		if (p_rendering_driver == "vulkan") {
 			OS::get_singleton()->alert(
 					"Your device seems not to support the required Vulkan version.\n\n"
-					"Please try exporting your game using the 'gl_compatibility' renderer, or the 'gl_classic' renderer.",
+					"Please try exporting your game using the 'gl_compatibility' renderer, or the 'gl_legacy' renderer.",
 					"Unable to initialize Vulkan video driver");
 		} else if (p_rendering_driver == "opengl3") {
 			OS::get_singleton()->alert(
@@ -161,6 +161,7 @@ void DisplayServerOpenHarmony::free_vulkan_global_context() {
 	if (rendering_context_global != nullptr) {
 		memdelete(rendering_context_global);
 		rendering_context_global = nullptr;
+		rendering_context_global_checked = false;
 	}
 }
 #endif
@@ -177,61 +178,101 @@ DisplayServerOpenHarmony::DisplayServerOpenHarmony(const String &p_rendering_dri
 
 #ifdef VULKAN_ENABLED
 	if (rendering_driver == "vulkan") {
+		check_vulkan_global_context(true);
 		if (rendering_context_global == nullptr) {
 			ERR_PRINT("Can't initialize display server with Vulkan driver because no Vulkan context is available.");
 			r_error = ERR_UNAVAILABLE;
 			return;
 		}
 
+		rendering_context = rendering_context_global;
+
 		OHNativeWindow *native_window = OS_OpenHarmony::get_singleton()->get_native_window();
 		if (unlikely(native_window == nullptr)) {
 			ERR_PRINT("OpenHarmony native window is null.");
-			memdelete(rendering_context);
 			rendering_context = nullptr;
+			free_vulkan_global_context();
 			r_error = ERR_UNAVAILABLE;
 			return;
 		}
 
 		RenderingContextDriverVulkanOpenHarmony::WindowPlatformData vulkan;
 		vulkan.window = native_window;
-	
+
 		if (rendering_context->window_create(MAIN_WINDOW_ID, &vulkan) != OK) {
 			ERR_PRINT(vformat("Failed to create %s window.", rendering_driver));
-			memdelete(rendering_context);
 			rendering_context = nullptr;
+			free_vulkan_global_context();
 			r_error = ERR_UNAVAILABLE;
 			return;
 		}
-	
+
 		Size2i display_size = OS_OpenHarmony::get_singleton()->get_display_size();
 		rendering_context->window_set_size(MAIN_WINDOW_ID, display_size.width, display_size.height);
 		rendering_context->window_set_vsync_mode(MAIN_WINDOW_ID, p_vsync_mode);
-	
+
 		rendering_device = memnew_allocator(RenderingDevice, RenderingDeviceAllocator);
 		if (rendering_device->initialize(rendering_context, MAIN_WINDOW_ID) != OK) {
 			memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rendering_device);
 			rendering_device = nullptr;
-			memdelete(rendering_context);
+			rendering_context->window_destroy(MAIN_WINDOW_ID);
 			rendering_context = nullptr;
-			memdelete(rendering_context_global);
-			rendering_context_global = nullptr;
+			free_vulkan_global_context();
 			r_error = ERR_UNAVAILABLE;
 			return;
 		}
 		rendering_device->screen_create(MAIN_WINDOW_ID);
-	
+
 		RendererCompositorRD::make_current();
 	}
 #endif
 
+#if defined(GLES3_ENABLED) || defined(GLES2_ENABLED)
+	if (rendering_driver.begins_with("opengl")) {
+		EGLDisplay egl_display = eglGetCurrentDisplay();
+		EGLContext egl_context = eglGetCurrentContext();
+		EGLint actual_major = 0;
+
+		if (egl_display != EGL_NO_DISPLAY && egl_context != EGL_NO_CONTEXT) {
+			eglQueryContext(egl_display, egl_context, EGL_CONTEXT_CLIENT_VERSION, &actual_major);
+		}
+
+		String synced_driver = rendering_driver;
+		if (actual_major == 3) {
+			synced_driver = "opengl3";
+		} else if (actual_major == 2) {
+			synced_driver = "opengl2";
+		}
+
+		if (synced_driver != rendering_driver) {
+			WARN_PRINT(vformat("OpenHarmony EGL context initialized as %s instead of %s. Syncing native renderer.", synced_driver, rendering_driver));
+			rendering_driver = synced_driver;
+			if (rendering_driver == "opengl3") {
+				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+			} else if (rendering_driver == "opengl2") {
+				OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
+			}
+			OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+		}
+
+		bool gl_initialized = false;
 #if defined(GLES3_ENABLED)
-	if (rendering_driver == "opengl3") {
-		RasterizerGLES3::make_current(false);
-	}
+		if (rendering_driver == "opengl3") {
+			RasterizerGLES3::make_current(false);
+			gl_initialized = true;
+		}
 #endif
 #if defined(GLES2_ENABLED)
-	if (rendering_driver == "opengl2") {
-		RasterizerGLES2::make_current(false);
+		if (rendering_driver == "opengl2") {
+			RasterizerGLES2::make_current(false);
+			gl_initialized = true;
+		}
+#endif
+		if (!gl_initialized) {
+			ERR_PRINT(vformat("OpenGL driver %s was selected by EGL but is not compiled into this build.", rendering_driver));
+			r_error = ERR_UNAVAILABLE;
+			return;
+		}
 	}
 #endif
 
@@ -247,10 +288,10 @@ DisplayServerOpenHarmony::~DisplayServerOpenHarmony() {
 		rendering_device = nullptr;
 	}
 
-	if (rendering_context) {
-		memdelete(rendering_context);
-		rendering_context = nullptr;
-	}
+	rendering_context = nullptr;
+#ifdef VULKAN_ENABLED
+	free_vulkan_global_context();
+#endif
 #endif
 }
 

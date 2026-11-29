@@ -614,7 +614,7 @@ class Godot(private val context: Context) {
 
 			Log.d(TAG, "Render view should be transparent: $shouldBeTransparent")
 
-			val nativeRenderer = getNativeRenderer();
+			val nativeRenderer = resolveGLRenderer(getNativeRenderer())
 			renderView = when (nativeRenderer) {
 				"vulkan" -> {
 					GodotVulkanRenderView(host, this, godotInputHandler, shouldBeTransparent)
@@ -1016,6 +1016,120 @@ class Godot(private val context: Context) {
 			java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl2")) ||
 			java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl1"))
 		)
+	}
+
+	/**
+	 * Resolves the highest supported OpenGL ES driver along the fallback ladder
+	 * before creating the GodotGLRenderView.
+	 */
+	private fun resolveGLRenderer(requestedDriver: String): String {
+		if (!requestedDriver.startsWith("opengl")) {
+			return requestedDriver
+		}
+
+		val multilayerFallback = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/driver_fallback_multilayer"))
+		val fbGl3 = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl3"))
+		val fbGl2 = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl2"))
+		val fbGl1 = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl1"))
+
+		val attempts = ArrayList<String>()
+		if (multilayerFallback) {
+			when (requestedDriver) {
+				"opengl3" -> {
+					attempts.add("opengl3")
+					attempts.add("opengl2")
+					attempts.add("opengl1")
+				}
+				"opengl2" -> {
+					attempts.add("opengl2")
+					attempts.add("opengl1")
+					attempts.add("opengl3")
+				}
+				"opengl1" -> {
+					attempts.add("opengl1")
+					attempts.add("opengl2")
+					attempts.add("opengl3")
+				}
+				else -> attempts.add(requestedDriver)
+			}
+		} else {
+			attempts.add(requestedDriver)
+			if (requestedDriver == "opengl3") {
+				if (fbGl2) {
+					attempts.add("opengl2")
+				}
+				if (fbGl1) {
+					attempts.add("opengl1")
+				}
+			} else if (requestedDriver == "opengl2") {
+				if (fbGl1) {
+					attempts.add("opengl1")
+				}
+			}
+		}
+
+		for (candidate in attempts) {
+			val major = when (candidate) {
+				"opengl3" -> 3
+				"opengl2" -> 2
+				"opengl1" -> 1
+				else -> 0
+			}
+			if (major > 0 && isGLESVersionSupported(major)) {
+				if (candidate != requestedDriver) {
+					Log.w(TAG, "Requested $requestedDriver is not supported by EGL, falling back to $candidate.")
+				}
+				return candidate
+			}
+		}
+
+		return requestedDriver
+	}
+
+	/**
+	 * Probes EGL_DEFAULT_DISPLAY to verify that an EGLConfig and EGLContext can be created
+	 * for the requested OpenGL ES major version.
+	 */
+	private fun isGLESVersionSupported(glMajor: Int): Boolean {
+		val egl = javax.microedition.khronos.egl.EGLContext.getEGL() as? javax.microedition.khronos.egl.EGL10 ?: return false
+		val display = egl.eglGetDisplay(javax.microedition.khronos.egl.EGL10.EGL_DEFAULT_DISPLAY)
+		if (display == javax.microedition.khronos.egl.EGL10.EGL_NO_DISPLAY) {
+			return false
+		}
+		val version = IntArray(2)
+		if (!egl.eglInitialize(display, version)) {
+			return false
+		}
+
+		val renderableType = when (glMajor) {
+			3 -> 0x0040 // EGL_OPENGL_ES3_BIT
+			2 -> 0x0004 // EGL_OPENGL_ES2_BIT
+			else -> 0x0001 // EGL_OPENGL_ES_BIT
+		}
+		val configAttribs = intArrayOf(
+			javax.microedition.khronos.egl.EGL10.EGL_RED_SIZE, 4,
+			javax.microedition.khronos.egl.EGL10.EGL_GREEN_SIZE, 4,
+			javax.microedition.khronos.egl.EGL10.EGL_BLUE_SIZE, 4,
+			javax.microedition.khronos.egl.EGL10.EGL_RENDERABLE_TYPE, renderableType,
+			javax.microedition.khronos.egl.EGL10.EGL_NONE
+		)
+		val configs = arrayOfNulls<javax.microedition.khronos.egl.EGLConfig>(1)
+		val numConfig = IntArray(1)
+		if (!egl.eglChooseConfig(display, configAttribs, configs, 1, numConfig) || numConfig[0] <= 0 || configs[0] == null) {
+			return false
+		}
+
+		val contextAttribs = if (glMajor == 1) {
+			intArrayOf(javax.microedition.khronos.egl.EGL10.EGL_NONE)
+		} else {
+			intArrayOf(0x3098 /* EGL_CONTEXT_CLIENT_VERSION */, glMajor, javax.microedition.khronos.egl.EGL10.EGL_NONE)
+		}
+		val ctx = egl.eglCreateContext(display, configs[0], javax.microedition.khronos.egl.EGL10.EGL_NO_CONTEXT, contextAttribs)
+		if (ctx == null || ctx == javax.microedition.khronos.egl.EGL10.EGL_NO_CONTEXT) {
+			return false
+		}
+		egl.eglDestroyContext(display, ctx)
+		return true
 	}
 
 	/**

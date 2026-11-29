@@ -68,6 +68,8 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 	CALayer *layer = nullptr;
 
 	bool multilayer_fallback = GLOBAL_GET("rendering/rendering_device/driver_fallback_multilayer");
+	bool fb_vulkan = GLOBAL_GET("rendering/rendering_device/fallback_to_vulkan");
+	bool fb_metal = GLOBAL_GET("rendering/rendering_device/fallback_to_metal");
 	bool fb_gl3 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl3");
 	bool fb_gl2 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl2");
 	bool fb_gl1 = GLOBAL_GET("rendering/rendering_device/fallback_to_opengl1");
@@ -75,148 +77,164 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 	bool fb_angle2 = GLOBAL_GET("rendering/gl_legacy/fallback_to_angle");
 	bool fb_angle1 = GLOBAL_GET("rendering/gl_classic/fallback_to_angle");
 
+#ifndef VULKAN_ENABLED
+	fb_metal = true;
+#endif
+#ifndef METAL_ENABLED
+	fb_vulkan = true;
+#endif
+
 	Vector<String> driver_attempts;
 
 	if (multilayer_fallback) {
 		Vector<String> rd_attempts;
-		Vector<String> native_attempts;
-		Vector<String> angle_attempts;
-		Vector<String> forced_attempts;
+		Vector<String> tier_order;
+		bool prefer_angle = rendering_driver.ends_with("_angle");
 
 		if (rendering_driver == "metal" || rendering_driver == "vulkan") {
+			if (rendering_driver == "metal") {
 #if defined(METAL_ENABLED)
-			rd_attempts.push_back("metal");
+				rd_attempts.push_back("metal");
 #endif
 #if defined(VULKAN_ENABLED)
-			rd_attempts.push_back("vulkan");
+				if (fb_vulkan) {
+					rd_attempts.push_back("vulkan");
+				}
+#endif
+			} else {
+#if defined(VULKAN_ENABLED)
+				rd_attempts.push_back("vulkan");
+#endif
+#if defined(METAL_ENABLED)
+				if (fb_metal) {
+					rd_attempts.push_back("metal");
+				}
+#endif
+			}
+#if defined(GLES3_ENABLED)
+			if (fb_gl3) {
+				tier_order.push_back("opengl3");
+			}
+#endif
+#if defined(GLES2_ENABLED)
+			if (fb_gl2) {
+				tier_order.push_back("opengl2");
+			}
+#endif
+#if defined(GLES1_ENABLED)
+			if (fb_gl1) {
+				tier_order.push_back("opengl1");
+			}
+#endif
+		} else if (rendering_driver.begins_with("opengl3")) {
+#if defined(GLES3_ENABLED)
+			tier_order.push_back("opengl3");
+#endif
+#if defined(GLES2_ENABLED)
+			tier_order.push_back("opengl2");
+#endif
+#if defined(GLES1_ENABLED)
+			tier_order.push_back("opengl1");
+#endif
+		} else if (rendering_driver.begins_with("opengl2")) {
+#if defined(GLES2_ENABLED)
+			tier_order.push_back("opengl2");
+#endif
+#if defined(GLES1_ENABLED)
+			tier_order.push_back("opengl1");
+#endif
+#if defined(GLES3_ENABLED)
+			tier_order.push_back("opengl3");
+#endif
+		} else if (rendering_driver.begins_with("opengl1")) {
+#if defined(GLES1_ENABLED)
+			tier_order.push_back("opengl1");
+#endif
+#if defined(GLES2_ENABLED)
+			tier_order.push_back("opengl2");
+#endif
+#if defined(GLES3_ENABLED)
+			tier_order.push_back("opengl3");
+#endif
+		} else {
+			driver_attempts.push_back(rendering_driver);
+		}
+
+		driver_attempts.append_array(rd_attempts);
+		for (int t = 0; t < tier_order.size(); t++) {
+			const String &tier = tier_order[t];
+			bool allow_angle = false;
+			if (tier == "opengl3") {
+				allow_angle = fb_angle3 || rendering_driver == "opengl3_angle";
+			} else if (tier == "opengl2") {
+				allow_angle = fb_angle2 || rendering_driver == "opengl2_angle";
+			} else if (tier == "opengl1") {
+				allow_angle = fb_angle1 || rendering_driver == "opengl1_angle";
+			}
+
+			if (prefer_angle) {
+				if (allow_angle) {
+					driver_attempts.push_back(tier + "_angle");
+				}
+				driver_attempts.push_back(tier);
+			} else {
+				driver_attempts.push_back(tier);
+				if (allow_angle) {
+					driver_attempts.push_back(tier + "_angle");
+				}
+			}
+		}
+	} else {
+		driver_attempts.push_back(rendering_driver);
+		if (rendering_driver == "metal" || rendering_driver == "vulkan") {
+#if defined(VULKAN_ENABLED)
+			if (rendering_driver == "metal" && fb_vulkan) {
+				driver_attempts.push_back("vulkan");
+			}
+#endif
+#if defined(METAL_ENABLED)
+			if (rendering_driver == "vulkan" && fb_metal) {
+				driver_attempts.push_back("metal");
+			}
 #endif
 #if defined(GLES3_ENABLED)
 			if (fb_gl3) {
-				native_attempts.push_back("opengl3");
-				forced_attempts.push_back("opengl3_forced");
+				driver_attempts.push_back("opengl3");
 				if (fb_angle3) {
-					angle_attempts.push_back("opengl3_angle");
+					driver_attempts.push_back("opengl3_angle");
 				}
 			}
 #endif
 #if defined(GLES2_ENABLED)
 			if (fb_gl2) {
-				native_attempts.push_back("opengl2");
-				forced_attempts.push_back("opengl2_forced");
+				driver_attempts.push_back("opengl2");
 				if (fb_angle2) {
-					angle_attempts.push_back("opengl2_angle");
+					driver_attempts.push_back("opengl2_angle");
 				}
 			}
 #endif
 #if defined(GLES1_ENABLED)
 			if (fb_gl1) {
-				native_attempts.push_back("opengl1");
-				forced_attempts.push_back("opengl1_forced");
+				driver_attempts.push_back("opengl1");
 				if (fb_angle1) {
-					angle_attempts.push_back("opengl1_angle");
+					driver_attempts.push_back("opengl1_angle");
 				}
 			}
 #endif
-		} else if (rendering_driver.begins_with("opengl3")) {
-#if defined(GLES3_ENABLED)
-			native_attempts.push_back("opengl3");
-			forced_attempts.push_back("opengl3_forced");
-			if (fb_angle3 || rendering_driver == "opengl3_angle") {
-				angle_attempts.push_back("opengl3_angle");
-			}
-#endif
-#if defined(GLES2_ENABLED)
-			native_attempts.push_back("opengl2");
-			forced_attempts.push_back("opengl2_forced");
-			if (fb_angle2) {
-				angle_attempts.push_back("opengl2_angle");
-			}
-#endif
-#if defined(GLES1_ENABLED)
-			native_attempts.push_back("opengl1");
-			forced_attempts.push_back("opengl1_forced");
-			if (fb_angle1) {
-				angle_attempts.push_back("opengl1_angle");
-			}
-#endif
-		} else if (rendering_driver.begins_with("opengl2")) {
-#if defined(GLES2_ENABLED)
-			native_attempts.push_back("opengl2");
-			forced_attempts.push_back("opengl2_forced");
-			if (fb_angle2 || rendering_driver == "opengl2_angle") {
-				angle_attempts.push_back("opengl2_angle");
-			}
-#endif
-#if defined(GLES1_ENABLED)
-			native_attempts.push_back("opengl1");
-			forced_attempts.push_back("opengl1_forced");
-			if (fb_angle1) {
-				angle_attempts.push_back("opengl1_angle");
-			}
-#endif
-#if defined(GLES3_ENABLED)
-			native_attempts.push_back("opengl3");
-			forced_attempts.push_back("opengl3_forced");
-			if (fb_angle3) {
-				angle_attempts.push_back("opengl3_angle");
-			}
-#endif
-		} else if (rendering_driver.begins_with("opengl1")) {
-#if defined(GLES1_ENABLED)
-			native_attempts.push_back("opengl1");
-			forced_attempts.push_back("opengl1_forced");
-			if (fb_angle1 || rendering_driver == "opengl1_angle") {
-				angle_attempts.push_back("opengl1_angle");
-			}
-#endif
-#if defined(GLES2_ENABLED)
-			native_attempts.push_back("opengl2");
-			forced_attempts.push_back("opengl2_forced");
-			if (fb_angle2) {
-				angle_attempts.push_back("opengl2_angle");
-			}
-#endif
-#if defined(GLES3_ENABLED)
-			native_attempts.push_back("opengl3");
-			forced_attempts.push_back("opengl3_forced");
-			if (fb_angle3) {
-				angle_attempts.push_back("opengl3_angle");
-			}
-#endif
-		} else {
-			native_attempts.push_back(rendering_driver);
-			forced_attempts.push_back(rendering_driver + "_forced");
 		}
-
-		if (rendering_driver.ends_with("_angle")) {
-			driver_attempts.append_array(rd_attempts);
-			driver_attempts.append_array(angle_attempts);
-			driver_attempts.append_array(native_attempts);
-			driver_attempts.append_array(forced_attempts);
-		} else {
-			driver_attempts.append_array(rd_attempts);
-			driver_attempts.append_array(native_attempts);
-			driver_attempts.append_array(angle_attempts);
-			driver_attempts.append_array(forced_attempts);
-		}
-	} else {
-		driver_attempts.push_back(rendering_driver);
 #if defined(GLES3_ENABLED)
 		if (rendering_driver == "opengl3" && fb_angle3) {
 			driver_attempts.push_back("opengl3_angle");
-			driver_attempts.push_back("opengl3_forced");
 		}
 #endif
 #if defined(GLES2_ENABLED)
 		if (rendering_driver == "opengl2" && fb_angle2) {
 			driver_attempts.push_back("opengl2_angle");
-			driver_attempts.push_back("opengl2_forced");
 		}
 #endif
 #if defined(GLES1_ENABLED)
 		if (rendering_driver == "opengl1" && fb_angle1) {
 			driver_attempts.push_back("opengl1_angle");
-			driver_attempts.push_back("opengl1_forced");
 		}
 #endif
 	}
@@ -232,24 +250,19 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 	for (int attempt_idx = 0; attempt_idx < driver_attempts.size(); attempt_idx++) {
 		rendering_driver = driver_attempts[attempt_idx];
 		bool init_failed = false;
-		bool ignore_blacklist = false;
+		bool driver_compiled = false;
 		r_error = OK;
 
-		if (rendering_driver.ends_with("_forced")) {
-			ignore_blacklist = true;
-			rendering_driver = rendering_driver.replace("_forced", "");
+		if (attempt_idx > 0) {
+			if (rendering_driver.begins_with("opengl3")) {
+				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
+			} else if (rendering_driver.begins_with("opengl2")) {
+				OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
+			} else if (rendering_driver.begins_with("opengl1")) {
+				OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
+			}
 		}
 
-		if (rendering_driver == "metal" || rendering_driver == "vulkan") {
-			OS::get_singleton()->set_current_rendering_method("forward_plus", OS::RENDERING_SOURCE_FALLBACK);
-		} else if (rendering_driver.begins_with("opengl3")) {
-			OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
-		} else if (rendering_driver.begins_with("opengl2")) {
-			OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
-		} else if (rendering_driver.begins_with("opengl1")) {
-			OS::get_singleton()->set_current_rendering_method("gl_classic", OS::RENDERING_SOURCE_FALLBACK);
-		}
-		
 		OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, attempt_idx > 0 ? OS::RENDERING_SOURCE_FALLBACK : OS::get_singleton()->get_current_rendering_driver_name_source());
 		layer = nullptr;
 
@@ -270,6 +283,7 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 
 #if defined(VULKAN_ENABLED)
 			if (rendering_driver == "vulkan") {
+				driver_compiled = true;
 				layer = [AppDelegate.viewController.godotView initializeRenderingForDriver:@"vulkan"];
 				if (!layer) {
 					init_failed = true;
@@ -281,6 +295,7 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 #endif // VULKAN_ENABLED
 #ifdef METAL_ENABLED
 			if (rendering_driver == "metal") {
+				driver_compiled = true;
 				if (@available(iOS 14.0, *)) {
 					layer = [AppDelegate.viewController.godotView initializeRenderingForDriver:@"metal"];
 					if (!layer) {
@@ -330,6 +345,7 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 
 #if defined(GLES3_ENABLED)
 		if (rendering_driver == "opengl3" || rendering_driver == "opengl3_angle") {
+			driver_compiled = true;
 			if (rendering_driver == "opengl3_angle") {
 #if defined(EGL_ENABLED)
 				layer = [AppDelegate.viewController.godotView initializeRenderingForDriver:@"opengl3_angle"];
@@ -369,6 +385,7 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 
 #if defined(GLES2_ENABLED)
 		if (rendering_driver == "opengl2" || rendering_driver == "opengl2_angle") {
+			driver_compiled = true;
 			if (rendering_driver == "opengl2_angle") {
 #if defined(EGL_ENABLED)
 				layer = [AppDelegate.viewController.godotView initializeRenderingForDriver:@"opengl2_angle"];
@@ -408,6 +425,7 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 
 #if defined(GLES1_ENABLED)
 		if (rendering_driver == "opengl1" || rendering_driver == "opengl1_angle") {
+			driver_compiled = true;
 			if (rendering_driver == "opengl1_angle") {
 #if defined(EGL_ENABLED)
 				layer = [AppDelegate.viewController.godotView initializeRenderingForDriver:@"opengl1_angle"];
@@ -445,10 +463,15 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 		}
 #endif // GLES1_ENABLED
 
+		if (!driver_compiled) {
+			init_failed = true;
+			r_error = ERR_UNAVAILABLE;
+		}
+
 		if (!init_failed) {
 			driver_initialized = true;
-			if (driver_attempts[attempt_idx] != requested_driver) {
-				WARN_PRINT(vformat("The %s driver could not be initialized. Using the %s driver, visuals may be affected.", requested_driver, driver_attempts[attempt_idx]));
+			if (rendering_driver != requested_driver) {
+				WARN_PRINT(vformat("The %s driver could not be initialized. Using the %s driver, visuals may be affected.", requested_driver, rendering_driver));
 			}
 			break;
 		}
