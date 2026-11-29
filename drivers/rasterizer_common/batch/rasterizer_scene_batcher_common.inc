@@ -454,7 +454,15 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 		const bool is_multimesh = (surf_flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0;
 		const bool item_uses_static_loop = bdata.sort_items[i].use_static_vbo_loop;
 		const bool item_uses_mpi = bdata.sort_items[i].use_mpi;
-		const uint32_t max_safe_verts = MIN((uint32_t)bdata.unit_vertices.max_size(), 65535U);
+		uint32_t est_vert_bytes = _get_appropiate_batch_vertex_tier<p_pass_mode>(surf_flags);
+
+		// Reserve 16 bytes of alignment headroom so 16-byte rounded uploads never exceed max_vbo_bytes.
+		const uint32_t usable_vbo_bytes = (bdata.hardware_limits.max_vbo_bytes > 16U) ? (bdata.hardware_limits.max_vbo_bytes - 16U) : bdata.hardware_limits.max_vbo_bytes;
+		const uint32_t max_verts_by_bytes = (usable_vbo_bytes > 0) ? (usable_vbo_bytes / est_vert_bytes) : MAX_VERTICES_32;
+		const uint32_t max_safe_verts = MIN(
+			MIN((uint32_t)bdata.unit_vertices.max_size(), MAX_VERTICES_32),
+			max_verts_by_bytes
+		);
 		const uint32_t max_ibo_indices = (uint32_t)bdata.indices.max_size();
 		
 		// Detect stitches
@@ -503,11 +511,20 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 
 			bool capacity_full = false;
 			if (curr_joined && !curr_joined->use_static_vbo_loop && !item_uses_static_loop && !curr_joined->use_mpi && !item_uses_mpi) {
+				// Re-evaluate worst-case vertex stride against the combined group flags so FVF promotion
+				// in Stage 2 cannot push our aligned vbo bytes past our max vbos.
+				const uint32_t combined_flags = curr_joined->flags | surf_flags;
+				uint32_t combined_vert_bytes = _get_appropiate_batch_vertex_tier<p_pass_mode>(combined_flags);
+				const uint32_t combined_max_verts = MIN(
+					max_safe_verts,
+					(usable_vbo_bytes > 0) ? (usable_vbo_bytes / combined_vert_bytes) : MAX_VERTICES_32
+				);
+
 				// A joined group must break if appending the new item would exceed:
 				// - The maximum allocated vertex buffer size (capped at 65535 for uint16_t indices).
 				// - The maximum allocated index buffer size.
 				// - The maximum number of uniforms available on the hardware for matrix palettes.
-				if ((curr_joined->total_verts + incoming_verts > max_safe_verts) ||
+				if ((curr_joined->total_verts + incoming_verts > combined_max_verts) ||
 					(curr_joined->total_indices + incoming_indices + join_stitch_indices > max_ibo_indices) ||
 					(_render_item_state.consumed_uniform_vectors + incoming_uniform_vectors > bdata.hardware_limits.max_matrix_palette_vectors)) {
 					capacity_full = true;
@@ -1265,9 +1282,23 @@ void RasterizerSceneBatcherCommon<T_API>::_bypass_surface(T_SURFACE *p_surface, 
 		return;
 	}
 
+	// Deduplicate contiguous MultiMesh chunk demotions so RSII never renders
+	// the entire MultiMesh multiple times in the same pass.
 	if (!p_transparent) {
+		if (
+			!bdata.bypassed_opaque_items.is_empty() &&
+			bdata.bypassed_opaque_items[bdata.bypassed_opaque_items.size() - 1] == (void *)p_surface
+		) {
+			return;
+		}
 		bdata.bypassed_opaque_items.push_back((void *)p_surface);
 	} else {
+		if (
+			!bdata.bypassed_transparent_items.is_empty() &&
+			bdata.bypassed_transparent_items[bdata.bypassed_transparent_items.size() - 1].item == (void *)p_surface
+		) {
+			return;
+		}
 		BSortItem3D bypassed_trans{};
 		bypassed_trans.item = (void *)p_surface;
 		bypassed_trans.depth = p_depth;

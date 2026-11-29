@@ -457,6 +457,7 @@ public:
 		uint32_t max_matrix_palette_vectors;
 		uint32_t max_vertices_per_buffer;
 		uint32_t max_indices_per_buffer;
+		uint32_t max_vbo_bytes;
 	};
 
 	// Struct for static cache batching
@@ -535,10 +536,12 @@ public:
 		}
 
 		static constexpr uint32_t TRANSIENT_RING_SIZE = 6;
-		static constexpr uint32_t MAX_PERSISTENT_VBO_POOLS = 64; // in MB
+		static constexpr uint32_t SOFT_PERSISTENT_VBO_POOLS = 64; // in slab count
+		static constexpr uint32_t HARD_PERSISTENT_VBO_POOLS = 512; // in slab count
 		static constexpr uint64_t PERSISTENT_POOL_EVICT_AGE_FRAMES = 60;
 
 		VBOPool transient_vbo_ring[TRANSIENT_RING_SIZE];
+		LocalVector<VBOPool> transient_overflow_pools;
 		uint32_t transient_ring_frame_index = 0;
 		uint32_t transient_ring_advances_in_pass = 0;
 		uint32_t transient_vbo_byte_offset = 0;
@@ -883,6 +886,24 @@ protected:
 				bdata.unit_vertices.prepare(sizeof(BatchVertex3DTier4));
 				break;
 		}
+	}
+	template <BatcherEnums::PassMode p_pass_mode>
+	_FORCE_INLINE_ uint32_t _get_appropiate_batch_vertex_tier(uint32_t p_surf_flags) {
+		uint32_t appropiate_batch_tier = sizeof(BatchVertex3DTier1);
+		if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
+			if (p_surf_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP) {
+				appropiate_batch_tier = sizeof(BatchVertex3DDepthAlphaMinimal);
+			} else {
+				appropiate_batch_tier = sizeof(BatchVertex3DDepthMinimal);
+			}
+		} else if ((p_surf_flags & BatcherEnums::BTF_3D_USES_SKINNING) || get_this()->batch_requires_palette_fvf()) {
+			appropiate_batch_tier = sizeof(BatchVertex3DTier4);
+		} else if (p_surf_flags & BatcherEnums::BTF_3D_USES_TANGENTS) {
+			appropiate_batch_tier = sizeof(BatchVertex3DTier3);
+		} else if ((p_surf_flags & (BatcherEnums::BTF_3D_USES_COLORS | BatcherEnums::BTF_3D_USES_UV2)) || T_API::FORCE_BAKE_MODULATE) {
+			appropiate_batch_tier = sizeof(BatchVertex3DTier2);
+		}
+		return appropiate_batch_tier;
 	}
 	uint32_t _get_effective_dynamic_vertex_limit() const;
 	bool _should_use_static_vbo_loop(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, uint32_t p_surf_flags) const;

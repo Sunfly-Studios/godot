@@ -700,6 +700,105 @@ private:
 		}
 	}
 
+	_FORCE_INLINE_ void _batch_util_cleanup_transient_pools() {
+		if (!bdata.transient_overflow_pools.is_empty()) {
+			for (uint32_t i = 0; i < bdata.transient_overflow_pools.size(); i++) {
+				if (bdata.transient_overflow_pools[i].gl_vertex_buffer != 0) {
+					glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_vertex_buffer);
+				}
+				if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
+					glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
+				}
+			}
+			bdata.transient_overflow_pools.clear();
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: free transient overflow pools");
+		}
+	}
+
+	_FORCE_INLINE_ bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes) {
+		// Ensure no half-allocated buffer handles leak before generating a fresh pair.
+		if (r_pool.gl_vertex_buffer != 0) {
+			glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
+			r_pool.gl_vertex_buffer = 0;
+		}
+		if (r_pool.gl_index_buffer != 0) {
+			glDeleteBuffers(1, &r_pool.gl_index_buffer);
+			r_pool.gl_index_buffer = 0;
+		}
+
+		glGenBuffers(1, &r_pool.gl_vertex_buffer);
+		glGenBuffers(1, &r_pool.gl_index_buffer);
+
+		bool alloc_ok = (r_pool.gl_vertex_buffer != 0 && r_pool.gl_index_buffer != 0);
+		if (alloc_ok) {
+			scene_state.bind_gl_array_buffer(r_pool.gl_vertex_buffer);
+			glBufferData(GL_ARRAY_BUFFER, p_vbo_bytes, nullptr, GL_DYNAMIC_DRAW);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				alloc_ok = false;
+			}
+		}
+		if (alloc_ok) {
+			scene_state.bind_gl_element_array_buffer(r_pool.gl_index_buffer);
+			glBufferData(GL_ELEMENT_ARRAY_BUFFER, p_ibo_bytes, nullptr, GL_DYNAMIC_DRAW);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				alloc_ok = false;
+			}
+		}
+
+		scene_state.bind_gl_array_buffer(0);
+		scene_state.bind_gl_element_array_buffer(0);
+
+		if (unlikely(!alloc_ok)) {
+			if (r_pool.gl_vertex_buffer != 0) {
+				glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
+				r_pool.gl_vertex_buffer = 0;
+			}
+			if (r_pool.gl_index_buffer != 0) {
+				glDeleteBuffers(1, &r_pool.gl_index_buffer);
+				r_pool.gl_index_buffer = 0;
+			}
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: OOM cleanup");
+			return false;
+		}
+
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: pool allocation");
+		return true;
+	}
+
+	_FORCE_INLINE_ void _batch_util_reset_vbo_pools() {
+		// Reset VBO index and sub-allocation cursors. We require this to
+		// preserve full-scene VBO caching for our multi-pass lighting replays
+		// while retaining cached_slots for frame N+1.
+		if (bdata.vbo_pool.size() > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
+			const uint64_t current_frame = RSG::rasterizer->get_frame_number();
+			uint32_t live_pools = bdata.vbo_pool.size();
+			for (uint32_t i = 0; i < bdata.vbo_pool.size() && live_pools > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS; i++) {
+				BatchType::VBOPool &pool = bdata.vbo_pool[i];
+				if (
+					pool.gl_vertex_buffer != 0 &&
+					current_frame > pool.last_used_frame &&
+					(current_frame - pool.last_used_frame) >= BatchType::BatchData3D::PERSISTENT_POOL_EVICT_AGE_FRAMES
+				) {
+					bdata.clear_pool_cached_slots(i);
+					glDeleteBuffers(1, &pool.gl_vertex_buffer);
+					pool.gl_vertex_buffer = 0;
+					if (pool.gl_index_buffer != 0) {
+						glDeleteBuffers(1, &pool.gl_index_buffer);
+						pool.gl_index_buffer = 0;
+					}
+					live_pools--;
+				}
+			}
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: stale persistent VBO pool shrink");
+		}
+
+		bdata.advance_transient_ring();
+		bdata.current_vbo_index = 0;
+		bdata.current_vbo_byte_offset = 0;
+		bdata.current_ibo_byte_offset = 0;
+		bdata.current_vbo_slot_index = 0;
+	}
+
 	/* REST OF GEOMETRY FUNCTIONS */
 
 	static void _geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker);
