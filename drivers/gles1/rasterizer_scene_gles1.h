@@ -1556,6 +1556,7 @@ private:
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_scene: stale persistent VBO pool shrink");
 		}
 
+		bdata.advance_persistent_admission_frame();
 		bdata.advance_transient_ring();
 		bdata.current_vbo_index = 0;
 		bdata.current_vbo_byte_offset = 0;

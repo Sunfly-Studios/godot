@@ -274,6 +274,16 @@ public:
 	static constexpr uint32_t MAX_VERTICES_32 = 65535U;
 	static constexpr uint64_t MAX_VERTICES_64 = 65535ULL;
 
+	// World-space 2D (XZ) grid size (in meters) used to bucket static BRI groups
+	// so frustum-boundary membership churn stays localised.
+	static constexpr float BRI_SPATIAL_CELL_SIZE = 64.0f;
+	static constexpr float BRI_SPATIAL_CELL_INV_SIZE = 1.0f / BRI_SPATIAL_CELL_SIZE;
+
+	// Per-group vertex and item caps for heterogeneous BRI batches to bound
+	// worst-case CPU repack and GPU upload cost on frustum-edge misses.
+	static constexpr uint32_t MAX_BRI_GROUP_VERTS = 8192U;
+	static constexpr uint32_t MAX_BRI_GROUP_ITEMS = 64U;
+
 	// ENUMS
 
 	// Used to determine whether we use hardware transform (none),
@@ -392,6 +402,7 @@ public:
 			aabb = o.aabb;
 			depth = o.depth;
 			state_hash = o.state_hash;
+			spatial_cell_id = o.spatial_cell_id;
 			mesh_id = o.mesh_id;
 			surface_index = o.surface_index;
 			use_static_vbo_loop = o.use_static_vbo_loop;
@@ -401,6 +412,7 @@ public:
 		AABB aabb;
 		float depth;
 		uint64_t state_hash;
+		uint64_t spatial_cell_id;
 		uint32_t mesh_id;
 		uint32_t surface_index;
 		bool use_static_vbo_loop;
@@ -417,6 +429,7 @@ public:
 		// Bitmask defined in BatcherEnums::BatchFlags3D
 		uint32_t flags;
 		uint64_t state_hash;
+		uint64_t spatial_cell_id;
 		uint64_t batch_content_hash;
 		uint32_t mesh_id;
 		uint32_t surface_index;
@@ -549,6 +562,10 @@ public:
 
 		LocalVector<VBOPool> vbo_pool;
 		FlatMap<uint64_t, CachedSlotLocation3D> vbo_slot_lookup;
+		// Admission trackers: a BRI batch hash must appear in two
+		// consecutive frames before being admitted into the persistent pool.
+		FlatMap<uint64_t, uint8_t> prev_frame_cache_candidates;
+		FlatMap<uint64_t, uint8_t> curr_frame_cache_candidates;
 		uint32_t current_vbo_index = 0;
 		uint32_t current_vbo_byte_offset = 0;
 		uint32_t current_ibo_byte_offset = 0;
@@ -558,6 +575,20 @@ public:
 			transient_ring_frame_index = (transient_ring_frame_index + 1U) % TRANSIENT_RING_SIZE;
 			transient_vbo_byte_offset = 0;
 			transient_ibo_byte_offset = 0;
+		}
+
+		bool should_admit_to_persistent_pool(uint64_t p_content_hash) {
+			if (p_content_hash == 0) {
+				return false;
+			}
+			curr_frame_cache_candidates.insert(p_content_hash, 1);
+			return prev_frame_cache_candidates.find(p_content_hash) != nullptr;
+		}
+
+		void advance_persistent_admission_frame() {
+			// Rotates candidate sets at frame end so frame N's candidates become frame N+1's history.
+			SWAP(prev_frame_cache_candidates, curr_frame_cache_candidates);
+			curr_frame_cache_candidates.clear();
 		}
 
 		int find_stale_vbo_pool(uint64_t p_current_frame) const {
@@ -611,6 +642,8 @@ public:
 			current_ibo_byte_offset = 0;
 			current_vbo_slot_index = 0;
 			vbo_slot_lookup.clear();
+			prev_frame_cache_candidates.clear();
+			curr_frame_cache_candidates.clear();
 			replay_valid = false;
 		}
 
@@ -716,7 +749,7 @@ protected:
 	template <class T_SURFACE>
 	void record_items(T_SURFACE **p_surfaces, int p_count, const Transform3D &p_camera_transform, bool p_transparent);
 
-	struct SortOpaque {
+	struct SortOpaque { // FTB sorting
 		_FORCE_INLINE_ bool operator()(const BSortItem3D &A, const BSortItem3D &B) const {
 			const uint64_t masked_a = A.state_hash & MASK_ID;
 			const uint64_t masked_b = B.state_hash & MASK_ID;
@@ -729,8 +762,20 @@ protected:
 			if (A.use_mpi != B.use_mpi) {
 				return !A.use_mpi;
 			}
-			if ((A.use_static_vbo_loop || A.use_mpi) && A.state_hash != B.state_hash) {
-				return A.state_hash < B.state_hash;
+			if (A.use_static_vbo_loop || A.use_mpi) {
+				if (A.state_hash != B.state_hash) {
+					return A.state_hash < B.state_hash;
+				}
+				if (A.mesh_id != B.mesh_id) {
+					return A.mesh_id < B.mesh_id;
+				}
+				if (A.surface_index != B.surface_index) {
+					return A.surface_index < B.surface_index;
+				}
+				return A.depth < B.depth;
+			}
+			if (A.spatial_cell_id != B.spatial_cell_id) {
+				return A.spatial_cell_id < B.spatial_cell_id;
 			}
 			if (A.mesh_id != B.mesh_id) {
 				return A.mesh_id < B.mesh_id;
@@ -738,11 +783,11 @@ protected:
 			if (A.surface_index != B.surface_index) {
 				return A.surface_index < B.surface_index;
 			}
-			return A.depth < B.depth;
+			return reinterpret_cast<uintptr_t>(A.item) < reinterpret_cast<uintptr_t>(B.item);
 		}
 	};
 
-	struct SortTransparent {
+	struct SortTransparent { // BTF sorting
 		_FORCE_INLINE_ bool operator()(const BSortItem3D &A, const BSortItem3D &B) const {
 			return A.depth > B.depth;
 		}
@@ -856,6 +901,27 @@ protected:
 		p_hash *= FNV1A_64_PRIME;
 		return p_hash;
 	}
+	_FORCE_INLINE_ static uint64_t _compute_spatial_cell_id(const AABB &p_aabb) {
+		const Vector3 center = p_aabb.position + (p_aabb.size * 0.5f);
+		const int32_t cx = static_cast<int32_t>(Math::floor(center.x * BRI_SPATIAL_CELL_INV_SIZE));
+		const int32_t cz = static_cast<int32_t>(Math::floor(center.z * BRI_SPATIAL_CELL_INV_SIZE));
+		uint64_t h = FNV1A_64_OFFSET_BASIS;
+		h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cx)));
+		h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cz)));
+		return h;
+	}
+	// Evaluates whether appending a non-MultiMesh item to an active BRI group
+	// would exceed the bounded per-group vertex or item count cap.
+	_FORCE_INLINE_ static bool _exceeds_bri_group_cap(const BItemJoined3D &p_joined, uint32_t p_incoming_verts, bool p_is_multimesh) {
+		if (p_is_multimesh || (p_joined.flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0) {
+			return false;
+		}
+		return (
+			p_joined.num_item_refs >= MAX_BRI_GROUP_ITEMS ||
+			(p_joined.total_verts + p_incoming_verts) > MAX_BRI_GROUP_VERTS
+		);
+	}
+
 	_FORCE_INLINE_ void _prepare_unit_vertices_for_fvf(BatcherEnums::FVF p_fvf) {
 		switch (p_fvf) {
 			case BatcherEnums::FVF_UNBATCHED:

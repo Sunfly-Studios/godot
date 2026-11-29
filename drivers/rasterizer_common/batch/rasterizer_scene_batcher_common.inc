@@ -74,6 +74,8 @@ void RasterizerSceneBatcherCommon<T_API>::batch_initialize() {
 	if (ok) {
 		bdata.unit_vertices.prepare(sizeof(BatchVertex3DTier1));
 		bdata.vbo_slot_lookup.reserve(1024);
+		bdata.prev_frame_cache_candidates.reserve(512);
+		bdata.curr_frame_cache_candidates.reserve(512);
 	} else {
 		ERR_PRINT_ONCE("GLES Scene Batcher: Failed to allocate staging buffers. Falling back to immediate rendering.");
 	}
@@ -288,6 +290,9 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		// Generate a state hash.
 		s->state_hash = get_this()->batch_get_state_hash(surface);
 
+		// Compute coarse world-space spatial cell ID
+		s->spatial_cell_id = _compute_spatial_cell_id(s->aabb);
+
 		// Get mesh ID
 		s->mesh_id = surface->surface ? static_cast<uint32_t>((uintptr_t)surface->surface >> 4) : 0;
 		s->surface_index = surface->surface_index;
@@ -311,7 +316,7 @@ bool RasterizerSceneBatcherCommon<T_API>::_sort_items_match_3d(const BSortItem3D
 			(p_a.surface_index == p_b.surface_index)
 		);
 	}
-	return true;
+	return p_a.spatial_cell_id == p_b.spatial_cell_id;
 }
 
 template <typename T_API>
@@ -521,10 +526,12 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				);
 
 				// A joined group must break if appending the new item would exceed:
+				// - The bounded heterogeneous BRI group vertex/item cap.
 				// - The maximum allocated vertex buffer size (capped at 65535 for uint16_t indices).
 				// - The maximum allocated index buffer size.
 				// - The maximum number of uniforms available on the hardware for matrix palettes.
-				if ((curr_joined->total_verts + incoming_verts > combined_max_verts) ||
+				if (_exceeds_bri_group_cap(*curr_joined, incoming_verts, is_multimesh) ||
+					(curr_joined->total_verts + incoming_verts > combined_max_verts) ||
 					(curr_joined->total_indices + incoming_indices + join_stitch_indices > max_ibo_indices) ||
 					(_render_item_state.consumed_uniform_vectors + incoming_uniform_vectors > bdata.hardware_limits.max_matrix_palette_vectors)) {
 					capacity_full = true;
@@ -571,6 +578,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 					if (
 						!strip_winding_mismatch &&
 						!prevent_join &&
+						bdata.sort_items[i].spatial_cell_id == curr_joined->spatial_cell_id &&
 						surface->primitive == _render_item_state.current_primitive &&
 						masked_item_hash == masked_curr_hash
 					) {
@@ -591,6 +599,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				curr_joined->bounding_aabb = bdata.sort_items[i].aabb;
 				curr_joined->flags = surf_flags;
 				curr_joined->state_hash = bdata.sort_items[i].state_hash;
+				curr_joined->spatial_cell_id = bdata.sort_items[i].spatial_cell_id;
 				curr_joined->mesh_id = bdata.sort_items[i].mesh_id;
 				curr_joined->surface_index = bdata.sort_items[i].surface_index;
 				curr_joined->use_static_vbo_loop = item_uses_static_loop;
@@ -1212,8 +1221,16 @@ void RasterizerSceneBatcherCommon<T_API>::flush_render_batches(typename T_API::M
 		return;
 	}
 
+	// Enforce two-strike admission for BRI batches
+	uint64_t upload_hash = p_content_hash;
+	if (upload_hash != 0 && p_batch.mpi_palette_capacity < 2) {
+		if (!bdata.should_admit_to_persistent_pool(upload_hash)) {
+			upload_hash = 0;
+		}
+	}
+
 	// Upload batched VBOs
-	if (unlikely(!get_this()->_batch_upload_buffers_3d(p_batch, p_content_hash))) {
+	if (unlikely(!get_this()->_batch_upload_buffers_3d(p_batch, upload_hash))) {
 		bdata.reset_flush();
 		_render_item_state.consumed_uniform_vectors = 0;
 
