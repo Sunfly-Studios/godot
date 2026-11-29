@@ -605,9 +605,13 @@ void GLES2::ParticlesStorage::_particles_process_common(Particles *p_particles, 
 	p_particles->clear = false;
 	p_particles->has_collision_cache = m->shader_data->uses_collision;
 
+	if (GLES2_CONFIG->support_vao) {
+		glBindVertexArray(0);
+		GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: glBindVertexArray 0");
+	}
+
 	// Transform feedback binding
 	glBindBufferBaseEXT(GL_TRANSFORM_FEEDBACK_BUFFER_EXT, 0, p_particles->front_process_buffer);
-	GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_process_common: glBindBufferBaseEXT");
 
 	glBindBuffer(GL_ARRAY_BUFFER, p_particles->back_process_buffer);
 
@@ -672,11 +676,18 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	}
 #endif
 
+	GLint prev_fbo = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: glGetIntegerv GL_FRAMEBUFFER_BINDING");
+
 	glEnable(GL_RASTERIZER_DISCARD);
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES2::TextureStorage::system_fbo);
+	GLES2::TextureStorage::get_singleton()->bind_framebuffer(GLES2::TextureStorage::system_fbo);
 	_particles_update_instance_buffer(particles, axis, p_up_axis);
 	SWAP(particles->front_instance_buffer, particles->back_instance_buffer);
 	glDisable(GL_RASTERIZER_DISCARD);
+
+	GLES2::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: restore FBO");
 }
 
 void ParticlesStorage::_particles_update_buffers(Particles *particles) {
@@ -829,6 +840,11 @@ void ParticlesStorage::_particles_update_instance_buffer_common(Particles *parti
 	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::ALIGN_UP, p_up_axis, particles_shader.copy_shader_version, variant, p_specialization);
 	particles_shader.copy_shader.version_set_uniform(ParticlesCopyShaderGLES2::SORT_DIRECTION, p_axis, particles_shader.copy_shader_version, variant, p_specialization);
 
+	if (GLES2_CONFIG->support_vao) {
+		glBindVertexArray(0);
+		GL_CHECK_ERROR("GLES2::ParticlesStorage::_particles_update_instance_buffer_common: glBindVertexArray 0");
+	}
+
 	glBindBuffer(GL_ARRAY_BUFFER, particles->back_process_buffer);
 
 	glBindBufferBaseEXT(GL_TRANSFORM_FEEDBACK_BUFFER_EXT, 0, particles->front_instance_buffer);
@@ -904,8 +920,12 @@ void ParticlesStorage::update_particles() {
 	}
 
 	RENDER_TIMESTAMP("Update GPUParticles GLES2");
+	GLint prev_fbo = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::update_particles: glGetIntegerv GL_FRAMEBUFFER_BINDING");
+
 	glEnable(GL_RASTERIZER_DISCARD);
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES2::TextureStorage::system_fbo);
+	GLES2::TextureStorage::get_singleton()->bind_framebuffer(GLES2::TextureStorage::system_fbo);
 
 	while (particle_update_list.first()) {
 		Particles *particles = particle_update_list.first()->self();
@@ -1030,6 +1050,7 @@ void ParticlesStorage::update_particles() {
 		// Update instance buffer
 		if (particles->draw_order != RS::PARTICLES_DRAW_ORDER_VIEW_DEPTH && particles->transform_align != RS::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD && particles->transform_align != RS::PARTICLES_TRANSFORM_ALIGN_Z_BILLBOARD_Y_TO_VELOCITY) {
 			_particles_update_instance_buffer(particles, Vector3(0.0, 0.0, 0.0), Vector3(0.0, 0.0, 0.0));
+			SWAP(particles->front_instance_buffer, particles->back_instance_buffer);
 
 			if (particles->draw_order == RS::PARTICLES_DRAW_ORDER_REVERSE_LIFETIME && particles->sort_buffer_filled && GLES2_CONFIG->support_mapbuffer) {
 				if (particles->mode == RS::ParticlesMode::PARTICLES_MODE_2D) {
@@ -1040,11 +1061,12 @@ void ParticlesStorage::update_particles() {
 			}
 		}
 
-		SWAP(particles->front_instance_buffer, particles->back_instance_buffer);
 		particles->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_AABB);
 	}
 
 	glDisable(GL_RASTERIZER_DISCARD);
+	GLES2::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::update_particles: restore FBO");
 }
 
 template <typename ParticleInstanceData>

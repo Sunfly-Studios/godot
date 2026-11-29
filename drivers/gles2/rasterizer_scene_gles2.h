@@ -655,6 +655,7 @@ private:
 			scene_state.set_gl_blend_mode(p_was_blend_mode);
 		}
 		scene_state.enable_gl_depth_draw(p_was_depth_draw);
+		glDepthFunc(GL_GREATER);
 	}
 
 	template <AdditiveLightType p_additive_light_type>

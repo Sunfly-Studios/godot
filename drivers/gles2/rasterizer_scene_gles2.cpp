@@ -3035,6 +3035,14 @@ void RasterizerSceneGLES2::_batch_util_render_lane_additive_light_type(const Loc
 	p_ctx.material->bind_uniforms();
 	_bind_scene_camera_uniforms(p_ctx.shader->version, p_additive_variant, pass_spec);
 
+	if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI) {
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::OMNI_LIGHT_COUNT, 1, p_ctx.shader->version, p_additive_variant, pass_spec);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_render_lane_additive_light_type: version_set_uniform OMNI_LIGHT_COUNT");
+	} else if constexpr (p_light_type == ADDITIVE_LIGHT_SPOT) {
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::SPOT_LIGHT_COUNT, 1, p_ctx.shader->version, p_additive_variant, pass_spec);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_render_lane_additive_light_type: version_set_uniform SPOT_LIGHT_COUNT");
+	}
+
 	GLint palette_loc = -1;
 	GLint color_palette_loc = -1;
 	if constexpr (p_lane == LANE_BRI_SMDD || p_lane == LANE_MPI) {
@@ -4757,7 +4765,9 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	scene_state.enable_gl_depth_draw(true);
 
 	// Near (1.0) is less than far (0.0)
-	glDepthFunc(GL_GEQUAL);
+	// Use GL_GREATER for the base pass to not override
+	// geometry order.
+	glDepthFunc(GL_GREATER);
 
 	if (render_data.directional_shadow_count > 0) {
 		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);

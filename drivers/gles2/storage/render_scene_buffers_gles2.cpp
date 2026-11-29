@@ -34,6 +34,7 @@
 #include "config.h"
 #include "texture_storage.h"
 #include "utilities.h"
+#include "drivers/gles2/rasterizer_gles2.h"
 
 RenderSceneBuffersGLES2::RenderSceneBuffersGLES2() {
 	for (int i = 0; i < 4; i++) {
@@ -131,7 +132,22 @@ void RenderSceneBuffersGLES2::_check_render_buffers() {
 	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
 
 	bool use_internal_buffer = scaling_3d_mode != RS::VIEWPORT_SCALING_3D_MODE_OFF || apply_color_adjustments_in_post;
-	uint32_t depth_format_size = 2; // 16-bit depth component for standard GLES2
+	const bool use_depth24 = GLES2_CONFIG->support_depth24 || GLES2_CONFIG->support_depth_texture;
+	GLenum depth_internal_format = GL_DEPTH_COMPONENT;
+	GLenum depth_type = GL_UNSIGNED_SHORT;
+
+	// 24-bit depth component by default, OR
+	// 16-bit depth component if not supported.
+	uint32_t depth_format_size = 2;
+	if (use_depth24) {
+#ifdef GL_API_ENABLED
+		depth_internal_format = RasterizerGLES2::is_gles_over_gl() ? GL_DEPTH_COMPONENT24 : GL_DEPTH_COMPONENT;
+#else
+		depth_internal_format = GL_DEPTH_COMPONENT;
+#endif
+		depth_type = GL_UNSIGNED_INT;
+		depth_format_size = 4;
+	}
 
 	if ((!use_internal_buffer || internal3d.color != 0)) {
 		return;
@@ -156,7 +172,7 @@ void RenderSceneBuffersGLES2::_check_render_buffers() {
 		// Depth Buffer
 		glGenTextures(1, &internal3d.depth);
 		glBindTexture(texture_target, internal3d.depth);
-		glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+		glTexImage2D(texture_target, 0, depth_internal_format, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, depth_type, nullptr);
 		GL_CHECK_ERROR("GLES2::RenderSceneBuffersGLES2::_check_render_buffers: depth glTexImage2D");
 
 		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -260,10 +276,22 @@ void RenderSceneBuffersGLES2::check_backbuffer(bool p_need_color, bool p_need_de
 	}
 
 	if (backbuffer3d.depth == 0 && p_need_depth) {
+		GLenum depth_internal_format = GL_DEPTH_COMPONENT;
+		GLenum depth_type = GL_UNSIGNED_SHORT;
+		if (GLES2_CONFIG->support_depth24 || GLES2_CONFIG->support_depth_texture) {
+#ifdef GL_API_ENABLED
+			depth_internal_format = RasterizerGLES2::is_gles_over_gl() ? GL_DEPTH_COMPONENT24 : GL_DEPTH_COMPONENT;
+#else
+			depth_internal_format = GL_DEPTH_COMPONENT;
+#endif
+			depth_type = GL_UNSIGNED_INT;
+			depth_format_size = 4;
+		}
+
 		glGenTextures(1, &backbuffer3d.depth);
 		glBindTexture(texture_target, backbuffer3d.depth);
 
-		glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+		glTexImage2D(texture_target, 0, depth_internal_format, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, depth_type, nullptr);
 		GL_CHECK_ERROR("GLES2::RenderSceneBuffersGLES2::check_backbuffer: depth glTexImage2D");
 
 		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);

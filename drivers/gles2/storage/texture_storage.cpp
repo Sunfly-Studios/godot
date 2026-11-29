@@ -1954,6 +1954,10 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	GLint previous_fbo = 0;
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
 
+	GLint prev_rbo = 0;
+	glGetIntegerv(GL_RENDERBUFFER_BINDING, &prev_rbo);
+	GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glGetIntegerv GL_RENDERBUFFER_BINDING");
+
 	GLboolean scissor_enabled = glIsEnabled(GL_SCISSOR_TEST);
 	GLboolean depth_mask_prev;
 	glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask_prev);
@@ -2025,39 +2029,85 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, texture_target, rt->color, 0);
 	GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glFramebufferTexture2D color attach");
 
+	bool tried_high_precision_depth = false;
+	uint32_t depth_bytes_per_pixel = 2;
 	if (rt->overridden.depth.is_valid()) {
 		texture = get_texture(rt->overridden.depth);
 		if (unlikely(!texture)) {
 			glDeleteFramebuffers(1, &rt->fbo);
 			rt->fbo = 0;
+			glBindRenderbuffer(GL_RENDERBUFFER, prev_rbo);
+			bind_framebuffer(previous_fbo);
+			if (scissor_enabled) {
+				glEnable(GL_SCISSOR_TEST);
+			}
+			glDepthMask(depth_mask_prev);
 			ERR_FAIL_MSG("GLES2: Missing texture for Render Target.");
 		}
 		rt->depth = texture->tex_id;
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, texture_target, rt->depth, 0);
 		GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glFramebufferTexture2D depth override attach");
 	} else {
-		// Use a Renderbuffer for depth.
+		// Use a Renderbuffer for depth, upgrading to 24-bit when supported.
+		GLenum depth_rbo_format = GL_DEPTH_COMPONENT16;
+		rt->depth_has_stencil = false;
+		if (config->support_depth24 || RasterizerGLES2::is_gles_over_gl()) {
+			depth_rbo_format = GL_DEPTH_COMPONENT24;
+			depth_bytes_per_pixel = 3;
+			tried_high_precision_depth = true;
+		} else if (config->support_packed_depth_stencil) {
+			depth_rbo_format = GL_DEPTH24_STENCIL8;
+			depth_bytes_per_pixel = 4;
+			rt->depth_has_stencil = true;
+			tried_high_precision_depth = true;
+		}
+
 		glGenRenderbuffers(1, &rt->depth);
 		glBindRenderbuffer(GL_RENDERBUFFER, rt->depth);
-		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, rt->size.x, rt->size.y);
+		glRenderbufferStorage(GL_RENDERBUFFER, depth_rbo_format, rt->size.x, rt->size.y);
 		GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glRenderbufferStorage depth allocation");
 
 		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rt->depth);
 		GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glFramebufferRenderbuffer depth attach");
-
-		if (!GLES2::Utilities::get_singleton()->has_render_buffer_data(rt->depth)) {
-			GLES2::Utilities::get_singleton()->render_buffer_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * 3, "Render target depth buffer");
+		if (rt->depth_has_stencil) {
+			glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, rt->depth);
+			GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glFramebufferRenderbuffer stencil attach");
 		}
 	}
 
 	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	if (status != GL_FRAMEBUFFER_COMPLETE && rt->overridden.depth.is_null() && tried_high_precision_depth) {
+		// Fallback to standard 16-bit depth renderbuffer if the driver rejects 24-bit FBO attachment.
+		if (rt->depth_has_stencil) {
+			glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, 0);
+			rt->depth_has_stencil = false;
+		}
+		glBindRenderbuffer(GL_RENDERBUFFER, rt->depth);
+		glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, rt->size.x, rt->size.y);
+		GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glRenderbufferStorage depth16 fallback");
+		glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, rt->depth);
+		GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: glFramebufferRenderbuffer depth16 fallback");
+		depth_bytes_per_pixel = 2;
+		status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	}
+
+	if (rt->overridden.depth.is_null() && status == GL_FRAMEBUFFER_COMPLETE) {
+		if (!GLES2::Utilities::get_singleton()->has_render_buffer_data(rt->depth)) {
+			GLES2::Utilities::get_singleton()->render_buffer_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * depth_bytes_per_pixel, "Render target depth buffer");
+		}
+	}
+
 	if (status != GL_FRAMEBUFFER_COMPLETE) {
 		glDeleteFramebuffers(1, &rt->fbo);
 		if (rt->overridden.color.is_null()) {
 			GLES2::Utilities::get_singleton()->texture_free_data(rt->color);
 		}
-		if (rt->overridden.depth.is_null()) {
-			GLES2::Utilities::get_singleton()->texture_free_data(rt->depth);
+		if (rt->overridden.depth.is_null() && rt->depth != 0) {
+			if (GLES2::Utilities::get_singleton()->has_render_buffer_data(rt->depth)) {
+				GLES2::Utilities::get_singleton()->render_buffer_free_data(rt->depth);
+			} else {
+				glDeleteRenderbuffers(1, &rt->depth);
+			}
 		}
 		rt->fbo = 0;
 		rt->size.x = 0;
@@ -2071,6 +2121,8 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 		WARN_PRINT("Could not create render target FBO, status: " + get_framebuffer_error(status));
 
 		// Restore state
+		glBindRenderbuffer(GL_RENDERBUFFER, prev_rbo);
+		bind_framebuffer(previous_fbo);
 		if (scissor_enabled) {
 			glEnable(GL_SCISSOR_TEST);
 		}
@@ -2102,6 +2154,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	// Clear out FBO rubbish/garbage
 	glClearColor(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 	glClear(GL_COLOR_BUFFER_BIT);
+	glBindRenderbuffer(GL_RENDERBUFFER, prev_rbo);
 	bind_framebuffer(previous_fbo);
 
 	// Restore state
@@ -2109,6 +2162,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 		glEnable(GL_SCISSOR_TEST);
 	}
 	glDepthMask(depth_mask_prev);
+	GL_CHECK_ERROR("GLES2::TextureStorage::_update_render_target: restore state");
 }
 
 void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {

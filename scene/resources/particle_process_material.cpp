@@ -499,7 +499,10 @@ void ParticleProcessMaterial::_update_shader() {
 		code += "float rand_from_seed(inout int seed) {\n";
 		code += "	int k;\n";
 		code += "	int s = int(seed);\n";
-		code += "	if (s == 0) {\n";
+		code += "	if (s < 0) {\n";
+		code += "		s += 2147483647;\n";
+		code += "	}\n";
+		code += "	if (s <= 0) {\n";
 		code += "		s = 305420679;\n";
 		code += "	}\n";
 		code += "	k = s / 127773;\n";
@@ -508,7 +511,7 @@ void ParticleProcessMaterial::_update_shader() {
 		code += "		s += 2147483647;\n";
 		code += "	}\n";
 		code += "	seed = int(s);\n";
-		code += "	return float(seed == 0 ? 0 : (seed - 65536 * (seed / 65536))) / 65535.0;\n";
+		code += "	return float(seed - 65536 * (seed / 65536)) / 65535.0;\n";
 		code += "}\n\n";
 
 		code += "float rand_from_seed_m1_p1(inout int seed) {\n";
@@ -517,9 +520,27 @@ void ParticleProcessMaterial::_update_shader() {
 
 		// Improve seed quality.
 		code += "int hash(int x) {\n";
-		code += "	x = int(mod(float((x ^ (x / 65536)) * 73244475), 2147483647.0));\n";
-		code += "	x = int(mod(float((x ^ (x / 65536)) * 73244475), 2147483647.0));\n";
-		code += "	x = x ^ (x / 65536);\n";
+		code += "	if (x < 0) {\n";
+		code += "		x += 2147483647;\n";
+		code += "	}\n";
+		code += "	if (x <= 0) {\n";
+		code += "		x = 305420679;\n";
+		code += "	}\n";
+		code += "	int k = x / 127773;\n";
+		code += "	x = 16807 * (x - k * 127773) - 2836 * k;\n";
+		code += "	if (x < 0) {\n";
+		code += "		x += 2147483647;\n";
+		code += "	}\n";
+		code += "	k = x / 127773;\n";
+		code += "	x = 16807 * (x - k * 127773) - 2836 * k;\n";
+		code += "	if (x < 0) {\n";
+		code += "		x += 2147483647;\n";
+		code += "	}\n";
+		code += "	k = x / 127773;\n";
+		code += "	x = 16807 * (x - k * 127773) - 2836 * k;\n";
+		code += "	if (x < 0) {\n";
+		code += "		x += 2147483647;\n";
+		code += "	}\n";
 		code += "	return x;\n";
 		code += "}\n\n";
 	} else {
