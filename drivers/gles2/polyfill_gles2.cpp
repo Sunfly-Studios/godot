@@ -76,6 +76,8 @@ Polyfill::Polyfill() {
 	bindVertexArray = glBindVertexArray;
 	genVertexArrays = glGenVertexArrays;
 	deleteVertexArrays = glDeleteVertexArrays;
+	unmapBuffer = glUnmapBuffer;
+	mapBuffer = (PFNGLMAPBUFFERPROC)eglGetProcAddress("glMapBufferOES");
 #else
 	// BindBufferBase
 	if (glBindBufferBase != nullptr) {

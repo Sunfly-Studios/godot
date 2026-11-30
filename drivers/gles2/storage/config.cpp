@@ -172,7 +172,7 @@ Config::Config() {
 	support_texture_rg = extensions.has("GL_EXT_texture_rg");
 	external_texture_supported = extensions.has("GL_OES_EGL_image_external");
 	support_transform_feedback = extensions.has("GL_EXT_transform_feedback") || extensions.has("GL_NV_transform_feedback") || extensions.has("GL_ARB_transform_feedback2");
-	support_mapbuffer = extensions.has("GL_OES_mapbuffer") || extensions.has("GL_NV_copy_buffer");
+	support_mapbuffer = extensions.has("GL_OES_mapbuffer");
 	support_disjoint_timer_query = (
 		extensions.has("GL_EXT_disjoint_timer_query") ||
 		extensions.has("GL_ARB_timer_query") ||
@@ -201,6 +201,7 @@ Config::Config() {
 		// Some Android devices report support for S3TC but we don't expect that
 		// and don't export the textures.
 		s3tc_supported = false;
+		support_mapbuffer = false;
 #else
 		s3tc_supported = extensions.has("GL_EXT_texture_compression_dxt1") || extensions.has("GL_EXT_texture_compression_s3tc") || extensions.has("WEBGL_compressed_texture_s3tc");
 #endif

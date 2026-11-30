@@ -52,6 +52,9 @@ typedef void (*PFNGLBEGINTRANSFORMFEEDBACKPROC)(GLenum primitiveMode);
 typedef void (*PFNGLENDTRANSFORMFEEDBACKPROC)(void);
 typedef void (*PFNGLBINDBUFFERRANGEPROC)(GLenum target, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size);
 typedef void (*PFNGLTRANSFORMFEEDBACKVARYINGSPROC)(GLuint program, GLsizei count, const GLchar *const*varyings, GLenum bufferMode);
+
+// Buffer mapping
+typedef void *(*PFNGLMAPBUFFERPROC)(GLenum target, GLenum access);
 #endif
 
 #ifdef GLES1_ENABLED
