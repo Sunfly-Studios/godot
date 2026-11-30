@@ -7,4 +7,5 @@ env.add_source_files(env.editor_sources, "*.cpp")
 
 SConscript("gdextension/SCsub")
 SConscript("gizmos/SCsub")
+SConscript("shader_baker/SCsub")
 SConscript("tiles/SCsub")

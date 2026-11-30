@@ -43,7 +43,9 @@ void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &
 		r_features->push_back("etc2");
 		r_features->push_back("astc");
 	}
-
+	if (p_preset->get("shader_baker/export")) {
+		r_features->push_back("shader_baker");
+	}
 	if (architecture == "x86_64" || architecture == "x86_32") {
 #if __SSE_LEVEL__ >= 0
 		r_features->push_back("mmx");
@@ -55,7 +57,6 @@ void EditorExportPlatformPC::get_preset_features(const Ref<EditorExportPreset> &
 		r_features->push_back("sse2");
 #endif
 	}
-
 	// PC platforms only have one architecture per export, since
 	// we export a single executable instead of a bundle.
 	r_features->push_back(architecture);
@@ -72,6 +73,8 @@ void EditorExportPlatformPC::get_export_options(List<ExportOption> *r_options) c
 
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "texture_format/s3tc_bptc"), true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "texture_format/etc2_astc"), false));
+
+	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "shader_baker/export"), false));
 }
 
 String EditorExportPlatformPC::get_name() const {
@@ -127,6 +130,24 @@ bool EditorExportPlatformPC::has_valid_export_configuration(const Ref<EditorExpo
 
 bool EditorExportPlatformPC::has_valid_project_configuration(const Ref<EditorExportPreset> &p_preset, String &r_error) const {
 	return true;
+}
+
+String EditorExportPlatformPC::get_export_option_warning(const EditorExportPreset *p_preset, const StringName &p_name) const {
+	if (!p_preset) {
+		return String();
+	}
+
+	if (p_name == "shader_baker/enabled" && bool(p_preset->get("shader_baker/enabled"))) {
+		String export_renderer = GLOBAL_GET("rendering/renderer/rendering_method");
+		String current_render_method = OS::get_singleton()->get_current_rendering_method();
+		if (current_render_method.begins_with("gl_")) {
+			return TTR("\"Shader Baker\" is not supported when using the Compatibility, Legacy, or Classic renderers.");
+		} else if (OS::get_singleton()->get_current_rendering_method() != export_renderer) {
+			return vformat(TTR("The editor is currently using a different renderer than what the target platform will use. \"Shader Baker\" won't be able to include core shaders. Switch to the \"%s\" renderer temporarily to fix this."), export_renderer);
+		}
+	}
+
+	return String();
 }
 
 Error EditorExportPlatformPC::export_project(const Ref<EditorExportPreset> &p_preset, bool p_debug, const String &p_path, BitField<EditorExportPlatform::DebugFlags> p_flags) {

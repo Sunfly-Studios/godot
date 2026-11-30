@@ -242,7 +242,15 @@ public:
 #define ServerName RendererMaterialStorage
 #define server_name RSG::material_storage
 
-	FUNCRIDSPLIT(shader)
+	_FORCE_INLINE_ RID shader_create() {
+		RID ret = RSG::material_storage->shader_allocate();
+		if (Thread::get_caller_id() == server_thread) {
+			RSG::material_storage->shader_initialize(ret, false);
+		} else {
+			command_queue.push_static<&ServerName::shader_initialize>(RSG::material_storage, ret, false);
+		}
+		return ret;
+	}
 
 	_FORCE_INLINE_ RID shader_create_from_code(const String &p_code, const String &p_path_hint = String()) {
 		RID shader = RSG::material_storage->shader_allocate();
@@ -252,11 +260,11 @@ public:
 				command_queue.flush_if_pending();
 			}
 
-			RSG::material_storage->shader_initialize(shader);
+			RSG::material_storage->shader_initialize(shader, false);
 			RSG::material_storage->shader_set_code(shader, p_code);
 			RSG::material_storage->shader_set_path_hint(shader, p_path_hint);
 		} else {
-			command_queue.push_static<&RendererMaterialStorage::shader_initialize>(RSG::material_storage, shader);
+			command_queue.push_static<&RendererMaterialStorage::shader_initialize>(RSG::material_storage, shader, false);
 			command_queue.push_static<&RendererMaterialStorage::shader_set_code>(RSG::material_storage, shader, p_code);
 			command_queue.push_static<&RendererMaterialStorage::shader_set_path_hint>(RSG::material_storage, shader, p_path_hint);
 		}

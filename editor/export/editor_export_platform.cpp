@@ -1241,38 +1241,43 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 			return left->get_name() < right->get_name();
 		}
 	};
-
-	// Always sort by name, to so if for some reason they are re-arranged, it still works.
-	export_plugins.sort_custom<SortByName>();
-
+	
 	ExportFileData file_info;
 	file_info.enc_in_filters = enc_in_filters;
 	file_info.enc_ex_filters = enc_ex_filters;
 	file_info.enc_key = key;
 	file_info.seed = seed;
 	file_info.is_signed = sign_pck;
-	for (int i = 0; i < export_plugins.size(); i++) {
-		if (p_so_func) {
-			for (int j = 0; j < export_plugins[i]->shared_objects.size(); j++) {
-				err = p_so_func(p_udata, export_plugins[i]->shared_objects[j]);
+
+	auto add_shared_objects_and_extra_files_from_export_plugins = [&]() {
+		for (int i = 0; i < export_plugins.size(); i++) {
+			if (p_so_func) {
+				for (int j = 0; j < export_plugins[i]->shared_objects.size(); j++) {
+					err = p_so_func(p_udata, export_plugins[i]->shared_objects[j]);
+					if (err != OK) {
+						return err;
+					}
+				}
+			}
+			for (int j = 0; j < export_plugins[i]->extra_files.size(); j++) {
+				file_info.path = export_plugins[i]->extra_files[j].path;
+				file_info.source_path = export_plugins[i]->extra_files[j].path;
+				file_info.file_index = 0;
+				file_info.total_files = paths.size();
+				err = save_proxy.save_file(p_udata, file_info, export_plugins[i]->extra_files[j].data);
 				if (err != OK) {
 					return err;
 				}
 			}
-		}
-		for (int j = 0; j < export_plugins[i]->extra_files.size(); j++) {
-			file_info.path = export_plugins[i]->extra_files[j].path;
-			file_info.source_path = export_plugins[i]->extra_files[j].path;
-			file_info.file_index = 0;
-			file_info.total_files = paths.size();
-			err = save_proxy.save_file(p_udata, file_info, export_plugins[i]->extra_files[j].data);
-			if (err != OK) {
-				return err;
-			}
+
+			export_plugins.write[i]->_clear();
 		}
 
-		export_plugins.write[i]->_clear();
-	}
+		return OK;
+	};
+
+	// Always sort by name, to so if for some reason they are re-arranged, it still works.
+	export_plugins.sort_custom<SortByName>();
 
 	HashSet<String> features = get_features(p_preset, p_debug);
 	PackedStringArray features_psa;
@@ -1304,6 +1309,12 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 		}
 	}
 
+	// Add any files that might've been defined during the initial steps of the export plugins.
+	err = add_shared_objects_and_extra_files_from_export_plugins();
+	if (err != OK) {
+		return err;
+	}
+
 	HashMap<String, FileExportCache> export_cache;
 	String export_base_path = ProjectSettings::get_singleton()->get_project_data_path().path_join("exported/") + itos(custom_resources_hash);
 
@@ -1333,6 +1344,10 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 			d->change_dir(ProjectSettings::get_singleton()->get_project_data_path());
 			d->make_dir_recursive("exported/" + itos(custom_resources_hash));
 		}
+	}
+
+	for (int i = 0; i < export_plugins.size(); i++) {
+		export_plugins.write[i]->set_export_base_path(export_base_path);
 	}
 
 	//store everything in the export medium
@@ -1609,6 +1624,13 @@ Error EditorExportPlatform::export_project_files(const Ref<EditorExportPreset> &
 			plugin->_end_customize_scenes();
 		}
 	}
+
+	// Add any files that might've been defined during the final steps of the export plugins.
+	err = add_shared_objects_and_extra_files_from_export_plugins();
+	if (err != OK) {
+		return err;
+	}
+
 	//save config!
 
 	Vector<String> custom_list;
