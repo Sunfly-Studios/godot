@@ -767,6 +767,19 @@ DisplayServerAndroid::DisplayServerAndroid(const String &p_rendering_driver, Dis
 
 	native_menu = memnew(NativeMenu);
 	ERR_FAIL_NULL(native_menu);
+	
+#if defined(VULKAN_ENABLED) && (defined(GLES3_ENABLED) || defined(GLES2_ENABLED) || defined(GLES1_ENABLED))
+	if (rendering_driver.begins_with("opengl")) {
+		bool multilayer_fallback = GLOBAL_GET("rendering/rendering_device/driver_fallback_multilayer");
+		bool fallback_to_vulkan = GLOBAL_GET("rendering/rendering_device/fallback_to_vulkan");
+		if ((multilayer_fallback || fallback_to_vulkan) && eglGetCurrentContext() == EGL_NO_CONTEXT && OS_Android::get_singleton()->get_native_window() != nullptr) {
+			WARN_PRINT(vformat("No EGL context available for %s, escalating to vulkan.", rendering_driver));
+			rendering_driver = "vulkan";
+			OS::get_singleton()->set_current_rendering_method("mobile", OS::RENDERING_SOURCE_FALLBACK);
+			OS::get_singleton()->set_current_rendering_driver_name("vulkan", OS::RENDERING_SOURCE_FALLBACK);
+		}
+	}
+#endif
 
 #ifdef VULKAN_ENABLED
 	if (rendering_driver == "vulkan") {

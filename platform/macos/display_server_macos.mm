@@ -4499,8 +4499,57 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 			}
 		} // for attempt_idx < driver_attempts.size()
 
+		bool rd_escalated = false;
+
+#if defined(RD_ENABLED)
+		// Escalate to RD if started on OpenGL and all OpenGL/ANGLE drivers failed.
+		if (!opengl_initialized && !rd_requested && (multilayer_fallback || fallback_to_metal || fallback_to_vulkan)) {
+			String rd_escalation_drivers[2];
+			uint32_t rd_escalation_count = 0;
+
+#if defined(METAL_ENABLED) && !defined(__x86_64__)
+			if (fallback_to_metal || multilayer_fallback) {
+				rd_escalation_drivers[rd_escalation_count++] = "metal";
+			}
+#endif
+#if defined(VULKAN_ENABLED)
+			if (fallback_to_vulkan || multilayer_fallback) {
+				rd_escalation_drivers[rd_escalation_count++] = "vulkan";
+			}
+#endif
+
+			for (uint32_t i = 0; i < rd_escalation_count; i++) {
+				const String &tested_rendering_driver = rd_escalation_drivers[i];
+
+#if defined(METAL_ENABLED)
+				if (tested_rendering_driver == "metal") {
+					rendering_context = memnew(RenderingContextDriverMetal);
+				}
+#endif
+#if defined(VULKAN_ENABLED)
+				if (tested_rendering_driver == "vulkan") {
+					rendering_context = memnew(RenderingContextDriverVulkanMacOS);
+				}
+#endif
+				if (rendering_context != nullptr) {
+					if (rendering_context->initialize() == OK) {
+						WARN_PRINT(vformat("Could not initialize any OpenGL drivers, escalating to %s.", tested_rendering_driver));
+						rendering_driver = tested_rendering_driver;
+						OS::get_singleton()->set_current_rendering_method("mobile", OS::RENDERING_SOURCE_FALLBACK);
+						OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+						rd_escalated = true;
+						break;
+					}
+
+					memdelete(rendering_context);
+					rendering_context = nullptr;
+				}
+			}
+		} // !opengl_initialized && !rd_requested && (multilayer_fallback || fallback_to_metal || fallback_to_vulkan)
+#endif // RD_ENABLED
+
 		// Really should NOT happen under any circumstance.
-		if (unlikely(!opengl_initialized)) {
+		if (unlikely(!opengl_initialized && !rd_escalated)) {
 			r_error = ERR_UNAVAILABLE;
 			ERR_FAIL_MSG("Could not initialize any OpenGL drivers.");
 		}

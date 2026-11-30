@@ -986,7 +986,7 @@ class Godot(private val context: Context) {
 	 */
 	private fun isOnUiThread() = Looper.myLooper() == Looper.getMainLooper()
 
-/**
+	/**
 	 * Returns the native rendering driver.
 	 */
 	private fun getNativeRenderer(): String {
@@ -1031,6 +1031,7 @@ class Godot(private val context: Context) {
 		val fbGl3 = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl3"))
 		val fbGl2 = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl2"))
 		val fbGl1 = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_opengl1"))
+		val fbVulkan = java.lang.Boolean.parseBoolean(GodotLib.getGlobal("rendering/rendering_device/fallback_to_vulkan"))
 
 		val attempts = ArrayList<String>()
 		if (multilayerFallback) {
@@ -1081,6 +1082,11 @@ class Godot(private val context: Context) {
 				}
 				return candidate
 			}
+		}
+
+		if ((multilayerFallback || fbVulkan) && meetsVulkanRequirements(context.packageManager)) {
+			Log.w(TAG, "No OpenGL ES driver is supported by EGL, escalating to vulkan.")
+			return "vulkan"
 		}
 
 		return requestedDriver

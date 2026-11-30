@@ -7433,6 +7433,42 @@ DisplayServerX11::DisplayServerX11(const String &p_rendering_driver, WindowMode 
 				break;
 			}
 		} // for attempt_idx < driver_attempts.size()
+
+#if defined(RD_ENABLED) && defined(VULKAN_ENABLED)
+		// Escalate to Vulkan if started on OpenGL and all OpenGL/ES drivers failed.
+		bool fallback_to_vulkan = GLOBAL_GET("rendering/rendering_device/fallback_to_vulkan");
+		if (!driver_found && !rd_requested && (multilayer_fallback || fallback_to_vulkan)) {
+			rendering_context = memnew(RenderingContextDriverVulkanX11);
+			if (rendering_context != nullptr) {
+				bool rd_ok = false;
+				if (rendering_context->initialize() == OK) {
+					main_window = _create_window(p_mode, p_vsync_mode, p_flags, Rect2i(window_position, p_resolution), p_parent_window);
+					if (main_window != INVALID_WINDOW_ID) {
+						rendering_device = memnew_allocator(RenderingDevice, RenderingDeviceAllocator);
+						if (rendering_device->initialize(rendering_context, MAIN_WINDOW_ID) == OK) {
+							rd_ok = true;
+						} else {
+							memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rendering_device);
+							rendering_device = nullptr;
+							delete_sub_window(main_window);
+							main_window = INVALID_WINDOW_ID;
+						}
+					}
+				}
+
+				if (rd_ok) {
+					WARN_PRINT("Could not initialize any OpenGL drivers, escalating to vulkan.");
+					rendering_driver = "vulkan";
+					OS::get_singleton()->set_current_rendering_method("mobile", OS::RENDERING_SOURCE_FALLBACK);
+					OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+					driver_found = true;
+				} else {
+					memdelete(rendering_context);
+					rendering_context = nullptr;
+				}
+			}
+		} // !driver_found && !rd_requested && (multilayer_fallback || fallback_to_vulkan)
+#endif // RD_ENABLED && VULKAN_ENABLED
 	} // rendering_device.begins_with("opengl")
 
 	if (unlikely(!driver_found)) {

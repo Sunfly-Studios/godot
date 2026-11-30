@@ -7987,9 +7987,94 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 			}
 		} // for attempt_idx < driver_attempts.size()
 
+		bool rd_escalated = false;
+
+#ifdef RD_ENABLED
+		// Escalate to RD if started on OpenGL and all OpenGL/ANGLE drivers failed.
+		if (!opengl_initialized && rendering_driver_count == 0 && (multilayer_fallback || fallback_to_vulkan || fallback_to_d3d12)) {
+			String rd_escalation_drivers[2] = {};
+			uint32_t rd_escalation_count = 0;
+
+#ifdef VULKAN_ENABLED
+			if (fallback_to_vulkan || multilayer_fallback) {
+				rd_escalation_drivers[rd_escalation_count++] = "vulkan";
+			}
+#endif
+#ifdef D3D12_ENABLED
+			if (fallback_to_d3d12 || multilayer_fallback) {
+				rd_escalation_drivers[rd_escalation_count++] = "d3d12";
+			}
+#endif
+
+			for (uint32_t i = 0; i < rd_escalation_count; i++) {
+				const String &tested_rendering_driver = rd_escalation_drivers[i];
+
+#ifdef VULKAN_ENABLED
+				if (tested_rendering_driver == "vulkan") {
+					rendering_context = memnew(RenderingContextDriverVulkanWindows);
+					tested_drivers.set_flag(DRIVER_ID_RD_VULKAN);
+				}
+#endif
+#ifdef D3D12_ENABLED
+				if (tested_rendering_driver == "d3d12") {
+					rendering_context = memnew(RenderingContextDriverD3D12);
+					tested_drivers.set_flag(DRIVER_ID_RD_D3D12);
+				}
+#endif
+				if (rendering_context != nullptr) {
+					if (rendering_context->initialize() == OK) {
+#ifdef DCOMP_ENABLED
+						bool new_no_redirection_bitmap_value = OS::get_singleton()->is_layered_allowed() && tested_rendering_driver == "d3d12";
+#else
+						bool new_no_redirection_bitmap_value = false;
+#endif
+						if (cur_no_redirection_bitmap_value != new_no_redirection_bitmap_value) {
+							if (!should_create_main_window) {
+								_destroy_window(MAIN_WINDOW_ID);
+								should_create_main_window = true;
+								main_window_created = false;
+							}
+							cur_no_redirection_bitmap_value = new_no_redirection_bitmap_value;
+						}
+						no_redirection_bitmap = cur_no_redirection_bitmap_value;
+
+						if (should_create_main_window) {
+							if (_create_window(MAIN_WINDOW_ID, p_mode, p_flags, Rect2i(window_position, p_resolution), false, INVALID_WINDOW_ID, parent_hwnd, no_redirection_bitmap) != OK) {
+								r_error = ERR_UNAVAILABLE;
+								ERR_FAIL_MSG("Failed to create main window.");
+							}
+							should_create_main_window = false;
+							main_window_created = true;
+						}
+
+						if (_create_rendering_context_window(MAIN_WINDOW_ID) == OK) {
+							rendering_device = memnew_allocator(RenderingDevice, RenderingDeviceAllocator);
+							if (rendering_device->initialize(rendering_context, MAIN_WINDOW_ID) == OK) {
+								WARN_PRINT(vformat("Could not initialize any OpenGL drivers, escalating to %s.", tested_rendering_driver));
+								rendering_driver = tested_rendering_driver;
+								OS::get_singleton()->set_current_rendering_method("mobile", OS::RENDERING_SOURCE_FALLBACK);
+								OS::get_singleton()->set_current_rendering_driver_name(rendering_driver, OS::RENDERING_SOURCE_FALLBACK);
+								rd_escalated = true;
+								break;
+							}
+
+							memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rendering_device);
+							rendering_device = nullptr;
+
+							_destroy_rendering_context_window(MAIN_WINDOW_ID);
+						}
+					}
+
+					memdelete(rendering_context);
+					rendering_context = nullptr;
+				}
+			}
+		} // !opengl_initialized && rendering_driver_count == 0 && (multilayer_fallback || fallback_to_vulkan || fallback_to_d3d12)
+#endif // RD_ENABLED
+
 		// Should only happen when running on the Microsoft Basic Display Driver,
 		// which is not a "real" driver anyway.
-		if (!rendering_driver_failed && !opengl_initialized) {
+		if (!rendering_driver_failed && !opengl_initialized && !rd_escalated) {
 			r_error = ERR_UNAVAILABLE;
 			ERR_FAIL_MSG("Could not initialize any OpenGL drivers.");
 		}

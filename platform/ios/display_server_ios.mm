@@ -160,7 +160,11 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 			driver_attempts.push_back(rendering_driver);
 		}
 
-		driver_attempts.append_array(rd_attempts);
+		bool started_on_rd = (rendering_driver == "metal" || rendering_driver == "vulkan");
+		if (started_on_rd) {
+			driver_attempts.append_array(rd_attempts);
+		}
+
 		for (int t = 0; t < tier_order.size(); t++) {
 			const String &tier = tier_order[t];
 			bool allow_angle = false;
@@ -184,6 +188,21 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 				}
 			}
 		}
+
+#if defined(RD_ENABLED)
+		if (!started_on_rd) {
+#if defined(METAL_ENABLED)
+			if (fb_metal) {
+				driver_attempts.push_back("metal");
+			}
+#endif
+#if defined(VULKAN_ENABLED)
+			if (fb_vulkan) {
+				driver_attempts.push_back("vulkan");
+			}
+#endif
+		}
+#endif
 	} else {
 		driver_attempts.push_back(rendering_driver);
 		if (rendering_driver == "metal" || rendering_driver == "vulkan") {
@@ -237,6 +256,20 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 			driver_attempts.push_back("opengl1_angle");
 		}
 #endif
+#if defined(RD_ENABLED)
+		if (rendering_driver.begins_with("opengl")) {
+#if defined(METAL_ENABLED)
+			if (fb_metal) {
+				driver_attempts.push_back("metal");
+			}
+#endif
+#if defined(VULKAN_ENABLED)
+			if (fb_vulkan) {
+				driver_attempts.push_back("vulkan");
+			}
+#endif
+		}
+#endif
 	}
 
 	String requested_driver = rendering_driver;
@@ -254,7 +287,9 @@ DisplayServerIOS::DisplayServerIOS(const String &p_rendering_driver, WindowMode 
 		r_error = OK;
 
 		if (attempt_idx > 0) {
-			if (rendering_driver.begins_with("opengl3")) {
+			if ((rendering_driver == "metal" || rendering_driver == "vulkan") && requested_driver.begins_with("opengl")) {
+				OS::get_singleton()->set_current_rendering_method("mobile", OS::RENDERING_SOURCE_FALLBACK);
+			} else if (rendering_driver.begins_with("opengl3")) {
 				OS::get_singleton()->set_current_rendering_method("gl_compatibility", OS::RENDERING_SOURCE_FALLBACK);
 			} else if (rendering_driver.begins_with("opengl2")) {
 				OS::get_singleton()->set_current_rendering_method("gl_legacy", OS::RENDERING_SOURCE_FALLBACK);
