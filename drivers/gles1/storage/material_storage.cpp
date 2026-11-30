@@ -2735,7 +2735,12 @@ void SceneMaterialData::update_parameters(const HashMap<StringName, Variant> &p_
 		}
 		StandardMaterialState *st = static_cast<StandardMaterialState *>(approx_data);
 		ORMMaterialProcessor::update_state(*st, p_parameters);
-		st->use_alpha_scissor = st->use_alpha_scissor && shader_data && shader_data->uses_alpha_clip;
+		st->use_alpha_scissor = (
+			GLES1_CONFIG->support_alpha_test &&
+			st->use_alpha_scissor &&
+			shader_data &&
+			shader_data->uses_alpha_clip
+		);
 	} else if (has_std) {
 		approx_type = APPROX_STANDARD;
 		if (!approx_data) {
@@ -2743,7 +2748,12 @@ void SceneMaterialData::update_parameters(const HashMap<StringName, Variant> &p_
 		}
 		StandardMaterialState *st = static_cast<StandardMaterialState *>(approx_data);
 		StandardMaterialProcessor::update_state(*st, p_parameters);
-		st->use_alpha_scissor = st->use_alpha_scissor && shader_data && shader_data->uses_alpha_clip;
+		st->use_alpha_scissor = (
+			GLES1_CONFIG->support_alpha_test &&
+			st->use_alpha_scissor &&
+			shader_data &&
+			shader_data->uses_alpha_clip
+		);
 	} else {
 		approx_type = APPROX_NONE;
 	}

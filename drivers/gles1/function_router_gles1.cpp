@@ -39,13 +39,13 @@ void Router::clear_depth(float p_depth) {
 #ifdef GL_API_ENABLED
 	if (RasterizerGLES1::is_gles_over_gl()) {
 		glClearDepth(p_depth);
-		GL_CHECK_ERROR("GLES1::RasterizerGLES1::glClearDepth");
+		GL_CHECK_ERROR("GLES1::Router::glClearDepth");
 	}
 #endif // GL_API_ENABLED
 #ifdef GLES_API_ENABLED
 	if (!RasterizerGLES1::is_gles_over_gl()) {
 		glClearDepthf(p_depth);
-		GL_CHECK_ERROR("GLES1::RasterizerGLES1::glClearDepthf");
+		GL_CHECK_ERROR("GLES1::Router::glClearDepthf");
 	}
 #endif // GLES_API_ENABLED
 }
@@ -69,13 +69,13 @@ void Router::clip_plane(GLenum plane_enum, const GLfloat *plane_eqs) {
 		}
 
 		glClipPlane(plane_enum, double_ptr);
-		GL_CHECK_ERROR("GLES1::RasterizerGLES1::glClearDepth");
+		GL_CHECK_ERROR("GLES1::Router::clip_plane: glClipPlane");
 	}
 #endif // GL_API_ENABLED
 #ifdef GLES_API_ENABLED
 	if (!RasterizerGLES1::is_gles_over_gl()) {
 		glClipPlanef(plane_enum, plane_eqs);
-		GL_CHECK_ERROR("GLES1::RasterizerGLES1::glClearDepthf");
+		GL_CHECK_ERROR("GLES1::Router::clip_plane: glClipPlanef");
 	}
 #endif // GLES_API_ENABLED
 }

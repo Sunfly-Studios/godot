@@ -801,7 +801,14 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 		if (diffuse_tex) {
 			glBindTexture(GL_TEXTURE_2D, diffuse_tex->tex_id);
 		}
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		const bool is_alpha_mask = (
+			diffuse_tex &&
+			GLES1_CONFIG->support_texture_env_combine &&
+			(diffuse_tex->gl_internal_format_cache == GL_ALPHA || diffuse_tex->gl_internal_format_cache == GL_LUMINANCE_ALPHA)
+		);
+		if (!is_alpha_mask) {
+			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		}
 
 		if (state.using_light) {
 			glActiveTexture(GL_TEXTURE0 + 1);
@@ -1419,7 +1426,9 @@ void RasterizerCanvasGLES1::reset_canvas() {
 		glActiveTexture(GL_TEXTURE0 + i);
 		glDisable(GL_TEXTURE_2D);
 		glBindTexture(GL_TEXTURE_2D, 0);
-		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+		if (GLES1_CONFIG->support_cubemap) {
+			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+		}
 
 		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 		glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
@@ -1432,7 +1441,7 @@ void RasterizerCanvasGLES1::reset_canvas() {
 		glClientActiveTexture(GL_TEXTURE0 + i);
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 	}
-	
+
 	if (max_units > 1) {
 		glActiveTexture(GL_TEXTURE0);
 	}
@@ -1450,7 +1459,9 @@ void RasterizerCanvasGLES1::reset_canvas() {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
 	glDisable(GL_TEXTURE_2D);
-	glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+	if (GLES1_CONFIG->support_cubemap) {
+		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+	}
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::reset_canvas: disable client states and matrices");
 
 	if (state.transparent_render) {
@@ -2782,6 +2793,9 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 	glEnableClientState(GL_VERTEX_ARRAY);
 	glVertexPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, pos)));
 
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glClientActiveTexture(GL_TEXTURE0);
+	}
 	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 	glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, uv)));
 

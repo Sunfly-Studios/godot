@@ -754,7 +754,7 @@ private:
 			}
 		}
 
-		if (use_scissor) {
+		if (use_scissor && GLES1_CONFIG->support_alpha_test) {
 			glEnable(GL_ALPHA_TEST);
 			glAlphaFunc(GL_GEQUAL, threshold);
 		} else {
@@ -1685,7 +1685,10 @@ private:
 			current_scissor_test_enabled = false;
 
 			glDisable(GL_ALPHA_TEST);
-			glAlphaFunc(GL_ALWAYS, 0.0f);
+			if (GLES1_CONFIG->support_alpha_test) {
+				glAlphaFunc(GL_ALWAYS, 0.0f);
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::reset_gl_state: alpha test reset");
 
 			glCullFace(GL_BACK);
 			glEnable(GL_CULL_FACE);

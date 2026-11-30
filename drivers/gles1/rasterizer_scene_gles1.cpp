@@ -4998,7 +4998,9 @@ void RasterizerSceneGLES1::_draw_editor_gizmos(const RenderDataGLES1 *p_render_d
 	glLineWidth(1.0f);
 	glPointSize(1.0f);
 	glDisable(GL_ALPHA_TEST);
-	glAlphaFunc(GL_ALWAYS, 0.0f);
+	if (GLES1_CONFIG->support_alpha_test) {
+		glAlphaFunc(GL_ALWAYS, 0.0f);
+	}
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(GL_TEXTURE0);
 	}

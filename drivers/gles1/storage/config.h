@@ -46,10 +46,17 @@ private:
 	static Config *singleton;
 
 	// Probing algorithms
+	// It is excessive, but we do not trust what the driver
+	// reports us.
 	void _flush_gl_errors();
 	bool _probe_texture_parameterf(GLenum p_target, GLenum p_pname, GLfloat p_param);
 	bool _probe_texture_parameteri(GLenum p_target, GLenum p_pname, GLint p_param);
 	bool _probe_texture_envi(GLenum p_target, GLenum p_pname, GLint p_param);
+	bool _probe_cubemap();
+	bool _probe_npot();
+	bool _probe_alpha_func();
+	bool _probe_matrix_palette(int &r_max_vertex_units, int &r_max_palette_matrices);
+	bool _probe_depth_texture();
 
 public:
 	// General Settings
@@ -115,6 +122,7 @@ public:
 	bool support_texture_env_add = false; // GL_OES_texture_env_add / GL_EXT_texture_env_add
 	bool support_texture_env_dot3 = false; // GL_OES_texture_env_dot3 / GL_EXT_texture_env_dot3
 	bool support_point_size_array = false; // GL_OES_point_size_array
+	bool support_alpha_test = true;
 
 	// Texture Formats
 	bool float_texture_supported = false; // GL_OES_texture_float
