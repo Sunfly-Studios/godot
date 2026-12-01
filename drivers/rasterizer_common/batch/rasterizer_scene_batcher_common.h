@@ -274,7 +274,7 @@ public:
 	static constexpr uint32_t MAX_VERTICES_32 = 65535U;
 	static constexpr uint64_t MAX_VERTICES_64 = 65535ULL;
 
-	// World-space 2D (XZ) grid size (in meters) used to bucket static BRI groups
+	// World-space 2D (XZ) grid size (in metres) used to bucket static BRI groups
 	// so frustum-boundary membership churn stays localised.
 	static constexpr float BRI_SPATIAL_CELL_SIZE = 64.0f;
 	static constexpr float BRI_SPATIAL_CELL_INV_SIZE = 1.0f / BRI_SPATIAL_CELL_SIZE;
@@ -512,6 +512,9 @@ public:
 			settings_use_batching = true;
 			settings_use_single_mesh_fallback = true;
 			settings_dynamic_vertex_limit = 1024;
+			settings_bri_spatial_cell_size = BRI_SPATIAL_CELL_SIZE;
+			settings_bri_spatial_cell_inv_size = BRI_SPATIAL_CELL_INV_SIZE;
+			settings_max_bri_group_verts = MAX_BRI_GROUP_VERTS;
 			settings_item_reordering_lookahead = 4;
 			settings_colored_vertex_format_threshold = 0.25f;
 			dynamic_upload_accumulator = 0;
@@ -659,6 +662,15 @@ public:
 		// safely batched?
 		// Default: 1024, maximum: 2048.
 		uint32_t settings_dynamic_vertex_limit;
+
+		// World-space 2D (XZ) grid size (in metres) for static BRI spatial bucketing.
+		// Default: 64.0
+		float settings_bri_spatial_cell_size;
+		float settings_bri_spatial_cell_inv_size;
+
+		// Per-group vertex cap for heterogeneous BRI batches.
+		// Default: 8192
+		uint32_t settings_max_bri_group_verts;
 
 		// Controls the heuristic to evaluate neighbours, which
 		// then its used to swap them and prevent batch breaks.
@@ -907,10 +919,10 @@ protected:
 		p_hash *= FNV1A_64_PRIME;
 		return p_hash;
 	}
-	_FORCE_INLINE_ static uint64_t _compute_spatial_cell_id(const AABB &p_aabb) {
+	_FORCE_INLINE_ uint64_t _compute_spatial_cell_id(const AABB &p_aabb) const {
 		const Vector3 center = p_aabb.position + (p_aabb.size * 0.5f);
-		const int32_t cx = static_cast<int32_t>(Math::floor(center.x * BRI_SPATIAL_CELL_INV_SIZE));
-		const int32_t cz = static_cast<int32_t>(Math::floor(center.z * BRI_SPATIAL_CELL_INV_SIZE));
+		const int32_t cx = static_cast<int32_t>(Math::floor(center.x * bdata.settings_bri_spatial_cell_inv_size));
+		const int32_t cz = static_cast<int32_t>(Math::floor(center.z * bdata.settings_bri_spatial_cell_inv_size));
 		uint64_t h = FNV1A_64_OFFSET_BASIS;
 		h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cx)));
 		h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cz)));
@@ -918,13 +930,13 @@ protected:
 	}
 	// Evaluates whether appending a non-MultiMesh item to an active BRI group
 	// would exceed the bounded per-group vertex or item count cap.
-	_FORCE_INLINE_ static bool _exceeds_bri_group_cap(const BItemJoined3D &p_joined, uint32_t p_incoming_verts, bool p_is_multimesh) {
+	_FORCE_INLINE_ bool _exceeds_bri_group_cap(const BItemJoined3D &p_joined, uint32_t p_incoming_verts, bool p_is_multimesh) const {
 		if (p_is_multimesh || (p_joined.flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0) {
 			return false;
 		}
 		return (
 			p_joined.num_item_refs >= MAX_BRI_GROUP_ITEMS ||
-			(p_joined.total_verts + p_incoming_verts) > MAX_BRI_GROUP_VERTS
+			(p_joined.total_verts + p_incoming_verts) > bdata.settings_max_bri_group_verts
 		);
 	}
 

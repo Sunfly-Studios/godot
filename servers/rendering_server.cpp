@@ -3774,6 +3774,8 @@ void RenderingServer::init() {
 
 	// Used by the 3D batcher
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_dynamic_vertex_limit", PROPERTY_HINT_RANGE, "2,2048,1"), 1024);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::FLOAT, "rendering/limits/opengl/bri_spatial_cell_size", PROPERTY_HINT_RANGE, "16,512,1,or_greater,suffix:m"), 64.0f);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_bri_group_vertices", PROPERTY_HINT_RANGE, "2048,65535,1"), 8192);
 
 	// GLES1 (gl_classic) specifics
 
