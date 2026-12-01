@@ -31,8 +31,18 @@
 #ifndef COMMON_MATH_GLES_COMMON_H
 #define COMMON_MATH_GLES_COMMON_H
 
+#include "core/math/projection.h"
+#include "core/math/transform_3d.h"
 #include "core/typedefs.h"
 #include "platform_gl.h"
+
+template <typename T>
+_FORCE_INLINE_ constexpr bool _gl_is_npot(T width, T height) {
+    return (
+        !is_power_of_2<T>(width) ||
+        !is_power_of_2<T>(height)
+    );
+}
 
 _FORCE_INLINE_ uint32_t _gl_indices_to_primitives_2d(GLenum p_primitive, uint32_t p_indices) {
 	switch (p_primitive) {
@@ -51,19 +61,6 @@ _FORCE_INLINE_ uint32_t _gl_indices_to_primitives_2d(GLenum p_primitive, uint32_
 		default:
 			return 0;
 	}
-}
-
-_FORCE_INLINE_ uint32_t _gl_indices_to_primitives_3d(RS::PrimitiveType p_primitive, uint32_t p_indices) {
-    constexpr uint32_t DIVISOR[RS::PRIMITIVE_MAX] = { 1, 2, 1, 3, 1 };
-    constexpr uint32_t SUBSTRACTOR[RS::PRIMITIVE_MAX] = { 0, 0, 1, 0, 1 };
-
-    if (
-        p_primitive <= 0 &&
-        unlikely(p_primitive >= RS::PRIMITIVE_MAX || p_indices < SUBSTRACTOR[p_primitive])
-    ) {
-        return 0;
-    }
-    return (p_indices - SUBSTRACTOR[p_primitive]) / DIVISOR[p_primitive];
 }
 
 _FORCE_INLINE_ const float *_gl_load_transform(const Transform3D &p_transform) {
@@ -179,6 +176,16 @@ _FORCE_INLINE_ void _gl_basis_to_array(const Basis &p_basis, float *r_array) {
     r_array[9] = col2.y;
     r_array[10] = col2.z;
     r_array[11] = 0.0f;
+}
+
+_FORCE_INLINE_ int32_t _gl_float_to_fixed16(float p_val) {
+	const float clamped = (p_val < -32768.0f) ? -32768.0f : ((p_val > 32767.99998f) ? 32767.99998f : p_val);
+	const float scaled = clamped * 65536.0f;
+	return static_cast<int32_t>(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
+}
+
+_FORCE_INLINE_ float _gl_fixed16_to_float(int32_t p_val) {
+	return static_cast<float>(p_val) / 65536.0f;
 }
 
 #endif // COMMON_MATH_GLES_COMMON_H

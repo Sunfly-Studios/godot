@@ -44,8 +44,9 @@
 #include "servers/rendering/storage/mesh_storage.h"
 #include "servers/rendering/storage/utilities.h"
 
-#include "platform_gl.h"
+#include "drivers/gles1/functions/function_router_gles1.h"
 #include "drivers/gles1/polyfill_gles1.h"
+#include "drivers/gles_common/common_math.h"
 #include "drivers/rasterizer_common/rasterizer_mesh_decode.h"
 
 namespace GLES1 {
@@ -295,6 +296,9 @@ private:
 	void _decompress_3d_buffer(const uint8_t *p_src, uint8_t *p_dst, uint32_t p_vertex_count, uint64_t p_format, uint32_t p_compressed_stride, uint32_t p_uncompressed_stride, const AABB &p_aabb);
 	void _decompress_attribute_buffer_3d(RS::SurfaceData &r_surface, uint32_t p_vertex_count);
 	void _decompress_skin_buffer(RS::SurfaceData &r_surface, Mesh::Surface *s);
+	void _convert_floats_to_fixed_inplace(uint8_t *p_data, uint32_t p_float_count) const;
+	void _convert_attribute_buffer_to_fixed(uint8_t *p_data, uint32_t p_vertex_count, uint64_t p_format, uint32_t p_buffer_size) const;
+	void _convert_surface_data_to_fixed(RS::SurfaceData &r_surface) const;
 	void _invalidate_surface_cpu_array_caches(Mesh::Surface *s);
 
 	/* Mesh Instance API */

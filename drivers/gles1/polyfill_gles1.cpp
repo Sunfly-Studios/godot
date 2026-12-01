@@ -30,21 +30,14 @@
 
 #define POLYFILL_GLES1_IMPL
 #include "polyfill_gles1.h"
+#include "drivers/gles_common/common_math.h"
 
-#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
-// In mobile devices only the 16-bit (4xOES) API is available.
-static inline GLfixed float_to_fixed16(GLfloat p_val) {
-	return (GLfixed)(p_val * 65536.0f);
-}
+#include "drivers/gles1/functions/desktop_fixed_functions.h"
+#include "drivers/gles1/functions/mobile_fixed_functions.h"
 
-static void GL_APIENTRY mobile_glMultiTexCoord4f(GLenum target, GLfloat s, GLfloat t, GLfloat r, GLfloat q) {
-	glMultiTexCoord4xOES(target, float_to_fixed16(s), float_to_fixed16(t), float_to_fixed16(r), float_to_fixed16(q));
-}
-#endif
+#ifdef GLES1_ENABLED
 
 namespace GLES1 {
-	// Define the static pointers
-
 	// FBOs
 	PFNGLBINDFRAMEBUFFERPROC Polyfill::bindFramebuffer = nullptr;
 	PFNGLISFRAMEBUFFERPROC Polyfill::isFramebuffer = nullptr;
@@ -60,11 +53,11 @@ namespace GLES1 {
 	PFNGLFRAMEBUFFERRENDERBUFFERPROC Polyfill::frameBufferRenderBuffer = nullptr;
 	PFNGLDELETERENDERBUFFERSPROC Polyfill::deleteRenderBuffers = nullptr;
 	PFNGLGENERATEMIPMAPPROC Polyfill::generateMipMap = nullptr;
-#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
-	PFNGLDEPTHRANGEFPROC Polyfill::depthRange = nullptr;
-#else
+
+	// Typed DepthRange
 	PFNGLDEPTHRANGEPROC Polyfill::depthRange = nullptr;
-#endif
+	PFNGLDEPTHRANGEFPROC Polyfill::depthRangef = nullptr;
+	PFNGLDEPTHRANGEXPROC Polyfill::depthRangex = nullptr;
 
 	// VBOs
 	PFNGLGENBUFFERSPROC Polyfill::genBuffers = nullptr;
@@ -78,17 +71,124 @@ namespace GLES1 {
 	PFNGLACTIVETEXTUREPROC Polyfill::activeTexture = nullptr;
 	PFNGLCLIENTACTIVETEXTUREPROC Polyfill::clientActiveTexture = nullptr;
 	PFNGLMULTITEXCOORD4FPROC Polyfill::multiTexCoord4f = nullptr;
+	PFNGLMULTITEXCOORD4XPROC Polyfill::multiTexCoord4x = nullptr;
 
 	// Texture compression
 	PFNGLCOMPRESSEDTEXIMAGE2DPROC Polyfill::compressedTexImage2D = nullptr;
 
+	// ES-CL fixed-point (*x) entry points
+	PFNGLCLEARDEPTHXPROC Polyfill::clearDepthx = nullptr;
+	PFNGLCLEARCOLORXPROC Polyfill::clearColorx = nullptr;
+	PFNGLCOLOR4XPROC Polyfill::color4x = nullptr;
+	PFNGLNORMAL3XPROC Polyfill::normal3x = nullptr;
+	PFNGLLOADMATRIXXPROC Polyfill::loadMatrixx = nullptr;
+	PFNGLMULTMATRIXXPROC Polyfill::multMatrixx = nullptr;
+	PFNGLTRANSLATEXPROC Polyfill::translatex = nullptr;
+	PFNGLSCALEXPROC Polyfill::scalex = nullptr;
+	PFNGLROTATEXPROC Polyfill::rotatex = nullptr;
+	PFNGLALPHAFUNCXPROC Polyfill::alphaFuncx = nullptr;
+	PFNGLCLIPPLANEXPROC Polyfill::clipPlanex = nullptr;
+	PFNGLLIGHTXPROC Polyfill::lightx = nullptr;
+	PFNGLLIGHTXVPROC Polyfill::lightxv = nullptr;
+	PFNGLLIGHTMODELXPROC Polyfill::lightModelx = nullptr;
+	PFNGLLIGHTMODELXVPROC Polyfill::lightModelxv = nullptr;
+	PFNGLMATERIALXPROC Polyfill::materialx = nullptr;
+	PFNGLMATERIALXVPROC Polyfill::materialxv = nullptr;
+	PFNGLFOGXPROC Polyfill::fogx = nullptr;
+	PFNGLFOGXVPROC Polyfill::fogxv = nullptr;
+	PFNGLTEXPARAMETERXPROC Polyfill::texParameterx = nullptr;
+	PFNGLTEXENVXPROC Polyfill::texEnvx = nullptr;
+	PFNGLTEXENVXVPROC Polyfill::texEnvxv = nullptr;
+	PFNGLPOLYGONOFFSETXPROC Polyfill::polygonOffsetx = nullptr;
+	PFNGLLINEWIDTHXPROC Polyfill::lineWidthx = nullptr;
+	PFNGLPOINTSIZEXPROC Polyfill::pointSizex = nullptr;
+	PFNGLGETFIXEDVPROC Polyfill::getFixedv = nullptr;
+
 Polyfill::Polyfill() {
-#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
+#if defined(ANDROID_ENABLED)
 	// ===============================
-	// Mobile Static Assignment
+	// Android Dynamic Resolution (ES 1.0 / 1.1, CM & CL)
 	// ===============================
-	
-	// FBOs (OES extensions in mobile)
+#define RESOLVE_GLES1(ptr, type, primary, fallback) \
+	do { \
+		void *_sym = _gles1_resolve_symbol(primary); \
+		if (!_sym && (fallback) != nullptr) { \
+			_sym = _gles1_resolve_symbol(fallback); \
+		} \
+		ptr = reinterpret_cast<type>(_sym); \
+	} while (0)
+
+	// FBOs (OES extensions)
+	RESOLVE_GLES1(bindFramebuffer, PFNGLBINDFRAMEBUFFERPROC, "glBindFramebufferOES", nullptr);
+	RESOLVE_GLES1(isFramebuffer, PFNGLISFRAMEBUFFERPROC, "glIsFramebufferOES", nullptr);
+	RESOLVE_GLES1(blendFuncSeparate, PFNGLBLENDFUNCSEPARATEPROC, "glBlendFuncSeparateOES", nullptr);
+	RESOLVE_GLES1(checkFrameBufferStatus, PFNGLCHECKFRAMEBUFFERSTATUSPROC, "glCheckFramebufferStatusOES", nullptr);
+	RESOLVE_GLES1(deleteFrameBuffers, PFNGLDELETEFRAMEBUFFERSPROC, "glDeleteFramebuffersOES", nullptr);
+	RESOLVE_GLES1(genFrameBuffers, PFNGLGENFRAMEBUFFERSPROC, "glGenFramebuffersOES", nullptr);
+	RESOLVE_GLES1(genRenderBuffers, PFNGLGENRENDERBUFFERSPROC, "glGenRenderbuffersOES", nullptr);
+	RESOLVE_GLES1(renderBufferStorage, PFNGLRENDERBUFFERSTORAGEPROC, "glRenderbufferStorageOES", nullptr);
+	RESOLVE_GLES1(deleteRenderBuffers, PFNGLDELETERENDERBUFFERSPROC, "glDeleteRenderbuffersOES", nullptr);
+	RESOLVE_GLES1(bindRenderBuffer, PFNGLBINDRENDERBUFFERPROC, "glBindRenderbufferOES", nullptr);
+	RESOLVE_GLES1(frameBufferRenderBuffer, PFNGLFRAMEBUFFERRENDERBUFFERPROC, "glFramebufferRenderbufferOES", nullptr);
+	RESOLVE_GLES1(framebufferTexture2D, PFNGLFRAMEBUFFERTEXTURE2DPROC, "glFramebufferTexture2DOES", nullptr);
+	RESOLVE_GLES1(blendEquation, PFNGLBLENDEQUATIONPROC, "glBlendEquationOES", nullptr);
+	RESOLVE_GLES1(generateMipMap, PFNGLGENERATEMIPMAPPROC, "glGenerateMipmapOES", nullptr);
+
+	// DepthRange
+	RESOLVE_GLES1(depthRangef, PFNGLDEPTHRANGEFPROC, "glDepthRangef", "glDepthRangefOES");
+	RESOLVE_GLES1(depthRangex, PFNGLDEPTHRANGEXPROC, "glDepthRangex", "glDepthRangexOES");
+
+	// VBOs
+	RESOLVE_GLES1(genBuffers, PFNGLGENBUFFERSPROC, "glGenBuffers", "glGenBuffersOES");
+	RESOLVE_GLES1(bindBuffer, PFNGLBINDBUFFERPROC, "glBindBuffer", "glBindBufferOES");
+	RESOLVE_GLES1(bufferData, PFNGLBUFFERDATAPROC, "glBufferData", "glBufferDataOES");
+	RESOLVE_GLES1(bufferSubData, PFNGLBUFFERSUBDATAPROC, "glBufferSubData", "glBufferSubDataOES");
+	RESOLVE_GLES1(deleteBuffers, PFNGLDELETEBUFFERSPROC, "glDeleteBuffers", "glDeleteBuffersOES");
+	RESOLVE_GLES1(isBuffer, PFNGLISBUFFERPROC, "glIsBuffer", "glIsBufferOES");
+
+	// Multitexture & Compression
+	RESOLVE_GLES1(activeTexture, PFNGLACTIVETEXTUREPROC, "glActiveTexture", nullptr);
+	RESOLVE_GLES1(clientActiveTexture, PFNGLCLIENTACTIVETEXTUREPROC, "glClientActiveTexture", nullptr);
+	RESOLVE_GLES1(multiTexCoord4f, PFNGLMULTITEXCOORD4FPROC, "glMultiTexCoord4f", nullptr);
+	RESOLVE_GLES1(multiTexCoord4x, PFNGLMULTITEXCOORD4XPROC, "glMultiTexCoord4x", "glMultiTexCoord4xOES");
+	if (!multiTexCoord4f && multiTexCoord4x) {
+		multiTexCoord4f = mobile_glMultiTexCoord4f;
+	}
+	RESOLVE_GLES1(compressedTexImage2D, PFNGLCOMPRESSEDTEXIMAGE2DPROC, "glCompressedTexImage2D", nullptr);
+
+	// ES-CL fixed-point (*x) entry points
+	RESOLVE_GLES1(clearDepthx, PFNGLCLEARDEPTHXPROC, "glClearDepthx", "glClearDepthxOES");
+	RESOLVE_GLES1(clearColorx, PFNGLCLEARCOLORXPROC, "glClearColorx", "glClearColorxOES");
+	RESOLVE_GLES1(color4x, PFNGLCOLOR4XPROC, "glColor4x", "glColor4xOES");
+	RESOLVE_GLES1(normal3x, PFNGLNORMAL3XPROC, "glNormal3x", "glNormal3xOES");
+	RESOLVE_GLES1(loadMatrixx, PFNGLLOADMATRIXXPROC, "glLoadMatrixx", "glLoadMatrixxOES");
+	RESOLVE_GLES1(multMatrixx, PFNGLMULTMATRIXXPROC, "glMultMatrixx", "glMultMatrixxOES");
+	RESOLVE_GLES1(translatex, PFNGLTRANSLATEXPROC, "glTranslatex", "glTranslatexOES");
+	RESOLVE_GLES1(scalex, PFNGLSCALEXPROC, "glScalex", "glScalexOES");
+	RESOLVE_GLES1(rotatex, PFNGLROTATEXPROC, "glRotatex", "glRotatexOES");
+	RESOLVE_GLES1(alphaFuncx, PFNGLALPHAFUNCXPROC, "glAlphaFuncx", "glAlphaFuncxOES");
+	RESOLVE_GLES1(clipPlanex, PFNGLCLIPPLANEXPROC, "glClipPlanex", "glClipPlanexOES");
+	RESOLVE_GLES1(lightx, PFNGLLIGHTXPROC, "glLightx", "glLightxOES");
+	RESOLVE_GLES1(lightxv, PFNGLLIGHTXVPROC, "glLightxv", "glLightxvOES");
+	RESOLVE_GLES1(lightModelx, PFNGLLIGHTMODELXPROC, "glLightModelx", "glLightModelxOES");
+	RESOLVE_GLES1(lightModelxv, PFNGLLIGHTMODELXVPROC, "glLightModelxv", "glLightModelxvOES");
+	RESOLVE_GLES1(materialx, PFNGLMATERIALXPROC, "glMaterialx", "glMaterialxOES");
+	RESOLVE_GLES1(materialxv, PFNGLMATERIALXVPROC, "glMaterialxv", "glMaterialxvOES");
+	RESOLVE_GLES1(fogx, PFNGLFOGXPROC, "glFogx", "glFogxOES");
+	RESOLVE_GLES1(fogxv, PFNGLFOGXVPROC, "glFogxv", "glFogxvOES");
+	RESOLVE_GLES1(texParameterx, PFNGLTEXPARAMETERXPROC, "glTexParameterx", "glTexParameterxOES");
+	RESOLVE_GLES1(texEnvx, PFNGLTEXENVXPROC, "glTexEnvx", "glTexEnvxOES");
+	RESOLVE_GLES1(texEnvxv, PFNGLTEXENVXVPROC, "glTexEnvxv", "glTexEnvxvOES");
+	RESOLVE_GLES1(polygonOffsetx, PFNGLPOLYGONOFFSETXPROC, "glPolygonOffsetx", "glPolygonOffsetxOES");
+	RESOLVE_GLES1(lineWidthx, PFNGLLINEWIDTHXPROC, "glLineWidthx", "glLineWidthxOES");
+	RESOLVE_GLES1(pointSizex, PFNGLPOINTSIZEXPROC, "glPointSizex", "glPointSizexOES");
+	RESOLVE_GLES1(getFixedv, PFNGLGETFIXEDVPROC, "glGetFixedv", "glGetFixedvOES");
+
+#undef RESOLVE_GLES1
+#elif defined(IOS_ENABLED)
+	// ===============================
+	// iOS Static Assignment (ES 1.1 CM)
+	// ===============================
 	bindFramebuffer = (PFNGLBINDFRAMEBUFFERPROC)glBindFramebufferOES;
 	isFramebuffer = (PFNGLISFRAMEBUFFERPROC)glIsFramebufferOES;
 	blendFuncSeparate = (PFNGLBLENDFUNCSEPARATEPROC)glBlendFuncSeparateOES;
@@ -101,11 +201,11 @@ Polyfill::Polyfill() {
 	bindRenderBuffer = (PFNGLBINDRENDERBUFFERPROC)glBindRenderbufferOES;
 	frameBufferRenderBuffer = (PFNGLFRAMEBUFFERRENDERBUFFERPROC)glFramebufferRenderbufferOES;
 	framebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)glFramebufferTexture2DOES;
-	depthRange = (PFNGLDEPTHRANGEFPROC)glDepthRangef;
+	depthRangef = (PFNGLDEPTHRANGEFPROC)glDepthRangef;
+	depthRangex = (PFNGLDEPTHRANGEXPROC)glDepthRangex;
 	blendEquation = (PFNGLBLENDEQUATIONPROC)glBlendEquationOES;
 	generateMipMap = (PFNGLGENERATEMIPMAPPROC)glGenerateMipmapOES;
 
-	// VBOs (Core in mobile)
 	genBuffers = glGenBuffers;
 	bindBuffer = glBindBuffer;
 	bufferData = glBufferData;
@@ -113,11 +213,38 @@ Polyfill::Polyfill() {
 	deleteBuffers = glDeleteBuffers;
 	isBuffer = glIsBuffer;
 
-	// Multitexture (Core in mobile)
 	activeTexture = glActiveTexture;
 	clientActiveTexture = glClientActiveTexture;
+	multiTexCoord4x = (PFNGLMULTITEXCOORD4XPROC)glMultiTexCoord4x;
 	multiTexCoord4f = mobile_glMultiTexCoord4f;
 	compressedTexImage2D = glCompressedTexImage2D;
+
+	clearDepthx = glClearDepthx;
+	clearColorx = glClearColorx;
+	color4x = glColor4x;
+	normal3x = glNormal3x;
+	loadMatrixx = glLoadMatrixx;
+	multMatrixx = glMultMatrixx;
+	translatex = glTranslatex;
+	scalex = glScalex;
+	rotatex = glRotatex;
+	alphaFuncx = glAlphaFuncx;
+	clipPlanex = glClipPlanex;
+	lightx = glLightx;
+	lightxv = glLightxv;
+	lightModelx = glLightModelx;
+	lightModelxv = glLightModelxv;
+	materialx = glMaterialx;
+	materialxv = glMaterialxv;
+	fogx = glFogx;
+	fogxv = glFogxv;
+	texParameterx = glTexParameterx;
+	texEnvx = glTexEnvx;
+	texEnvxv = glTexEnvxv;
+	polygonOffsetx = glPolygonOffsetx;
+	lineWidthx = glLineWidthx;
+	pointSizex = glPointSizex;
+	getFixedv = glGetFixedv;
 #else
 	// ===============================
 	// Desktop Dynamic Loading (GLAD)
@@ -228,12 +355,15 @@ Polyfill::Polyfill() {
 		framebufferTexture2D = (PFNGLFRAMEBUFFERTEXTURE2DPROC)glFramebufferTexture2DEXT;
 	}
 
+	// Pick one of the depth ranges (at least ONE has to exist)
 	if (glDepthRange != nullptr) {
 		depthRange = glDepthRange;
-	} else if (glDepthRangef != nullptr) {
-		depthRange = (PFNGLDEPTHRANGEPROC)glDepthRangef;
-	} else if (glDepthRangex != nullptr) {
-		depthRange = (PFNGLDEPTHRANGEPROC)glDepthRangex;
+	}
+	if (glDepthRangef != nullptr) {
+		depthRangef = glDepthRangef;
+	}
+	if (glDepthRangex != nullptr) {
+		depthRangex = (PFNGLDEPTHRANGEXPROC)glDepthRangex;
 	}
 
 	if (glGenerateMipmap != nullptr) {
@@ -309,7 +439,43 @@ Polyfill::Polyfill() {
 	} else if (glCompressedTexImage2DARB != nullptr) {
 		compressedTexImage2D = (PFNGLCOMPRESSEDTEXIMAGE2DPROC)glCompressedTexImage2DARB;
 	}
+
+	// =========================================
+	// ES-CL Fixed-Point Shims for Desktop GL
+	// =========================================
+	if (depthRangex == nullptr) {
+		depthRangex = desktop_glDepthRangex;
+	}
+	clearDepthx = desktop_glClearDepthx;
+	clearColorx = desktop_glClearColorx;
+	color4x = desktop_glColor4x;
+	normal3x = desktop_glNormal3x;
+	multiTexCoord4x = desktop_glMultiTexCoord4x;
+	loadMatrixx = desktop_glLoadMatrixx;
+	multMatrixx = desktop_glMultMatrixx;
+	translatex = desktop_glTranslatex;
+	scalex = desktop_glScalex;
+	rotatex = desktop_glRotatex;
+	alphaFuncx = desktop_glAlphaFuncx;
+	clipPlanex = desktop_glClipPlanex;
+	lightx = desktop_glLightx;
+	lightxv = desktop_glLightxv;
+	lightModelx = desktop_glLightModelx;
+	lightModelxv = desktop_glLightModelxv;
+	materialx = desktop_glMaterialx;
+	materialxv = desktop_glMaterialxv;
+	fogx = desktop_glFogx;
+	fogxv = desktop_glFogxv;
+	texParameterx = desktop_glTexParameterx;
+	texEnvx = desktop_glTexEnvx;
+	texEnvxv = desktop_glTexEnvxv;
+	polygonOffsetx = desktop_glPolygonOffsetx;
+	lineWidthx = desktop_glLineWidthx;
+	pointSizex = desktop_glPointSizex;
+	getFixedv = desktop_glGetFixedv;
 #endif
 }
 
 } //namespace GLES1
+
+#endif // GLES1_ENABLED

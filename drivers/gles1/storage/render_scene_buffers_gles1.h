@@ -36,7 +36,7 @@
 #include "drivers/gles1/effects/glow.h"
 #include "servers/rendering/storage/render_scene_buffers.h"
 
-#include "platform_gl.h"
+#include "drivers/gles1/functions/function_router_gles1.h"
 
 class RenderSceneBuffersGLES1 : public RenderSceneBuffers {
 	GDCLASS(RenderSceneBuffersGLES1, RenderSceneBuffers);

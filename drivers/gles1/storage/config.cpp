@@ -32,6 +32,7 @@
 
 #include "config.h"
 
+#include "drivers/gles1/polyfill_gles1.h" // For routing everything through it
 #include "drivers/gles1/rasterizer_gles1.h"
 #include "drivers/gles_common/error_macros.h"
 #include "drivers/gles_common/common_defines.h"
@@ -143,7 +144,18 @@ bool Config::_probe_texture_parameterf(GLenum p_target, GLenum p_pname, GLfloat 
 	glGenTextures(1, &dummy_tex);
 	glBindTexture(p_target, dummy_tex);
 
-	glTexParameterf(p_target, p_pname, p_param);
+	if (is_common_lite) {
+		if (!Polyfill::texParameterx) {
+			glBindTexture(p_target, 0);
+			glDeleteTextures(1, &dummy_tex);
+			_flush_gl_errors();
+			return false;
+		}
+		const GLfloat clamped = CLAMP(p_param, -32768.0f, 32767.99998f);
+		Polyfill::texParameterx(p_target, p_pname, static_cast<GLfixed_t>(clamped * 65536.0f));
+	} else {
+		glTexParameterf(p_target, p_pname, p_param);
+	}
 	bool supported = (glGetError() == GL_NO_ERROR);
 
 	glBindTexture(p_target, 0);
@@ -160,7 +172,20 @@ bool Config::_probe_texture_parameteri(GLenum p_target, GLenum p_pname, GLint p_
 	glGenTextures(1, &dummy_tex);
 	glBindTexture(p_target, dummy_tex);
 
-	glTexParameteri(p_target, p_pname, p_param);
+	if (is_common_lite) {
+		if (!Polyfill::texParameterx) {
+			glBindTexture(p_target, 0);
+			glDeleteTextures(1, &dummy_tex);
+			_flush_gl_errors();
+			return false;
+		}
+		// Enumerant values are passed directly as GLfixed without 16.16 shifting.
+		Polyfill::texParameterx(p_target, p_pname, static_cast<GLfixed_t>(p_param));
+	} else if (!support_tex_param_int) {
+		glTexParameterf(p_target, p_pname, static_cast<GLfloat>(p_param));
+	} else {
+		glTexParameteri(p_target, p_pname, p_param);
+	}
 	bool supported = (glGetError() == GL_NO_ERROR);
 
 	glBindTexture(p_target, 0);
@@ -173,7 +198,16 @@ bool Config::_probe_texture_parameteri(GLenum p_target, GLenum p_pname, GLint p_
 bool Config::_probe_texture_envi(GLenum p_target, GLenum p_pname, GLint p_param) {
 	_flush_gl_errors();
 
-	glTexEnvi(p_target, p_pname, p_param);
+	if (is_common_lite) {
+		if (!Polyfill::texEnvx) {
+			return false;
+		}
+		Polyfill::texEnvx(p_target, p_pname, static_cast<GLfixed_t>(p_param));
+	} else if (!support_tex_param_int) {
+		glTexEnvf(p_target, p_pname, static_cast<GLfloat>(p_param));
+	} else {
+		glTexEnvi(p_target, p_pname, p_param);
+	}
 	bool supported = (glGetError() == GL_NO_ERROR);
 
 	_flush_gl_errors();
@@ -183,7 +217,14 @@ bool Config::_probe_texture_envi(GLenum p_target, GLenum p_pname, GLint p_param)
 bool Config::_probe_alpha_func() {
 	_flush_gl_errors();
 
-	glAlphaFunc(GL_ALWAYS, 0.0f);
+	if (is_common_lite) {
+		if (!Polyfill::alphaFuncx) {
+			return false;
+		}
+		Polyfill::alphaFuncx(GL_ALWAYS, 0);
+	} else {
+		glAlphaFunc(GL_ALWAYS, 0.0f);
+	}
 	bool supported = (glGetError() == GL_NO_ERROR);
 
 	_flush_gl_errors();
@@ -202,7 +243,7 @@ Config::Config() {
 	_flush_gl_errors();
 
 	// Emulating GLES1 over desktop GL
-	const bool is_desktop_gl = RasterizerGLES1::is_gles_over_gl();
+	is_desktop_gl = RasterizerGLES1::is_gles_over_gl();
 
 	const GLubyte *extension_string = glGetString(GL_EXTENSIONS);
 	GL_CHECK_ERROR("GLES1::Config::setup: glGetString(GL_EXTENSIONS)");
@@ -262,8 +303,22 @@ Config::Config() {
 		} else {
 			gl_minor_version = (parsed_major >= 1) ? static_cast<uint32_t>(MAX(parsed_minor, 0)) : 0;
 		}
+		is_gles_1_0 = false;
+		is_common_lite = false;
+		support_state_queries = true;
+		support_tex_param_int = true;
 	} else {
+		// Mobile. Handle ES 1.0 and ES 1.1
 		gl_minor_version = (parsed_major >= 1) ? static_cast<uint32_t>(CLAMP(parsed_minor, 0, 1)) : 0;
+		is_gles_1_0 = (gl_minor_version == 0);
+		is_common_lite = (
+			version_string.begins_with("OpenGL ES-CL ") ||
+
+			// The usual sign that this is a CL context
+			(Polyfill::depthRangef == nullptr && Polyfill::depthRangex != nullptr)
+		);
+		support_state_queries = !is_gles_1_0;
+		support_tex_param_int = !is_gles_1_0;
 	}
 
 	// Fixed-Function / Context Limitations
@@ -299,10 +354,16 @@ Config::Config() {
 	glGetIntegerv(GL_MAX_LIGHTS, &result);
 	max_lights = (glGetError() == GL_NO_ERROR && result >= 1) ? result : 1; // Minimum 1 light guaranteed by spec.
 
-	_flush_gl_errors();
-	result = 0;
-	glGetIntegerv(GL_MAX_CLIP_PLANES, &result);
-	max_clip_planes = (glGetError() == GL_NO_ERROR && result >= 1) ? result : 0;
+	if (!is_gles_1_0) {
+		_flush_gl_errors();
+		result = 0;
+		glGetIntegerv(GL_MAX_CLIP_PLANES, &result);
+		max_clip_planes = (glGetError() == GL_NO_ERROR && result >= 1) ? result : 0;
+		support_clip_planes = (max_clip_planes > 0);
+	} else {
+		max_clip_planes = 0;
+		support_clip_planes = false;
+	}
 
 	_flush_gl_errors();
 	result = 0;
@@ -365,8 +426,22 @@ Config::Config() {
 			}
 		}
 	} else { // Mobile
-		support_vbo = (gl_minor_version >= 1 || extensions.has("GL_OES_vertex_buffer_object") || extensions.has("GL_ARB_vertex_buffer_object"));
-		support_fbo = extensions.has("GL_OES_framebuffer_object");
+		const bool has_vbo_procs = (
+			Polyfill::genBuffers != nullptr &&
+			Polyfill::bindBuffer != nullptr &&
+			Polyfill::bufferData != nullptr &&
+			Polyfill::bufferSubData != nullptr &&
+			Polyfill::deleteBuffers != nullptr
+		);
+		const bool has_fbo_procs = (
+			Polyfill::genFrameBuffers != nullptr &&
+			Polyfill::bindFramebuffer != nullptr &&
+			Polyfill::framebufferTexture2D != nullptr &&
+			Polyfill::checkFrameBufferStatus != nullptr
+		);
+
+		support_vbo = has_vbo_procs && (gl_minor_version >= 1 || extensions.has("GL_OES_vertex_buffer_object") || extensions.has("GL_ARB_vertex_buffer_object"));
+		support_fbo = has_fbo_procs && extensions.has("GL_OES_framebuffer_object");
 		support_generate_mipmap = support_fbo;
 		support_blend_func_separate = extensions.has("GL_OES_blend_func_separate");
 		support_blend_subtract = extensions.has("GL_OES_blend_subtract");
@@ -409,11 +484,14 @@ Config::Config() {
 	support_npot_repeat_mipmap = _probe_npot();
 	support_mirrored_repeat = _probe_texture_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
 	support_texture_env_add = _probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
-	support_texture_env_combine = _probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+	if (!is_gles_1_0 || extensions.has("GL_OES_texture_env_crossbar") || extensions.has("GL_ARB_texture_env_combine")) {
+		support_texture_env_combine = _probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+	} else {
+		support_texture_env_combine = false;
+	}
 	if (support_texture_env_combine) {
 		support_texture_env_dot3 = _probe_texture_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_DOT3_RGB);
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		_flush_gl_errors();
+		_probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	} else {
 		support_texture_env_dot3 = false;
 	}
@@ -422,8 +500,21 @@ Config::Config() {
 	support_anisotropic_filter = extensions.has("GL_EXT_texture_filter_anisotropic");
 	if (support_anisotropic_filter) {
 		if (_probe_texture_parameterf(GL_TEXTURE_2D, _GL_TEXTURE_MAX_ANISOTROPY_EXT, 1.0f)) {
-			glGetFloatv(_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &anisotropic_level);
-			GL_CHECK_ERROR("GLES1::Config::setup: glGetFloatv Anisotropic");
+			if (is_common_lite) {
+				if (Polyfill::getFixedv) {
+					GLfixed_t aniso_x = 65536;
+					Polyfill::getFixedv(_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &aniso_x);
+					GL_CHECK_ERROR("GLES1::Config::setup: glGetFixedv Anisotropic");
+					anisotropic_level = static_cast<float>(aniso_x) / 65536.0f;
+				} else {
+					anisotropic_level = 1.0f;
+				}
+			} else if (support_state_queries) {
+				glGetFloatv(_GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT, &anisotropic_level);
+				GL_CHECK_ERROR("GLES1::Config::setup: glGetFloatv Anisotropic");
+			} else {
+				anisotropic_level = 1.0f;
+			}
 			anisotropic_level = MIN(float(1 << int(GLOBAL_GET("rendering/textures/default_filters/anisotropic_filtering_level"))), anisotropic_level);
 		} else {
 			support_anisotropic_filter = false;

@@ -72,6 +72,44 @@ class RasterizerCanvasGLES1 : public RendererCanvasRender, public RasterizerCanv
 	_FORCE_INLINE_ void _update_transform_2d_to_mat4(const Transform2D &p_transform, float *p_mat4);
 	_FORCE_INLINE_ void _update_transform_to_mat4(const Transform3D &p_transform, float *p_mat4);
 
+	// Fixed type convertions
+	_FORCE_INLINE_ void _convert_2d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, int p_stride) {
+		for (uint32_t i = 0; i < p_vert_count; i++) {
+			uint8_t *v = p_base + (i * p_stride);
+			float *pos_f = reinterpret_cast<float *>(v + offsetof(BatchVertex, pos));
+			GLES1::GLfixed_t *pos_x = reinterpret_cast<GLES1::GLfixed_t *>(pos_f);
+			pos_x[0] = _gl_float_to_fixed16(pos_f[0]);
+			pos_x[1] = _gl_float_to_fixed16(pos_f[1]);
+
+			float *uv_f = reinterpret_cast<float *>(v + offsetof(BatchVertex, uv));
+			GLES1::GLfixed_t *uv_x = reinterpret_cast<GLES1::GLfixed_t *>(uv_f);
+			uv_x[0] = _gl_float_to_fixed16(uv_f[0]);
+			uv_x[1] = _gl_float_to_fixed16(uv_f[1]);
+		}
+	}
+
+	_FORCE_INLINE_ void _convert_floats_to_fixed(const float *p_src, GLES1::GLfixed_t *p_dst, uint32_t p_count) {
+		for (uint32_t i = 0; i < p_count; i++) {
+			p_dst[i] = _gl_float_to_fixed16(p_src[i]);
+		}
+	}
+
+	_FORCE_INLINE_ void _convert_vec2_to_fixed(const Vector2 *p_src, GLES1::GLfixed_t *p_dst, uint32_t p_count) {
+		for (uint32_t i = 0; i < p_count; i++) {
+			p_dst[i * 2 + 0] = _gl_float_to_fixed16(static_cast<float>(p_src[i].x));
+			p_dst[i * 2 + 1] = _gl_float_to_fixed16(static_cast<float>(p_src[i].y));
+		}
+	}
+
+	_FORCE_INLINE_ void _convert_colors_to_rgba8(const Color *p_src, uint8_t *p_dst, uint32_t p_count) {
+		for (uint32_t i = 0; i < p_count; i++) {
+			p_dst[i * 4 + 0] = static_cast<uint8_t>(CLAMP(p_src[i].r * 255.0f, 0.0f, 255.0f));
+			p_dst[i * 4 + 1] = static_cast<uint8_t>(CLAMP(p_src[i].g * 255.0f, 0.0f, 255.0f));
+			p_dst[i * 4 + 2] = static_cast<uint8_t>(CLAMP(p_src[i].b * 255.0f, 0.0f, 255.0f));
+			p_dst[i * 4 + 3] = static_cast<uint8_t>(CLAMP(p_src[i].a * 255.0f, 0.0f, 255.0f));
+		}
+	}
+
 protected:
 	struct Uniforms {
 		Transform3D projection_matrix;

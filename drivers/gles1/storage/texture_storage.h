@@ -50,6 +50,7 @@
 // this may crash on Desktop
 // (because of missing _OES extensions)
 #include "drivers/gles1/polyfill_gles1.h"
+#include "drivers/gles1/functions/function_router_gles1.h"
 
 #include "drivers/gles1/shaders/canvas_sdf.glsl.gen.h"
 
@@ -306,13 +307,11 @@ struct Texture {
 				return;
 			} break;
 		}
-		glTexParameteri(target, GL_TEXTURE_MIN_FILTER, pmin);
-		glTexParameteri(target, GL_TEXTURE_MAG_FILTER, pmag);
-		GL_CHECK_ERROR("GLES1::Texture::gl_set_filter: glTexParameteri");
+		GLES1::Router::tex_parameteri(target, GL_TEXTURE_MIN_FILTER, pmin);
+		GLES1::Router::tex_parameteri(target, GL_TEXTURE_MAG_FILTER, pmag);
 
 		if (GLES1_CONFIG->support_anisotropic_filter) {
-			glTexParameterf(target, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
-			GL_CHECK_ERROR("GLES1::Texture::gl_set_filter: glTexParameterf anisotropy");
+			GLES1::Router::tex_parameterf(target, _GL_TEXTURE_MAX_ANISOTROPY_EXT, anisotropy);
 		}
 	}
 
@@ -336,9 +335,8 @@ struct Texture {
 				return;
 			} break;
 		}
-		glTexParameteri(target, GL_TEXTURE_WRAP_T, prep);
-		glTexParameteri(target, GL_TEXTURE_WRAP_S, prep);
-		GL_CHECK_ERROR("GLES1::Texture::gl_set_repeat: glTexParameteri");
+		GLES1::Router::tex_parameteri(target, GL_TEXTURE_WRAP_T, prep);
+		GLES1::Router::tex_parameteri(target, GL_TEXTURE_WRAP_S, prep);
 	}
 
 private:

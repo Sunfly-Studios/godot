@@ -57,6 +57,16 @@ MeshStorage::~MeshStorage() {
 	skeleton_shader.shader.version_free(skeleton_shader.shader_version);
 }
 
+/* STATIC */
+
+static void _gles1_convert_floats_to_fixed_inplace(uint8_t *p_data, uint32_t p_float_count) {
+	float *f_ptr = reinterpret_cast<float *>(p_data);
+	GLES1::GLfixed_t *x_ptr = reinterpret_cast<GLES1::GLfixed_t *>(p_data);
+	for (uint32_t i = 0; i < p_float_count; i++) {
+		x_ptr[i] = _gl_float_to_fixed16(f_ptr[i]);
+	}
+}
+
 /* MESH API */
 
 RID MeshStorage::mesh_allocate() {
@@ -159,7 +169,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 	GLint prev_element_buffer = 0;
 
 	// Bind our buffers
-	if (GLES1_CONFIG->support_vbo) {
+	if (GLES1_CONFIG->support_vbo && GLES1_CONFIG->support_state_queries) {
 		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
 		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glGetIntegerv GL_ARRAY_BUFFER_BINDING");
 		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prev_element_buffer);
@@ -404,6 +414,7 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	const uint8_t *r = p_data.ptr();
 	ERR_FAIL_NULL(r);
 
+	Vector<uint8_t> cl_vertex_scratch;
 	uint64_t upload_offset = p_offset;
 	uint64_t upload_size = data_size;
 	const uint8_t *upload_ptr = r;
@@ -443,13 +454,28 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 
 	ERR_FAIL_COND(upload_offset + upload_size > s->vertex_buffer_size);
 
+	// Convert the data to Fixed when in a CL context
+	if (
+		GLES1_CONFIG->is_common_lite &&
+		!GLES1_CONFIG->is_desktop_gl &&
+		upload_size > 0 &&
+		upload_ptr != nullptr
+	) {
+		cl_vertex_scratch.resize(upload_size);
+		memcpy(cl_vertex_scratch.ptrw(), upload_ptr, upload_size);
+		_convert_floats_to_fixed_inplace(cl_vertex_scratch.ptrw(), upload_size / sizeof(float));
+		upload_ptr = cl_vertex_scratch.ptr();
+	}
+
 	_invalidate_surface_cpu_array_caches(s);
 
 	if (GLES1_CONFIG->support_vbo && likely(s->vertex_buffer != 0)) {
 		// Capture
 		GLint prev_array_buffer = 0;
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_update_vertex_region: glGetIntegerv");
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_update_vertex_region: glGetIntegerv");
+		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, s->vertex_buffer);
 		GLES1::Utilities::get_singleton()->buffer_update_data(
@@ -488,6 +514,7 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 		memcpy(s->original_attribute_data.ptrw() + p_offset, r, data_size);
 	}
 
+	Vector<uint8_t> cl_attrib_scratch;
 	uint64_t upload_offset = p_offset;
 	uint64_t upload_size = data_size;
 	const uint8_t *upload_ptr = r;
@@ -513,13 +540,29 @@ void MeshStorage::mesh_surface_update_attribute_region(RID p_mesh, int p_surface
 
 	ERR_FAIL_COND(upload_offset + upload_size > s->attribute_buffer_size);
 
+	// Convert the data to Fixed when in a CL context
+	if (
+		GLES1_CONFIG->is_common_lite &&
+		!GLES1_CONFIG->is_desktop_gl &&
+		upload_offset == 0 &&
+		upload_size == s->attribute_buffer_size &&
+		upload_ptr != nullptr
+	) {
+		cl_attrib_scratch.resize(upload_size);
+		memcpy(cl_attrib_scratch.ptrw(), upload_ptr, upload_size);
+		_convert_attribute_buffer_to_fixed(cl_attrib_scratch.ptrw(), s->vertex_count, s->format, upload_size);
+		upload_ptr = cl_attrib_scratch.ptr();
+	}
+
 	_invalidate_surface_cpu_array_caches(s);
 
 	if (GLES1_CONFIG->support_vbo && likely(s->attribute_buffer != 0)) {
 		// Capture
 		GLint prev_array_buffer = 0;
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_update_attribute_region: glGetIntegerv");
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_update_attribute_region: glGetIntegerv");
+		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
 		GLES1::Utilities::get_singleton()->buffer_update_data(
@@ -564,8 +607,10 @@ void MeshStorage::mesh_surface_update_skin_region(RID p_mesh, int p_surface, int
 	if (GLES1_CONFIG->support_vbo && likely(s->skin_buffer != 0)) {
 		// Capture
 		GLint prev_buffer = 0;
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_update_skin_region: glGetIntegerv");
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_buffer);
+			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_update_skin_region: glGetIntegerv");
+		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, s->skin_buffer);
 		GLES1::Utilities::get_singleton()->buffer_update_data(
@@ -725,21 +770,34 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 	const uint8_t *v_data = v_buf.is_empty() ? nullptr : v_buf.ptr();
 	const uint8_t *a_data = a_buf.is_empty() ? nullptr : a_buf.ptr();
 
+	constexpr float INV_FIXED16 = 1.0f / 65536.0f;
+
 	// Vertex
 	if (v.attribs[RS::ARRAY_VERTEX].enabled && v_data) {
 		PackedVector3Array vertices;
 		vertices.resize(s->vertex_count);
 		Vector3 *dst = vertices.ptrw();
-		int stride = v.attribs[RS::ARRAY_VERTEX].stride;
-		int offset = v.attribs[RS::ARRAY_VERTEX].offset;
+		const int stride = v.attribs[RS::ARRAY_VERTEX].stride;
+		const int offset = v.attribs[RS::ARRAY_VERTEX].offset;
+		const bool is_2d = (s->format & RS::ARRAY_FLAG_USE_2D_VERTICES) != 0;
+		const bool is_fixed = (v.attribs[RS::ARRAY_VERTEX].type == GL_FIXED);
 
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
 			const uint8_t *src = v_data + i * stride + offset;
-			const float *f = (const float *)src;
-			if (s->format & RS::ARRAY_FLAG_USE_2D_VERTICES) {
-				dst[i] = Vector3(f[0], f[1], 0.0f);
+			if (is_fixed) {
+				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				if (is_2d) {
+					dst[i] = Vector3(x[0] * INV_FIXED16, x[1] * INV_FIXED16, 0.0f);
+				} else {
+					dst[i] = Vector3(x[0] * INV_FIXED16, x[1] * INV_FIXED16, x[2] * INV_FIXED16);
+				}
 			} else {
-				dst[i] = Vector3(f[0], f[1], f[2]);
+				const float *f = reinterpret_cast<const float *>(src);
+				if (is_2d) {
+					dst[i] = Vector3(f[0], f[1], 0.0f);
+				} else {
+					dst[i] = Vector3(f[0], f[1], f[2]);
+				}
 			}
 		}
 		s->vertex_cache = vertices;
@@ -751,19 +809,27 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		PackedVector3Array normals;
 		normals.resize(s->vertex_count);
 		Vector3 *dst = normals.ptrw();
-		int stride = v.attribs[RS::ARRAY_NORMAL].stride;
-		int offset = v.attribs[RS::ARRAY_NORMAL].offset;
+		const int stride = v.attribs[RS::ARRAY_NORMAL].stride;
+		const int offset = v.attribs[RS::ARRAY_NORMAL].offset;
+		const bool is_fixed = (v.attribs[RS::ARRAY_NORMAL].type == GL_FIXED);
+		const uint32_t elem_bytes = is_fixed ? (sizeof(GLES1::GLfixed_t) * 3) : (sizeof(float) * 3);
 
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
-			uint32_t read_offset = i * stride + offset;
+			const uint32_t read_offset = i * stride + offset;
 
-			if ((read_offset + sizeof(float) * 3) > (uint32_t)(v_buf.size())) {
+			if ((read_offset + elem_bytes) > (uint32_t)(v_buf.size())) {
 				dst[i] = Vector3(0.0f, 1.0f, 0.0f);
 				continue;
 			}
 
-			const float *f = (const float *)(v_data + read_offset);
-			dst[i] = Vector3(f[0], f[1], f[2]);
+			const uint8_t *src = v_data + read_offset;
+			if (is_fixed) {
+				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				dst[i] = Vector3(x[0] * INV_FIXED16, x[1] * INV_FIXED16, x[2] * INV_FIXED16);
+			} else {
+				const float *f = reinterpret_cast<const float *>(src);
+				dst[i] = Vector3(f[0], f[1], f[2]);
+			}
 		}
 		s->normal_cache = normals;
 		arrays[RS::ARRAY_NORMAL] = normals;
@@ -774,13 +840,15 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		PackedFloat32Array tangents;
 		tangents.resize(s->vertex_count * 4);
 		float *dst = tangents.ptrw();
-		int stride = v.attribs[RS::ARRAY_TANGENT].stride;
-		int offset = v.attribs[RS::ARRAY_TANGENT].offset;
+		const int stride = v.attribs[RS::ARRAY_TANGENT].stride;
+		const int offset = v.attribs[RS::ARRAY_TANGENT].offset;
+		const bool is_fixed = (v.attribs[RS::ARRAY_TANGENT].type == GL_FIXED);
+		const uint32_t elem_bytes = is_fixed ? (sizeof(GLES1::GLfixed_t) * 4) : (sizeof(float) * 4);
 
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
-			uint32_t read_offset = i * stride + offset;
+			const uint32_t read_offset = i * stride + offset;
 
-			if ((read_offset + sizeof(float) * 4) > (uint32_t)(v_buf.size())) {
+			if ((read_offset + elem_bytes) > (uint32_t)(v_buf.size())) {
 				dst[i * 4 + 0] = 1.0f;
 				dst[i * 4 + 1] = 0.0f;
 				dst[i * 4 + 2] = 0.0f;
@@ -788,11 +856,20 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 				continue;
 			}
 
-			const float *f = (const float *)(v_data + read_offset);
-			dst[i * 4 + 0] = f[0];
-			dst[i * 4 + 1] = f[1];
-			dst[i * 4 + 2] = f[2];
-			dst[i * 4 + 3] = f[3];
+			const uint8_t *src = v_data + read_offset;
+			if (is_fixed) {
+				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				dst[i * 4 + 0] = x[0] * INV_FIXED16;
+				dst[i * 4 + 1] = x[1] * INV_FIXED16;
+				dst[i * 4 + 2] = x[2] * INV_FIXED16;
+				dst[i * 4 + 3] = x[3] * INV_FIXED16;
+			} else {
+				const float *f = reinterpret_cast<const float *>(src);
+				dst[i * 4 + 0] = f[0];
+				dst[i * 4 + 1] = f[1];
+				dst[i * 4 + 2] = f[2];
+				dst[i * 4 + 3] = f[3];
+			}
 		}
 		s->tangent_cache = tangents;
 		arrays[RS::ARRAY_TANGENT] = tangents;
@@ -803,14 +880,18 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		PackedColorArray colors;
 		colors.resize(s->vertex_count);
 		Color *dst = colors.ptrw();
-		int stride = v.attribs[RS::ARRAY_COLOR].stride;
-		int offset = v.attribs[RS::ARRAY_COLOR].offset;
+		const int stride = v.attribs[RS::ARRAY_COLOR].stride;
+		const int offset = v.attribs[RS::ARRAY_COLOR].offset;
+		const GLenum color_type = v.attribs[RS::ARRAY_COLOR].type;
 
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
 			const uint8_t *src = a_data + i * stride + offset;
-			if (v.attribs[RS::ARRAY_COLOR].type == GL_FLOAT) {
-				const float *f = (const float *)src;
+			if (color_type == GL_FLOAT) {
+				const float *f = reinterpret_cast<const float *>(src);
 				dst[i] = Color(f[0], f[1], f[2], f[3]);
+			} else if (color_type == GL_FIXED) {
+				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				dst[i] = Color(x[0] * INV_FIXED16, x[1] * INV_FIXED16, x[2] * INV_FIXED16, x[3] * INV_FIXED16);
 			} else {
 				dst[i] = Color(src[0] / 255.0f, src[1] / 255.0f, src[2] / 255.0f, src[3] / 255.0f);
 			}
@@ -824,12 +905,19 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		PackedVector2Array uvs;
 		uvs.resize(s->vertex_count);
 		Vector2 *dst = uvs.ptrw();
-		int stride = v.attribs[RS::ARRAY_TEX_UV].stride;
-		int offset = v.attribs[RS::ARRAY_TEX_UV].offset;
+		const int stride = v.attribs[RS::ARRAY_TEX_UV].stride;
+		const int offset = v.attribs[RS::ARRAY_TEX_UV].offset;
+		const bool is_fixed = (v.attribs[RS::ARRAY_TEX_UV].type == GL_FIXED);
 
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
-			const float *f = (const float *)(a_data + i * stride + offset);
-			dst[i] = Vector2(f[0], f[1]);
+			const uint8_t *src = a_data + i * stride + offset;
+			if (is_fixed) {
+				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				dst[i] = Vector2(x[0] * INV_FIXED16, x[1] * INV_FIXED16);
+			} else {
+				const float *f = reinterpret_cast<const float *>(src);
+				dst[i] = Vector2(f[0], f[1]);
+			}
 		}
 		s->uv_cache = uvs;
 		arrays[RS::ARRAY_TEX_UV] = uvs;
@@ -840,12 +928,19 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		PackedVector2Array uvs2;
 		uvs2.resize(s->vertex_count);
 		Vector2 *dst = uvs2.ptrw();
-		int stride = v.attribs[RS::ARRAY_TEX_UV2].stride;
-		int offset = v.attribs[RS::ARRAY_TEX_UV2].offset;
+		const int stride = v.attribs[RS::ARRAY_TEX_UV2].stride;
+		const int offset = v.attribs[RS::ARRAY_TEX_UV2].offset;
+		const bool is_fixed = (v.attribs[RS::ARRAY_TEX_UV2].type == GL_FIXED);
 
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
-			const float *f = (const float *)(a_data + i * stride + offset);
-			dst[i] = Vector2(f[0], f[1]);
+			const uint8_t *src = a_data + i * stride + offset;
+			if (is_fixed) {
+				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				dst[i] = Vector2(x[0] * INV_FIXED16, x[1] * INV_FIXED16);
+			} else {
+				const float *f = reinterpret_cast<const float *>(src);
+				dst[i] = Vector2(f[0], f[1]);
+			}
 		}
 		s->uv2_cache = uvs2;
 		arrays[RS::ARRAY_TEX_UV2] = uvs2;
@@ -932,7 +1027,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 		);
 	} else {
 		glDisableClientState(GL_VERTEX_ARRAY);
-		glColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+		GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
 	}
 
 	// Normal
@@ -945,7 +1040,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 		);
 	} else {
 		glDisableClientState(GL_NORMAL_ARRAY);
-		glNormal3f(0.0f, 1.0f, 0.0f);
+		GLES1::Router::normal3(0.0f, 1.0f, 0.0f);
 	}
 
 	// --- Attribute buffer (colors, UVs) ---
@@ -970,7 +1065,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 		);
 	} else {
 		glDisableClientState(GL_COLOR_ARRAY);
-		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
 	if (GLES1_CONFIG->max_texture_units > 1) {
@@ -988,9 +1083,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 		);
 	} else {
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		if (GLES1_CONFIG->max_texture_units > 1) {
-			glMultiTexCoord4f(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
-		}
+		GLES1::Router::multi_tex_coord4(GL_TEXTURE1, 0.0f, 0.0f, 0.0f, 1.0f);
 	}
 
 	// tex_uv2
@@ -1024,7 +1117,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 		} else {
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 			if (GLES1_CONFIG->max_texture_units > 1) {
-				glMultiTexCoord4f(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
+				GLES1::Router::multi_tex_coord4(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
 			}
 		}
 
@@ -1051,7 +1144,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 				);
 			} else {
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				glMultiTexCoord4f(GL_TEXTURE2, 0.0f, 0.0f, 0.0f, 1.0f);
+				GLES1::Router::multi_tex_coord4(GL_TEXTURE2, 0.0f, 0.0f, 0.0f, 1.0f);
 			}
 		}
 
@@ -1112,7 +1205,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 		);
 	} else {
 		glDisableClientState(GL_VERTEX_ARRAY);
-		glColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+		GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
 	}
 
 	// Normal
@@ -1125,7 +1218,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 		);
 	} else {
 		glDisableClientState(GL_NORMAL_ARRAY);
-		glNormal3f(0.0f, 1.0f, 0.0f);
+		GLES1::Router::normal3(0.0f, 1.0f, 0.0f);
 	}
 
 	// --- Attribute buffer (colors, UVs from base Mesh::Surface) ---
@@ -1150,7 +1243,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 		);
 	} else {
 		glDisableClientState(GL_COLOR_ARRAY);
-		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 
 	if (GLES1_CONFIG->max_texture_units > 1) {
@@ -1168,7 +1261,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 		);
 	} else {
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		glMultiTexCoord4f(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
+		GLES1::Router::multi_tex_coord4(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
 	}
 
 	// tex_uv2 & tangent
@@ -1199,7 +1292,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 			);
 		} else {
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			glMultiTexCoord4f(GL_TEXTURE1, 0.0f, 0.0f, 0.0f, 1.0f);
+			GLES1::Router::multi_tex_coord4(GL_TEXTURE1, 0.0f, 0.0f, 0.0f, 1.0f);
 		}
 
 		if (GLES1_CONFIG->max_texture_units > 2) {
@@ -1224,7 +1317,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 				);
 			} else {
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				glMultiTexCoord4f(GL_TEXTURE2, 0.0f, 0.0f, 0.0f, 1.0f);
+				GLES1::Router::multi_tex_coord4(GL_TEXTURE2, 0.0f, 0.0f, 0.0f, 1.0f);
 			}
 		}
 
@@ -1531,10 +1624,11 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_2d(Mesh::Surface
 			v.attribs[i].enabled = true;
 		}
 
+		const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 		switch (i) {
 			case RS::ARRAY_VERTEX: {
 				v.attribs[i].offset = interleaved_offset;
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].normalized = GL_FALSE;
 				v.attribs[i].size = 2;
 				v.attribs[i].stride = s->uncompressed_stride;
@@ -1542,7 +1636,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_2d(Mesh::Surface
 			} break;
 			case RS::ARRAY_NORMAL: {
 				v.attribs[i].offset = interleaved_offset;
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].normalized = GL_FALSE;
 				v.attribs[i].size = 4;
 				v.attribs[i].stride = s->uncompressed_stride;
@@ -1563,7 +1657,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_2d(Mesh::Surface
 			case RS::ARRAY_TEX_UV2: {
 				v.attribs[i].offset = attributes_stride;
 				v.attribs[i].size = 2;
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].normalized = GL_FALSE;
 				attributes_stride += 2 * sizeof(float);
 			} break;
@@ -1629,9 +1723,10 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_3d(Mesh::Surface
 			v.attribs[i].enabled = true;
 		}
 
+		const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 		switch (i) {
 			case RS::ARRAY_VERTEX: {
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].size = 3;
 				v.attribs[i].normalized = GL_FALSE;
 				v.attribs[i].offset = interleaved_offset;
@@ -1639,7 +1734,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_3d(Mesh::Surface
 				interleaved_offset += 3 * sizeof(float);
 			} break;
 			case RS::ARRAY_NORMAL: {
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].size = 3;
 				v.attribs[i].normalized = GL_FALSE;
 				v.attribs[i].offset = interleaved_offset;
@@ -1647,7 +1742,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_3d(Mesh::Surface
 				interleaved_offset += 3 * sizeof(float);
 			} break;
 			case RS::ARRAY_TANGENT: {
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].size = 4;
 				v.attribs[i].normalized = GL_FALSE;
 				v.attribs[i].offset = interleaved_offset;
@@ -1664,7 +1759,7 @@ void MeshStorage::_mesh_surface_generate_version_for_input_mask_3d(Mesh::Surface
 			case RS::ARRAY_TEX_UV:
 			case RS::ARRAY_TEX_UV2: {
 				v.attribs[i].offset = attribute_stride;
-				v.attribs[i].type = GL_FLOAT;
+				v.attribs[i].type = coord_type;
 				v.attribs[i].size = 2;
 				v.attribs[i].normalized = GL_FALSE;
 				attribute_stride += 2 * sizeof(float);
@@ -1728,6 +1823,7 @@ void MeshStorage::_decompress_surface_data(RS::SurfaceData &r_surface, Mesh::Sur
 	_decompress_skin_buffer(r_surface, s);
 
 	r_surface.format &= ~RS::ARRAY_FLAG_COMPRESS_ATTRIBUTES;
+	_convert_surface_data_to_fixed(r_surface);
 }
 
 void MeshStorage::_decompress_surface_data_2d(RS::SurfaceData &r_surface, Mesh::Surface *s) {
@@ -2184,6 +2280,57 @@ void MeshStorage::_invalidate_surface_cpu_array_caches(Mesh::Surface *s) {
 	s->index_cache.clear();
 }
 
+void MeshStorage::_convert_floats_to_fixed_inplace(uint8_t *p_data, uint32_t p_float_count) const {
+	float *f_ptr = reinterpret_cast<float *>(p_data);
+	GLES1::GLfixed_t *x_ptr = reinterpret_cast<GLES1::GLfixed_t *>(p_data);
+	for (uint32_t i = 0; i < p_float_count; i++) {
+		x_ptr[i] = _gl_float_to_fixed16(f_ptr[i]);
+	}
+}
+
+void MeshStorage::_convert_attribute_buffer_to_fixed(uint8_t *p_data, uint32_t p_vertex_count, uint64_t p_format, uint32_t p_buffer_size) const {
+	if (!p_data || p_vertex_count == 0 || p_buffer_size == 0) {
+		return;
+	}
+
+	const bool has_color = (p_format & RS::ARRAY_FORMAT_COLOR) != 0;
+	const bool has_uv = (p_format & RS::ARRAY_FORMAT_TEX_UV) != 0;
+	const bool has_uv2 = (p_format & RS::ARRAY_FORMAT_TEX_UV2) != 0;
+	const uint32_t stride = p_buffer_size / p_vertex_count;
+	const uint32_t uv_offset = has_color ? 4 : 0;
+	const uint32_t uv_floats = (has_uv ? 2 : 0) + (has_uv2 ? 2 : 0);
+
+	if (uv_floats == 0 || stride < uv_offset + uv_floats * sizeof(float)) {
+		return;
+	}
+
+	for (uint32_t i = 0; i < p_vertex_count; i++) {
+		_convert_floats_to_fixed_inplace(p_data + i * stride + uv_offset, uv_floats);
+	}
+}
+
+void MeshStorage::_convert_surface_data_to_fixed(RS::SurfaceData &r_surface) const {
+	// ES-CL requires GL_FIXED instead of GL_FLOAT in VBO/client arrays.
+	// ptrw() detaches vertex data from the uncompressed buffer so CPU skinning retains
+	// 32-bit floats.
+	if (!GLES1_CONFIG->is_common_lite || GLES1_CONFIG->is_desktop_gl) {
+		return;
+	}
+
+	if (!r_surface.vertex_data.is_empty()) {
+		_convert_floats_to_fixed_inplace(r_surface.vertex_data.ptrw(), r_surface.vertex_data.size() / sizeof(float));
+	}
+
+	if (!r_surface.attribute_data.is_empty() && r_surface.vertex_count > 0) {
+		_convert_attribute_buffer_to_fixed(
+			r_surface.attribute_data.ptrw(),
+			r_surface.vertex_count,
+			r_surface.format,
+			r_surface.attribute_data.size()
+		);
+	}
+}
+
 void MeshStorage::mesh_surface_remove(RID p_mesh, int p_surface) {
 	Mesh *mesh = mesh_owner.get_or_null(p_mesh);
 	ERR_FAIL_NULL(mesh);
@@ -2347,16 +2494,25 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 		uint32_t buffer_size = s.vertex_stride_cache * mesh->surfaces[p_surface]->vertex_count;
 		s.skinning_scratch_buffer.resize(buffer_size);
 
+		Vector<uint8_t> cl_initial_scratch;
 		const void *initial_data = nullptr;
 		if ((uint32_t)mesh->surfaces[p_surface]->uncompressed_buffer.size() == buffer_size) {
-			initial_data = mesh->surfaces[p_surface]->uncompressed_buffer.ptr();
+			if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+				cl_initial_scratch = mesh->surfaces[p_surface]->uncompressed_buffer;
+				_convert_floats_to_fixed_inplace(cl_initial_scratch.ptrw(), buffer_size / sizeof(float));
+				initial_data = cl_initial_scratch.ptr();
+			} else {
+				initial_data = mesh->surfaces[p_surface]->uncompressed_buffer.ptr();
+			}
 		}
 
 		// Buffer to be used for rendering. Final output of skeleton and blend shapes.
 		if (GLES1_CONFIG->support_vbo) {
 			GLint prev_array_buffer = 0;
-			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
-			GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_instance_add_surface: glGetIntegerv GL_ARRAY_BUFFER_BINDING");
+			if (GLES1_CONFIG->support_state_queries) {
+				glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+				GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_instance_add_surface: glGetIntegerv GL_ARRAY_BUFFER_BINDING");
+			}
 
 			glGenBuffers(1, &s.vertex_buffer);
 			if (s.vertex_buffer != 0) {
@@ -2592,6 +2748,10 @@ void MeshStorage::_compute_skeleton_2d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 		}
 	}
 
+	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+		_gles1_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
+	}
+
 	if (use_vbo_dst) {
 		glBindBuffer(GL_ARRAY_BUFFER, mis.vertex_buffer);
 		GLES1::Utilities::get_singleton()->buffer_update_data(
@@ -2757,6 +2917,10 @@ void MeshStorage::_compute_blend_shapes_3d(MeshInstance *p_mi, uint32_t p_surfac
 		if (src_vertex_stride > current_offset && dst_vertex_stride >= src_vertex_stride) {
 			memcpy(w32 + current_offset, p32 + current_offset, src_vertex_stride - current_offset);
 		}
+	}
+
+	if (p_upload_to_gpu && GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+		_gles1_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
 	}
 
 	if (p_upload_to_gpu && use_vbo_dst) {
@@ -2981,6 +3145,10 @@ void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 		}
 	}
 
+	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+		_gles1_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
+	}
+
 	if (use_vbo_dst) {
 		glBindBuffer(GL_ARRAY_BUFFER, mis.vertex_buffer);
 		GLES1::Utilities::get_singleton()->buffer_update_data(
@@ -3045,7 +3213,7 @@ void MeshStorage::update_mesh_instances() {
 	}
 
 	GLint prev_array_buffer = 0;
-	if (GLES1_CONFIG->support_vbo) {
+	if (GLES1_CONFIG->support_vbo && GLES1_CONFIG->support_state_queries) {
 		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
 		GL_CHECK_ERROR("GLES1::MeshStorage::update_mesh_instances: glGetIntegerv GL_ARRAY_BUFFER_BINDING");
 	}
@@ -3105,7 +3273,9 @@ void MeshStorage::_multimesh_initialize(RID p_rid) {
 
 	if (multimesh->buffer != 0) {
 		GLint prev_array_buffer = 0;
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+		}
 
 		// Pre-register empty size to tracking cache
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer);
@@ -3173,7 +3343,9 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RS:
 	// Orphan the VRAM buffer and allocate the correct size
 	if (likely(multimesh->buffer != 0)) {
 		GLint prev_array_buffer = 0;
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer);
 		GLES1::Utilities::get_singleton()->buffer_resize_data(GL_ARRAY_BUFFER, multimesh->buffer, data_size * sizeof(float), nullptr, GL_DYNAMIC_DRAW, "MultiMesh buffer");
@@ -3482,7 +3654,9 @@ void MeshStorage::_multimesh_set_buffer(RID p_multimesh, const Vector<float> &p_
 	// requests hardware instancing
 	if (likely(multimesh->buffer != 0)) {
 		GLint prev_array_buffer = 0;
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer);
 		GLES1::Utilities::get_singleton()->buffer_update_data(

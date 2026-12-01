@@ -39,12 +39,17 @@ _FORCE_INLINE_ GLenum _gl_get_primitive_type(RS::PrimitiveType p_primitive) {
     return PRIM[int(p_primitive)];
 }
 
-template <typename T>
-_FORCE_INLINE_ constexpr bool _gl_is_npot(T width, T height) {
-    return (
-        !is_power_of_2<T>(width) ||
-        !is_power_of_2<T>(height)
-    );
+_FORCE_INLINE_ uint32_t _gl_indices_to_primitives_3d(RS::PrimitiveType p_primitive, uint32_t p_indices) {
+    constexpr uint32_t DIVISOR[RS::PRIMITIVE_MAX] = { 1, 2, 1, 3, 1 };
+    constexpr uint32_t SUBSTRACTOR[RS::PRIMITIVE_MAX] = { 0, 0, 1, 0, 1 };
+
+    if (
+        p_primitive <= 0 &&
+        unlikely(p_primitive >= RS::PRIMITIVE_MAX || p_indices < SUBSTRACTOR[p_primitive])
+    ) {
+        return 0;
+    }
+    return (p_indices - SUBSTRACTOR[p_primitive]) / DIVISOR[p_primitive];
 }
 
 #endif // COMMON_FUNCTIONS_GLES_COMMON_H

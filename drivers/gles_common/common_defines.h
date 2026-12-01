@@ -54,6 +54,10 @@
 #define GL_COMBINE 0x8570
 #endif
 
+#ifndef GL_FIXED
+#define GL_FIXED 0x140C
+#endif
+
 #ifndef GL_TEXTURE_GEN_S
 #define GL_TEXTURE_GEN_S 0x0C60
 #define GL_TEXTURE_GEN_T 0x0C61

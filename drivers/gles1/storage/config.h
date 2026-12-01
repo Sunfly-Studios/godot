@@ -59,6 +59,14 @@ private:
 	bool _probe_depth_texture();
 
 public:
+	// Profile & core API capabilities
+	bool is_desktop_gl = false;
+	bool is_gles_1_0 = false;
+	bool is_common_lite = false;
+	bool support_state_queries = true;
+	bool support_tex_param_int = true;
+	bool support_clip_planes = false; // ES 1.1+ / Desktop GL
+
 	// General Settings
 	bool use_nearest_mip_filter = false;
 	bool use_depth_prepass = true;

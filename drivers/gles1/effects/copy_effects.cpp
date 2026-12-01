@@ -50,6 +50,12 @@ static constexpr float screen_triangle_verts[12] = {
 	-1.0f,   3.0f,    0.0f, 2.0f,
 };
 
+static constexpr GLES1::GLfixed_t screen_triangle_verts_x[12] = {
+	-65536, -65536,        0,      0,
+	196608, -65536,   131072,      0,
+	-65536, 196608,        0, 131072,
+};
+
 static constexpr float screen_quad_verts[24] = {
 	-1.0f, -1.0f,  0.0f, 0.0f,
 	 1.0f, -1.0f,  1.0f, 0.0f,
@@ -57,6 +63,15 @@ static constexpr float screen_quad_verts[24] = {
 	-1.0f, -1.0f,  0.0f, 0.0f,
 	 1.0f,  1.0f,  1.0f, 1.0f,
 	-1.0f,  1.0f,  0.0f, 1.0f,
+};
+
+static constexpr GLES1::GLfixed_t screen_quad_verts_x[24] = {
+	-65536, -65536,      0,      0,
+	 65536, -65536,  65536,      0,
+	 65536,  65536,  65536,  65536,
+	-65536, -65536,      0,      0,
+	 65536,  65536,  65536,  65536,
+	-65536,  65536,      0,  65536,
 };
 
 CopyEffects::CopyEffects() {
@@ -76,7 +91,15 @@ CopyEffects::CopyEffects() {
 		glBindBuffer(GL_ARRAY_BUFFER, screen_triangle);
 		GL_CHECK_ERROR("GLES1::CopyEffects setup: bind screen_triangle");
 
-		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, screen_triangle, sizeof(float) * 12, screen_triangle_verts, GL_STATIC_DRAW, "CopyEffects Screen Triangle");
+		const void *tri_ptr = nullptr;
+
+		const bool use_fixed_arrays = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+		if (use_fixed_arrays) {
+			tri_ptr = (const void *)screen_triangle_verts_x;
+		} else {
+			tri_ptr = (const void *)screen_triangle_verts;
+		}
+		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, screen_triangle, sizeof(float) * 12, tri_ptr, GL_STATIC_DRAW, "CopyEffects Screen Triangle");
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 		GL_CHECK_ERROR("GLES1::CopyEffects setup: buffer data screen_triangle");
 	} else {
@@ -93,8 +116,10 @@ CopyEffects::CopyEffects() {
 	if (quad != 0) {
 		glBindBuffer(GL_ARRAY_BUFFER, quad);
 		GL_CHECK_ERROR("GLES1::CopyEffects setup: bind screen_quad");
-		
-		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, quad, sizeof(float) * 24, screen_quad_verts, GL_STATIC_DRAW, "CopyEffects Screen Quad");
+
+		const bool use_fixed_arrays = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+		const void *quad_ptr = use_fixed_arrays ? (const void *)screen_quad_verts_x : (const void *)screen_quad_verts;
+		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, quad, sizeof(float) * 24, quad_ptr, GL_STATIC_DRAW, "CopyEffects Screen Quad");
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 		GL_CHECK_ERROR("GLES1::CopyEffects setup: buffer data screen_quad");
 	} else {
@@ -136,17 +161,24 @@ void CopyEffects::draw_screen_triangle() {
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
+	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 	if (GLES1_CONFIG->support_vbo && likely(screen_triangle != 0)) {
 		// Set pointers of 4 floats (2 pos, 2 uv)
 		glBindBuffer(GL_ARRAY_BUFFER, screen_triangle);
-		glVertexPointer(2, GL_FLOAT, sizeof(float) * 4, nullptr);
-		glTexCoordPointer(2, GL_FLOAT, sizeof(float) * 4, (const void *)(uintptr_t)(sizeof(float) * 2));
+		glVertexPointer(2, coord_type, sizeof(float) * 4, nullptr);
+		glTexCoordPointer(2, coord_type, sizeof(float) * 4, (const void *)(uintptr_t)(sizeof(float) * 2));
 	} else {
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 		}
-		glVertexPointer(2, GL_FLOAT, sizeof(float) * 4, screen_triangle_verts);
-		glTexCoordPointer(2, GL_FLOAT, sizeof(float) * 4, screen_triangle_verts + 2);
+
+		if (coord_type == GL_FIXED) {
+			glVertexPointer(2, coord_type, sizeof(GLES1::GLfixed_t) * 4, screen_triangle_verts_x);
+			glTexCoordPointer(2, coord_type, sizeof(GLES1::GLfixed_t) * 4, screen_triangle_verts_x + 2);
+		} else {
+			glVertexPointer(2, coord_type, sizeof(float) * 4, screen_triangle_verts);
+			glTexCoordPointer(2, coord_type, sizeof(float) * 4, screen_triangle_verts + 2);
+		}
 	}
 	GL_CHECK_ERROR("GLES1::CopyEffects::draw_screen_triangle: state setup");
 	if (GLES1_CONFIG->support_vbo) {
@@ -181,18 +213,25 @@ void CopyEffects::draw_screen_quad() {
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
+	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 	if (GLES1_CONFIG->support_vbo && likely(quad != 0)) {
 		glBindBuffer(GL_ARRAY_BUFFER, quad);
-		// Position (2 floats, stride of 4 floats)
-		glVertexPointer(2, GL_FLOAT, sizeof(float) * 4, nullptr);
-		// UV (2 floats, stride of 4 floats, offset by 2 floats)
-		glTexCoordPointer(2, GL_FLOAT, sizeof(float) * 4, (const void *)(uintptr_t)(sizeof(float) * 2));
+		// Position (2 floats/fixed, stride of 4 floats/fixed)
+		glVertexPointer(2, coord_type, sizeof(float) * 4, nullptr);
+		// UV (2 floats/fixed, stride of 4 floats/fixed, offset by 2 floats/fixed)
+		glTexCoordPointer(2, coord_type, sizeof(float) * 4, (const void *)(uintptr_t)(sizeof(float) * 2));
 	} else {
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 		}
-		glVertexPointer(2, GL_FLOAT, sizeof(float) * 4, screen_quad_verts);
-		glTexCoordPointer(2, GL_FLOAT, sizeof(float) * 4, screen_quad_verts + 2);
+
+		if (coord_type == GL_FIXED) {
+			glVertexPointer(2, coord_type, sizeof(GLES1::GLfixed_t) * 4, screen_quad_verts_x);
+			glTexCoordPointer(2, coord_type, sizeof(GLES1::GLfixed_t) * 4, screen_quad_verts_x + 2);
+		} else {
+			glVertexPointer(2, coord_type, sizeof(float) * 4, screen_quad_verts);
+			glTexCoordPointer(2, coord_type, sizeof(float) * 4, screen_quad_verts + 2);
+		}
 	}
 	GL_CHECK_ERROR("GLES1::CopyEffects::draw_screen_quad: state setup");
 	if (GLES1_CONFIG->support_vbo) {

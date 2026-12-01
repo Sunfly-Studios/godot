@@ -31,6 +31,7 @@
 #ifdef GLES1_ENABLED
 
 #include "standard_material_3d.h"
+#include "drivers/gles1/functions/function_router_gles1.h"
 #include "drivers/gles_common/error_macros.h"
 
 namespace GLES1 {
@@ -92,23 +93,15 @@ void StandardMaterialProcessor::update_state(StandardMaterialState &r_state, con
 
 void StandardMaterialProcessor::bind_state(const StandardMaterialState &p_state) {
 	glDisable(GL_COLOR_MATERIAL);
-	glColor4f(p_state.albedo[0], p_state.albedo[1], p_state.albedo[2], p_state.albedo[3]);
-	glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, p_state.albedo);
-	GL_CHECK_ERROR("GLES1::StandardMaterialProcessor::bind_state: glMaterialfv ALBEDO");
-
-	glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, p_state.emission);
-	GL_CHECK_ERROR("GLES1::StandardMaterialProcessor::bind_state: glMaterialfv EMISSION");
-
-	glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, p_state.specular);
-	GL_CHECK_ERROR("GLES1::StandardMaterialProcessor::bind_state: glMaterialfv SPECULAR");
-
-	glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, p_state.shininess);
-	GL_CHECK_ERROR("GLES1::StandardMaterialProcessor::bind_state: glMaterialf SHININESS");
+	Router::color4(p_state.albedo[0], p_state.albedo[1], p_state.albedo[2], p_state.albedo[3]);
+	Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, p_state.albedo);
+	Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, p_state.emission);
+	Router::materialv(GL_FRONT_AND_BACK, GL_SPECULAR, p_state.specular);
+	Router::material(GL_FRONT_AND_BACK, GL_SHININESS, p_state.shininess);
 
 	if (p_state.use_alpha_scissor) {
 		glEnable(GL_ALPHA_TEST);
-		glAlphaFunc(GL_GEQUAL, p_state.alpha_scissor_threshold);
-		GL_CHECK_ERROR("GLES1::StandardMaterialProcessor::bind_state: glAlphaFunc");
+		Router::alpha_func(GL_GEQUAL, p_state.alpha_scissor_threshold);
 	} else {
 		glDisable(GL_ALPHA_TEST);
 		GL_CHECK_ERROR("GLES1::StandardMaterialProcessor::bind_state: glDisable GL_ALPHA_TEST");

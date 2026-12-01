@@ -168,7 +168,7 @@ public:
 
 	_FORCE_INLINE_ void buffer_update_data(GLenum p_target, GLuint p_id, uint32_t p_offset, uint32_t p_size, const void *p_data) {
 		glBufferSubData(p_target, p_offset, p_size, p_data);
-		GL_CHECK_ERROR("GLES2::Utilities::buffer_update_data");
+		GL_CHECK_ERROR("GLES1::Utilities::buffer_update_data");
 
 		ERR_FAIL_COND(!buffer_allocs_cache.has(p_id));
 		ResourceAllocation &alloc = buffer_allocs_cache[p_id];

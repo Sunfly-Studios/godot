@@ -38,6 +38,7 @@
 #include "directional_sun_material_2d.h"
 
 #include "drivers/gles1/storage/config.h"
+#include "drivers/gles1/functions/function_router_gles1.h"
 #include "drivers/gles_common/common_defines.h"
 #include "drivers/gles_common/error_macros.h"
 
@@ -137,10 +138,10 @@ void DirectionalSunMaterialProcessor::_generate_texture(DirectionalSunMaterialSt
 	GL_CHECK_ERROR("GLES1::DirectionalSunMaterialProcessor::_generate_texture: glBindTexture");
 
 	if (is_new) {
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr);
 		GL_CHECK_ERROR("GLES1::DirectionalSunMaterialProcessor::_generate_texture: glTexImage2D");
 	} else {
@@ -168,16 +169,13 @@ void DirectionalSunMaterialProcessor::bind_state(DirectionalSunMaterialState &r_
 	}
 	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, r_state.tex_id);
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	GL_CHECK_ERROR("GLES1::DirectionalSunMaterialProcessor::bind_state: glBindTexture");
-
-	glColor4f(
+	Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	Router::color4(
 		CLAMP(static_cast<float>(r_state.sun_color.x), 0.0f, 1.0f),
 		CLAMP(static_cast<float>(r_state.sun_color.y), 0.0f, 1.0f),
 		CLAMP(static_cast<float>(r_state.sun_color.z), 0.0f, 1.0f),
 		1.0f
 	);
-	GL_CHECK_ERROR("GLES1::DirectionalSunMaterialProcessor::bind_state: glColor4f");
 }
 
 void DirectionalSunMaterialProcessor::free_state(DirectionalSunMaterialState &r_state) {

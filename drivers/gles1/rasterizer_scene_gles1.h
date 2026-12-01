@@ -52,7 +52,7 @@
 #include "storage/render_scene_buffers_gles1.h"
 #include "storage/utilities.h"
 #include "storage/mesh_storage.h"
-#include "function_router_gles1.h"
+#include "functions/function_router_gles1.h"
 
 struct RenderDataGLES1 {
 	Ref<RenderSceneBuffersGLES1> render_buffers;
@@ -471,13 +471,13 @@ private:
 		correction.set_depth_correction(p_flip_y, true, false);
 		Projection projection = correction * p_render_data->cam_projection;
 
-		glLoadMatrixf(_gl_load_projection(projection));
+		GLES1::Router::load_matrix(_gl_load_projection(projection));
 
 		glMatrixMode(GL_MODELVIEW);
 		glPushMatrix();
 
 		Transform3D view = p_render_data->inv_cam_transform;
-		glLoadMatrixf(_gl_load_transform(view));
+		GLES1::Router::load_matrix(_gl_load_transform(view));
 
 		glDisable(GL_LIGHTING);
 		glDisable(GL_TEXTURE_2D);
@@ -495,7 +495,7 @@ private:
 		glMatrixMode(GL_MODELVIEW);
 		glPopMatrix();
 
-		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 		scene_state.reset_gl_state();
 	}
 #endif
@@ -526,10 +526,10 @@ private:
 	}
 
 	_FORCE_INLINE_ void _gl_setup_bake_uv2_tex_params() {
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	}
 
 	_FORCE_INLINE_ void _gl_setup_uv2_projection(const Vector2 &p_uv_offset) {
@@ -544,7 +544,7 @@ private:
 			static_cast<float>((p_uv_offset.x * 2.0f) - 1.0f), static_cast<float>((p_uv_offset.y * 2.0f) - 1.0f), 0.0f, 1.0f
 		};
 		glMatrixMode(GL_PROJECTION);
-		glLoadMatrixf(m);
+		GLES1::Router::load_matrix(m);
 		glMatrixMode(GL_MODELVIEW);
 		glLoadIdentity();
 	}
@@ -564,26 +564,26 @@ private:
 		if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ALBEDO) {
 			if (p_material_data && p_material_data->texture_cache.size() > 0) {
 				glEnable(GL_TEXTURE_2D);
-				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 			} else {
 				glDisable(GL_TEXTURE_2D);
 				glBindTexture(GL_TEXTURE_2D, 0);
 			}
-			glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+			GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 		} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_NORMAL) {
 			glDisable(GL_TEXTURE_2D);
 			glBindTexture(GL_TEXTURE_2D, 0);
 			// Flat tangent-space normal (0.5, 0.5, 1.0, 1.0)
-			glColor4f(0.5f, 0.5f, 1.0f, 1.0f);
+			GLES1::Router::color4(0.5f, 0.5f, 1.0f, 1.0f);
 		} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ORM) {
 			glDisable(GL_TEXTURE_2D);
 			glBindTexture(GL_TEXTURE_2D, 0);
 			// Default ORM (AO = 1.0, Roughness = 0.8, Metallic = 0.2)
-			glColor4f(1.0f, 0.8f, 0.2f, 1.0f);
+			GLES1::Router::color4(1.0f, 0.8f, 0.2f, 1.0f);
 		} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_EMISSION) {
 			glDisable(GL_TEXTURE_2D);
 			glBindTexture(GL_TEXTURE_2D, 0);
-			glColor4f(0.0f, 0.0f, 0.0f, 1.0f);
+			GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
 		}
 	}
 
@@ -634,7 +634,7 @@ private:
 			glClientActiveTexture(texture_unit);
 
 			if (GLES1_CONFIG->support_shadow) {
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_NONE);
 			}
 
 			glMatrixMode(GL_TEXTURE);
@@ -674,9 +674,14 @@ private:
 
 	struct GLMatrixPaletteScope {
 		bool active = false;
-		_FORCE_INLINE_ GLMatrixPaletteScope(bool p_enable = true) {
+		bool *state_flag = nullptr;
+		_FORCE_INLINE_ GLMatrixPaletteScope(bool p_enable, bool *p_state_flag) {
+			state_flag = p_state_flag;
 			if (p_enable && GLES1_CONFIG->support_matrix_palette) {
 				active = true;
+				if (state_flag) {
+					*state_flag = true;
+				}
 				glEnable(GL_MATRIX_PALETTE_OES);
 				glEnableClientState(GL_MATRIX_INDEX_ARRAY_OES);
 				glEnableClientState(GL_WEIGHT_ARRAY_OES);
@@ -685,6 +690,9 @@ private:
 		}
 		_FORCE_INLINE_ ~GLMatrixPaletteScope() {
 			if (active) {
+				if (state_flag) {
+					*state_flag = false;
+				}
 				glMatrixMode(GL_MODELVIEW);
 				glDisable(GL_MATRIX_PALETTE_OES);
 				glDisableClientState(GL_MATRIX_INDEX_ARRAY_OES);
@@ -756,7 +764,7 @@ private:
 
 		if (use_scissor && GLES1_CONFIG->support_alpha_test) {
 			glEnable(GL_ALPHA_TEST);
-			glAlphaFunc(GL_GEQUAL, threshold);
+			GLES1::Router::alpha_func(GL_GEQUAL, threshold);
 		} else {
 			glDisable(GL_ALPHA_TEST);
 		}
@@ -795,31 +803,31 @@ private:
 		_gl_setup_alpha_scissor(p_material_data);
 
 		if (!has_approx) {
-			glColor4f(mat_default_albedo[0], mat_default_albedo[1], mat_default_albedo[2], mat_default_albedo[3]);
-			glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, mat_default_albedo);
-			glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, mat_specular);
-			glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 0.0f);
+			GLES1::Router::color4(mat_default_albedo[0], mat_default_albedo[1], mat_default_albedo[2], mat_default_albedo[3]);
+			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_DIFFUSE, mat_default_albedo);
+			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_SPECULAR, mat_specular);
+			GLES1::Router::material(GL_FRONT_AND_BACK, GL_SHININESS, 0.0f);
 
 			if (p_is_additive) {
-				glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_zero);
-				glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_zero);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
 			} else {
-				glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_default_albedo);
-				glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_default_albedo);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
 			}
 		} else {
 			const GLES1::StandardMaterialState *state = static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data);
-			glColor4f(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3]);
-			glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, state->albedo);
-			glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, state->specular);
-			glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, state->shininess);
+			GLES1::Router::color4(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3]);
+			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_DIFFUSE, state->albedo);
+			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_SPECULAR, state->specular);
+			GLES1::Router::material(GL_FRONT_AND_BACK, GL_SHININESS, state->shininess);
 
 			if (p_is_additive) {
-				glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_zero);
-				glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_zero);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
 			} else {
-				glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, state->albedo);
-				glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, state->emission);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, state->albedo);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, state->emission);
 			}
 		}
 
@@ -855,10 +863,10 @@ private:
 			// Reset glColor4f and diffuse/ambient material factors to white so the pipeline
 			// does not double multiply the material albedo.
 			constexpr GLfloat mat_white[] = { 1.0f, 1.0f, 1.0f, 1.0f };
-			glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
-			glMaterialfv(GL_FRONT_AND_BACK, GL_DIFFUSE, mat_white);
+			GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_DIFFUSE, mat_white);
 			if (!p_is_additive) {
-				glMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_white);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_white);
 			}
 			glEnable(GL_COLOR_MATERIAL);
 		}
@@ -871,7 +879,7 @@ private:
 		glShadeModel(GL_SMOOTH);
 
 		const GLfloat two_side[] = { p_two_sided ? 1.0f : 0.0f };
-		glLightModelfv(GL_LIGHT_MODEL_TWO_SIDE, two_side);
+		GLES1::Router::light_modelv(GL_LIGHT_MODEL_TWO_SIDE, two_side);
 	}
 
 	_FORCE_INLINE_ void _gl_setup_sky_fill_light(const Color &p_sky_top, const Color &p_ground_bottom) {
@@ -888,22 +896,22 @@ private:
 		int sky_light_idx = GL_LIGHT0 + (max_lights - 1);
 
 		glEnable(sky_light_idx);
-		glLightfv(sky_light_idx, GL_AMBIENT, zero_col);
-		glLightfv(sky_light_idx, GL_DIFFUSE, sky_fill_col);
-		glLightfv(sky_light_idx, GL_SPECULAR, zero_col);
-		glLightfv(sky_light_idx, GL_POSITION, top_pos);
-		glLightf(sky_light_idx, GL_CONSTANT_ATTENUATION, 1.0f);
-		glLightf(sky_light_idx, GL_LINEAR_ATTENUATION, 0.0f);
-		glLightf(sky_light_idx, GL_QUADRATIC_ATTENUATION, 0.0f);
-		glLightf(sky_light_idx, GL_SPOT_CUTOFF, 180.0f);
-		glLightf(sky_light_idx, GL_SPOT_EXPONENT, 0.0f);
+		GLES1::Router::lightv(sky_light_idx, GL_AMBIENT, zero_col);
+		GLES1::Router::lightv(sky_light_idx, GL_DIFFUSE, sky_fill_col);
+		GLES1::Router::lightv(sky_light_idx, GL_SPECULAR, zero_col);
+		GLES1::Router::lightv(sky_light_idx, GL_POSITION, top_pos);
+		GLES1::Router::light(sky_light_idx, GL_CONSTANT_ATTENUATION, 1.0f);
+		GLES1::Router::light(sky_light_idx, GL_LINEAR_ATTENUATION, 0.0f);
+		GLES1::Router::light(sky_light_idx, GL_QUADRATIC_ATTENUATION, 0.0f);
+		GLES1::Router::light(sky_light_idx, GL_SPOT_CUTOFF, 180.0f);
+		GLES1::Router::light(sky_light_idx, GL_SPOT_EXPONENT, 0.0f);
 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_sky_fill_light");
 	}
 
 	_FORCE_INLINE_ void _gl_setup_ambient_model(const Color &p_color) {
 		const GLfloat ambient_col[] = { p_color.r, p_color.g, p_color.b, p_color.a };
-		glLightModelfv(GL_LIGHT_MODEL_AMBIENT, ambient_col);
+		GLES1::Router::light_modelv(GL_LIGHT_MODEL_AMBIENT, ambient_col);
 	}
 
 	_FORCE_INLINE_ void _gl_set_light_chunk_state(int p_active_count) {
@@ -924,18 +932,18 @@ private:
 
 	_FORCE_INLINE_ void _gl_setup_common_light_params(int p_gl_light, const float p_pos_or_dir[4], const float p_color[3], float p_linear_attenuation, float p_quadratic_attenuation = 0.0f, float p_spot_cutoff = 180.0f, float p_spot_exponent = 0.0f) {
 		constexpr float light_amb[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-		glLightfv(p_gl_light, GL_AMBIENT, light_amb);
-		glLightfv(p_gl_light, GL_POSITION, p_pos_or_dir);
+		GLES1::Router::lightv(p_gl_light, GL_AMBIENT, light_amb);
+		GLES1::Router::lightv(p_gl_light, GL_POSITION, p_pos_or_dir);
 
 		const float light_col[4] = { p_color[0], p_color[1], p_color[2], 1.0f };
-		glLightfv(p_gl_light, GL_DIFFUSE, light_col);
-		glLightfv(p_gl_light, GL_SPECULAR, light_col);
+		GLES1::Router::lightv(p_gl_light, GL_DIFFUSE, light_col);
+		GLES1::Router::lightv(p_gl_light, GL_SPECULAR, light_col);
 
-		glLightf(p_gl_light, GL_CONSTANT_ATTENUATION, 1.0f);
-		glLightf(p_gl_light, GL_LINEAR_ATTENUATION, p_linear_attenuation);
-		glLightf(p_gl_light, GL_QUADRATIC_ATTENUATION, p_quadratic_attenuation);
-		glLightf(p_gl_light, GL_SPOT_CUTOFF, p_spot_cutoff);
-		glLightf(p_gl_light, GL_SPOT_EXPONENT, p_spot_exponent);
+		GLES1::Router::light(p_gl_light, GL_CONSTANT_ATTENUATION, 1.0f);
+		GLES1::Router::light(p_gl_light, GL_LINEAR_ATTENUATION, p_linear_attenuation);
+		GLES1::Router::light(p_gl_light, GL_QUADRATIC_ATTENUATION, p_quadratic_attenuation);
+		GLES1::Router::light(p_gl_light, GL_SPOT_CUTOFF, p_spot_cutoff);
+		GLES1::Router::light(p_gl_light, GL_SPOT_EXPONENT, p_spot_exponent);
 	}
 
 	_FORCE_INLINE_ void _gl_setup_directional_light(const DirectionalLightData &p_light, int p_light_idx) {
@@ -960,7 +968,7 @@ private:
 		const int gl_light = GL_LIGHT0 + p_light_idx;
 		const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
 		const float spot_dir[3] = { -p_light.direction[0], -p_light.direction[1], -p_light.direction[2] };
-		glLightfv(gl_light, GL_SPOT_DIRECTION, spot_dir);
+		GLES1::Router::lightv(gl_light, GL_SPOT_DIRECTION, spot_dir);
 
 		const float cutoff = Math::rad_to_deg(Math::acos(p_light.cos_spot_angle));
 		const float lin_att = p_light.attenuation * p_light.inv_radius;
@@ -979,21 +987,21 @@ private:
 		};
 		if (p_material_data && p_material_data->use_distance_fade) {
 			glEnable(GL_FOG);
-			glFogf(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));
-			glFogf(GL_FOG_START, p_material_data->distance_fade_min);
-			glFogf(GL_FOG_END, p_material_data->distance_fade_max);
-			glFogfv(GL_FOG_COLOR, fog_col);
+			GLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));
+			GLES1::Router::fog(GL_FOG_START, p_material_data->distance_fade_min);
+			GLES1::Router::fog(GL_FOG_END, p_material_data->distance_fade_max);
+			GLES1::Router::fogv(GL_FOG_COLOR, fog_col);
 		} else if (scene_state.ubo.fog_enabled && !(scene_state.current_spec_constants & SceneShaderGLES1::DISABLE_FOG)) {
 			glEnable(GL_FOG);
 			if (scene_state.ubo.fog_mode == uint32_t(RS::ENV_FOG_MODE_DEPTH)) {
-				glFogf(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));
-				glFogf(GL_FOG_START, scene_state.ubo.fog_depth_begin);
-				glFogf(GL_FOG_END, scene_state.ubo.fog_depth_end);
+				GLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));
+				GLES1::Router::fog(GL_FOG_START, scene_state.ubo.fog_depth_begin);
+				GLES1::Router::fog(GL_FOG_END, scene_state.ubo.fog_depth_end);
 			} else {
-				glFogf(GL_FOG_MODE, static_cast<GLfloat>(GL_EXP));
-				glFogf(GL_FOG_DENSITY, scene_state.ubo.fog_density);
+				GLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_EXP));
+				GLES1::Router::fog(GL_FOG_DENSITY, scene_state.ubo.fog_density);
 			}
-			glFogfv(GL_FOG_COLOR, fog_col);
+			GLES1::Router::fogv(GL_FOG_COLOR, fog_col);
 		} else {
 			glDisable(GL_FOG);
 		}
@@ -1004,7 +1012,7 @@ private:
 		glActiveTexture(GL_TEXTURE1);
 		glEnable(GL_TEXTURE_2D);
 		glBindTexture(GL_TEXTURE_2D, scene_state.current_shadow_texture);
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows: GL_TEXTURE1 projective texture restore");
 
 		if (GLES1_CONFIG->max_texture_units > 2) {
@@ -1012,7 +1020,7 @@ private:
 			glActiveTexture(GL_TEXTURE2);
 			glEnable(GL_TEXTURE_2D);
 			glBindTexture(GL_TEXTURE_2D, scene_state.z_bound_texture);
-			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows: GL_TEXTURE2 projective texture restore");
 		}
 
@@ -1027,13 +1035,13 @@ private:
 			glActiveTexture(GL_TEXTURE1);
 			glMatrixMode(GL_TEXTURE);
 			glPushMatrix();
-			glMultMatrixf(_gl_mult_transform(p_world_xform));
+			GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
 		}
 		if (GLES1_CONFIG->max_texture_units > 2) {
 			glActiveTexture(GL_TEXTURE2);
 			glMatrixMode(GL_TEXTURE);
 			glPushMatrix();
-			glMultMatrixf(_gl_mult_transform(p_world_xform));
+			GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
 		}
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glActiveTexture(GL_TEXTURE0);
@@ -1161,7 +1169,7 @@ private:
 		}
 
 		if (bdata.pass_mode != PASS_MODE_SHADOW && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
-			glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+			GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 		}
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Unbind state");
 	}
@@ -1388,6 +1396,30 @@ private:
 				info_type = RS::VIEWPORT_RENDER_INFO_TYPE_VISIBLE;
 			}
 			r_rendering_info->info[info_type][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+		}
+	}
+
+	_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_weight) {
+		for (uint32_t i = 0; i < p_vert_count; i++) {
+			uint8_t *v = p_base + (i * p_stride);
+			float *pos_f = reinterpret_cast<float *>(v + p_pos_ofs);
+			GLES1::GLfixed_t *pos_x = reinterpret_cast<GLES1::GLfixed_t *>(pos_f);
+			pos_x[0] = _gl_float_to_fixed16(pos_f[0]);
+			pos_x[1] = _gl_float_to_fixed16(pos_f[1]);
+			pos_x[2] = _gl_float_to_fixed16(pos_f[2]);
+
+			if (p_has_uv) {
+				float *uv_f = reinterpret_cast<float *>(v + p_uv_ofs);
+				GLES1::GLfixed_t *uv_x = reinterpret_cast<GLES1::GLfixed_t *>(uv_f);
+				uv_x[0] = _gl_float_to_fixed16(uv_f[0]);
+				uv_x[1] = _gl_float_to_fixed16(uv_f[1]);
+			}
+
+			if (p_has_weight) {
+				float *w_f = reinterpret_cast<float *>(v + p_weight_ofs);
+				GLES1::GLfixed_t *w_x = reinterpret_cast<GLES1::GLfixed_t *>(w_f);
+				w_x[0] = _gl_float_to_fixed16(w_f[0]);
+			}
 		}
 	}
 
@@ -1668,6 +1700,7 @@ private:
 		bool current_depth_draw_enabled = false;
 		bool current_depth_test_enabled = false;
 		bool current_scissor_test_enabled = false;
+		bool matrix_palette_active = false;
 
 		void reset_gl_state() {
 			glDisable(GL_BLEND);
@@ -1686,7 +1719,7 @@ private:
 
 			glDisable(GL_ALPHA_TEST);
 			if (GLES1_CONFIG->support_alpha_test) {
-				glAlphaFunc(GL_ALWAYS, 0.0f);
+				GLES1::Router::alpha_func(GL_ALWAYS, 0.0f);
 			}
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::reset_gl_state: alpha test reset");
 
@@ -1701,7 +1734,7 @@ private:
 			current_depth_test_enabled = false;
 
 			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-			glPolygonOffset(0.0f, 0.0f);
+			GLES1::Router::polygon_offset(0.0f, 0.0f);
 
 			glDisable(GL_FOG);
 
@@ -1711,7 +1744,7 @@ private:
 					glActiveTexture(GL_TEXTURE0 + i);
 					glClientActiveTexture(GL_TEXTURE0 + i);
 				}
-				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 				glDisable(GL_TEXTURE_2D);
 				glBindTexture(GL_TEXTURE_2D, 0);
 				if (GLES1_CONFIG->support_cubemap) {
@@ -1725,6 +1758,7 @@ private:
 				glClientActiveTexture(GL_TEXTURE0);
 			}
 			if (GLES1_CONFIG->support_matrix_palette) {
+				matrix_palette_active = false;
 				glDisable(GL_MATRIX_PALETTE_OES);
 				glDisableClientState(GL_MATRIX_INDEX_ARRAY_OES);
 				glDisableClientState(GL_WEIGHT_ARRAY_OES);
@@ -1944,7 +1978,7 @@ private:
 	uint32_t batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const;
 	BatchType::BatchColor batch_get_surface_modulate(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool batch_requires_palette_fvf() const {
-		return GLES1_CONFIG->support_matrix_palette && glIsEnabled(GL_MATRIX_PALETTE_OES);
+		return GLES1_CONFIG->support_matrix_palette && scene_state.matrix_palette_active;
 	}
 	_FORCE_INLINE_ uint32_t _batch_get_mpi_palette_capacity() const {
 		if (GLES1_CONFIG->support_matrix_palette && GLES1_CONFIG->max_palette_matrices > 0) {

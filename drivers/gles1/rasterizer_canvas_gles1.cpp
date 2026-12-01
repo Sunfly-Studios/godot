@@ -355,6 +355,15 @@ static constexpr float QV[8] = {
 	1, 0
 };
 
+static constexpr GLES1::GLfixed_t QV_X[8] = {
+	0, 0,
+	0, 65536,
+	65536, 65536,
+	65536, 0
+};
+
+static constexpr GLfloat TRANSPOSE[16] = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+
 void RasterizerCanvasGLES1::initialize() {
 	print_verbose("GLES1: Initializing Canvas Renderer");
 
@@ -369,7 +378,8 @@ void RasterizerCanvasGLES1::initialize() {
 		if (data.canvas_quad_vertices != 0) {
 			glBindBuffer(GL_ARRAY_BUFFER, data.canvas_quad_vertices);
 
-			GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, data.canvas_quad_vertices, sizeof(float) * 8, QV, GL_STATIC_DRAW, "Canvas Quad");
+			const void *qv_ptr = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? (const void *)QV_X : (const void *)QV;
+			GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, data.canvas_quad_vertices, sizeof(float) * 8, qv_ptr, GL_STATIC_DRAW, "Canvas Quad");
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::initialize: buffer_allocate_data quad");
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 		} else {
@@ -489,10 +499,10 @@ void RasterizerCanvasGLES1::initialize() {
 		}
 
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, LV_SIZE, LV_SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, lv_data.ptr());
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glBindTexture(GL_TEXTURE_2D, 0);
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::initialize: light vector map generation");
 	}
@@ -732,9 +742,9 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 		if (normal_map) {
 			glBindTexture(GL_TEXTURE_2D, normal_map->tex_id);
 		}
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
 
 		// TU1: Light Vector Map + DOT3
 		glActiveTexture(GL_TEXTURE0 + 1);
@@ -753,10 +763,10 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 				cl->context_generation = current_gen;
 
 				glBindTexture(GL_TEXTURE_2D, cl->directional_tex_id);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, cl->directional_pixel);
 				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_bind_canvas_texture: create directional 1x1 texture");
 			} else {
@@ -766,16 +776,16 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 			glBindTexture(GL_TEXTURE_2D, data.light_vector_tex);
 		}
 
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_DOT3_RGB);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_DOT3_RGB);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
 
 		// Ensure previous light scaling doesn't leak into the normal calculation
-		glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_bind_canvas_texture: TU1 normal map combiners");
 
 		// TU2: Diffuse Map + Modulate
@@ -784,12 +794,12 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 		if (diffuse_tex) {
 			glBindTexture(GL_TEXTURE_2D, diffuse_tex->tex_id);
 		}
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
-		glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_TEXTURE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_TEXTURE);
 
 		// TU3: Enabled later for Light Attenuation
 		glActiveTexture(GL_TEXTURE0 + 3);
@@ -807,7 +817,7 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 			(diffuse_tex->gl_internal_format_cache == GL_ALPHA || diffuse_tex->gl_internal_format_cache == GL_LUMINANCE_ALPHA)
 		);
 		if (!is_alpha_mask) {
-			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 		}
 
 		if (state.using_light) {
@@ -835,39 +845,39 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 			}
 
 			// Clamp to edge so unpadded point lights don't bleed across the canvas 
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 			if (GLES1_CONFIG->support_texture_env_combine) {
-				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-				glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-				glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-				glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
 
 				if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PRIMARY_COLOR);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PRIMARY_COLOR);
 				} else {
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
 				}
-				glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
 
 				// Prevent alpha squaring during text and directional passes
 				if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
 				} else {
-					glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
 				}
 				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_bind_canvas_texture: TU1 alpha fallback combiners");
 			} else {
-				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 			}
 
 			float rgb_scale = 1.0f;
@@ -876,8 +886,8 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 			} else if (state.using_light->energy > 1.0f) {
 				rgb_scale = 2.0f;
 			}
-			glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-			glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 
 			if (max_units >= 3) {
 				glActiveTexture(GL_TEXTURE0 + 2);
@@ -964,14 +974,14 @@ void RasterizerCanvasGLES1::_set_canvas_uniforms() {
 				glActiveTexture(GL_TEXTURE0 + 1);
 				glMatrixMode(GL_TEXTURE);
 
-				glLoadMatrixf(tex_matrix);
+				GLES1::Router::load_matrix(tex_matrix);
 
 				glMatrixMode(GL_MODELVIEW);
 
 				if (max_units >= 4 && state.normal_used) {
 					glActiveTexture(GL_TEXTURE0 + 3);
 					glMatrixMode(GL_TEXTURE);
-					glLoadMatrixf(tex_matrix); // Light attenuation must follow the world shape
+					GLES1::Router::load_matrix(tex_matrix); // Light attenuation must follow the world shape
 					glMatrixMode(GL_MODELVIEW);
 				}
 				glActiveTexture(GL_TEXTURE0);
@@ -1068,10 +1078,10 @@ void RasterizerCanvasGLES1::_setup_canvas_group_combiners() {
 	glActiveTexture(GL_TEXTURE0 + 1);
 	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, rt->backbuffer);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_setup_canvas_group_combiners: bind backbuffer TU1");
 
 	Transform2D canvas_modelview = state.uniforms.modelview_matrix * state.uniforms.extra_matrix;
@@ -1098,39 +1108,39 @@ void RasterizerCanvasGLES1::_setup_canvas_group_combiners() {
 	_update_transform_2d_to_mat4(tex_xform, tex_mat);
 
 	glMatrixMode(GL_TEXTURE);
-	glLoadMatrixf(tex_mat);
+	GLES1::Router::load_matrix(tex_mat);
 	glMatrixMode(GL_MODELVIEW);
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_setup_canvas_group_combiners: glLoadMatrixf TU1");
 
 	if (config->support_texture_env_combine) {
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
 		if (state.canvas_group_mode == RS::CANVAS_GROUP_MODE_TRANSPARENT) {
 			// Default CanvasGroup: multiply owner COLOR * backbuffer c
-			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
-			glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
 
-			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
-			glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
 		} else {
 			// CLIP_ONLY / CLIP_AND_DRAW: COLOR.rgb = backbuffer.rgb, COLOR.a = owner.a
-			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_REPLACE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
 
-			glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
-			glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-			glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
 		}
-		glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 	} else {
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	}
 
 	glActiveTexture(GL_TEXTURE0);
@@ -1151,7 +1161,7 @@ void RasterizerCanvasGLES1::_cleanup_canvas_group_combiners() {
 	glMatrixMode(GL_TEXTURE);
 	glLoadIdentity();
 	glMatrixMode(GL_MODELVIEW);
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	glBindTexture(GL_TEXTURE_2D, 0);
 	glDisable(GL_TEXTURE_2D);
 
@@ -1261,7 +1271,7 @@ void RasterizerCanvasGLES1::canvas_begin(RID p_to_render_target, bool p_to_backb
 
 	if (!p_to_backbuffer && render_target && render_target->clear_requested) {
 		const Color &col = render_target->clear_color;
-		glClearColor(col.r, col.g, col.b, render_target->is_transparent ? col.a : 1.0f);
+		GLES1::Router::clear_color(col.r, col.g, col.b, render_target->is_transparent ? col.a : 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_begin: clear requested");
 		render_target->clear_requested = false;
@@ -1291,7 +1301,7 @@ void RasterizerCanvasGLES1::canvas_begin(RID p_to_render_target, bool p_to_backb
 		RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED
 	);
 
-	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	glDisableClientState(GL_COLOR_ARRAY);
 
 	// Calculate Projection Matrix
@@ -1355,9 +1365,9 @@ void RasterizerCanvasGLES1::canvas_end() {
 	GLint max_units = GLES1_CONFIG->max_texture_units;
 	for (int i = 1; i < max_units; i++) {
 		glActiveTexture(GL_TEXTURE0 + i);
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 		glDisable(GL_TEXTURE_2D);
 		glClientActiveTexture(GL_TEXTURE0 + i);
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -1368,15 +1378,15 @@ void RasterizerCanvasGLES1::canvas_end() {
 
 	// The loop above only disables the TUs for slots 1
 	// or above. This cleans it up for slot 0
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-	glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 	if (max_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
 
 	glDisable(GL_TEXTURE_2D);
-	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_end: disable states");
 
 	Size2 render_target_size;
@@ -1410,7 +1420,7 @@ void RasterizerCanvasGLES1::reset_canvas() {
 	glDisable(GL_ALPHA_TEST);
 	glDisable(GL_TEXTURE_2D);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	glTexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::reset_canvas: states");
 
 	// Eradicate client state leakage
@@ -1430,9 +1440,9 @@ void RasterizerCanvasGLES1::reset_canvas() {
 			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
 		}
 
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 
 		glMatrixMode(GL_TEXTURE);
 		glLoadIdentity();
@@ -1452,9 +1462,9 @@ void RasterizerCanvasGLES1::reset_canvas() {
 	glLoadIdentity();
 	glMatrixMode(GL_MODELVIEW);
 
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-	glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 	if (max_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
@@ -1485,7 +1495,7 @@ void RasterizerCanvasGLES1::reset_canvas() {
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::reset_canvas: unbind buffers");
 	}
 
-	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::reset_canvas: reset color");
 
 	state.state_dirty = true;
@@ -1804,29 +1814,29 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				}
 			}
 
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 			if (config->support_texture_env_combine) {
-				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
 
 				// Multiply the underlying color by the light texture's RGB
-				glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-				glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-				glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
-				glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
-				glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
 
 				// Modulate the alpha to enforce the light's shape/gradient for the hardware blender
-				glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-				glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-				glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
-				glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
-				glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
 			} else {
-				glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 			}
 
 			// Artificially boost the energy directly on the RGB channel
@@ -1837,8 +1847,8 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				rgb_scale = 2.0f;
 			}
 
-			glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-			glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 
 			if (max_units >= 4) {
 				glActiveTexture(GL_TEXTURE0 + 3);
@@ -1856,42 +1866,42 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 					}
 				}
 
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-				glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 				if (config->support_texture_env_combine) {
-					glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-					glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
 
 					if (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
 						// Directional Lights lack a spot texture, so we replace it with
 						// the primary color to apply the light's energy and color.
-						glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PRIMARY_COLOR);
+						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PRIMARY_COLOR);
 					} else {
-						glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
+						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
 					}
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
 
-					glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-					glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
 
 					if (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-						glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_PRIMARY_COLOR);
+						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_PRIMARY_COLOR);
 					} else {
-						glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
+						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
 					}
-					glTexEnvi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
 				} else {
-					glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 				}
 
-				glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-				glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
+				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 			}
 
 			if (max_units > 1) {
@@ -1944,7 +1954,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				// Only write into the depth buffer, squash Z closer to near plane
 				glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
 				glDepthFunc(GL_ALWAYS);
-				glDepthRangef(0.0f, 0.1f);
+				GLES1::Router::depth_range(0.0f, 0.1f);
 
 				// Safeguard for devices that ignore glColorMask during depth passes
 				glBlendFunc(GL_ZERO, GL_ONE);
@@ -1958,7 +1968,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				if (config->is_android_emulator) {
 					// Emulator bug: glColorMask is ignored on FBOs.
 					// Force the geometry to be fully transparent.
-					glColor4f(0.0f, 0.0f, 0.0f, 0.0f);
+					GLES1::Router::color4(0.0f, 0.0f, 0.0f, 0.0f);
 				}
 
 				// Clear IBOs
@@ -1970,14 +1980,23 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				if (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
 					GLfloat mat[16] = {};
 					_update_transform_2d_to_mat4(Transform2D(), mat);
-					glLoadMatrixf(mat);
+					GLES1::Router::load_matrix(mat);
 
 					if (cl->shadow.directional_shadow_volumes.size() > 0) {
-						glVertexPointer(2, GL_FLOAT, 0, cl->shadow.directional_shadow_volumes.ptr());
-						glDrawArrays(GL_TRIANGLES, 0, cl->shadow.directional_shadow_volumes.size() / 2);
+						const uint32_t float_count = cl->shadow.directional_shadow_volumes.size();
+						if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+							LocalVector<GLES1::GLfixed_t> vol_x;
+							vol_x.resize(float_count);
+							_convert_floats_to_fixed(cl->shadow.directional_shadow_volumes.ptr(), vol_x.ptr(), float_count);
+							glVertexPointer(2, GL_FIXED, 0, vol_x.ptr());
+							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
+						} else {
+							glVertexPointer(2, GL_FLOAT, 0, cl->shadow.directional_shadow_volumes.ptr());
+							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
+						}
 						if (current_render_info) {
 							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, cl->shadow.directional_shadow_volumes.size());
+							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, float_count);
 							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
 						}
 						GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: draw directional shadow");
@@ -1986,14 +2005,23 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 					Transform2D vol_xform = cl->shadow.light_to_world;
 					GLfloat mat[16] = {};
 					_update_transform_2d_to_mat4(vol_xform, mat);
-					glLoadMatrixf(mat);
+					GLES1::Router::load_matrix(mat);
 
 					if (cl->shadow.shadow_volumes.size() > 0) {
-						glVertexPointer(2, GL_FLOAT, 0, cl->shadow.shadow_volumes.ptr());
-						glDrawArrays(GL_TRIANGLES, 0, cl->shadow.shadow_volumes.size() / 2);
+						const uint32_t float_count = cl->shadow.shadow_volumes.size();
+						if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+							LocalVector<GLES1::GLfixed_t> vol_x;
+							vol_x.resize(float_count);
+							_convert_floats_to_fixed(cl->shadow.shadow_volumes.ptr(), vol_x.ptr(), float_count);
+							glVertexPointer(2, GL_FIXED, 0, vol_x.ptr());
+							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
+						} else {
+							glVertexPointer(2, GL_FLOAT, 0, cl->shadow.shadow_volumes.ptr());
+							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
+						}
 						if (current_render_info) {
 							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, cl->shadow.shadow_volumes.size());
+							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, float_count);
 							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
 						}
 						GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: draw point shadow");
@@ -2029,7 +2057,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				glDepthFunc(GL_LESS);
 
 				// Squash geometry Z farther back
-				glDepthRangef(0.5f, 1.0f);
+				GLES1::Router::depth_range(0.5f, 1.0f);
 			} else {
 				glDisable(GL_DEPTH_TEST);
 			}
@@ -2040,23 +2068,23 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 		// Disable upper texture units during the base geometry pass
 		if (max_units >= 2) {
 			glActiveTexture(GL_TEXTURE0 + 1);
-			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 			glDisable(GL_TEXTURE_2D);
 		}
 		if (max_units >= 3) {
 			glActiveTexture(GL_TEXTURE0 + 2);
-			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 			glDisable(GL_TEXTURE_2D);
 		}
 		if (max_units >= 4) {
 			glActiveTexture(GL_TEXTURE0 + 3);
-			glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			glTexEnvf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			glTexEnvf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
 			glDisable(GL_TEXTURE_2D);
 		}
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: sterilize upper texture units");
@@ -2404,7 +2432,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 
 	if (state.using_shadow) {
 		glDisable(GL_DEPTH_TEST);
-		glDepthRangef(0.0f, 1.0f);
+		GLES1::Router::depth_range(0.0f, 1.0f);
 	}
 
 	if (time_used) {
@@ -2443,145 +2471,81 @@ void RasterizerCanvasGLES1::disable_scissor() const {
 }
 
 void RasterizerCanvasGLES1::_bind_quad_buffer() const {
-	if (data.canvas_quad_vertices != 0) {
+	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+	const bool use_vbo = (data.canvas_quad_vertices != 0);
+	const void *quad_ptr = nullptr;
+
+	if (use_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, data.canvas_quad_vertices);
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glVertexPointer(2, GL_FLOAT, 0, nullptr);
-		glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-
-		if (state.using_light) {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			if (state.normal_used && max_units >= 4) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-			} else {
-				if (max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-				if (max_units >= 4) {
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-
-				if (max_units >= 2) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-				}
-				if (state.using_shadow && max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-				}
-			}
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-			glClientActiveTexture(GL_TEXTURE0 + 1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, nullptr);
-			for (int i = 2; i < GLES1_CONFIG->max_texture_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			glClientActiveTexture(GL_TEXTURE0);
-		} else {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			for (int i = 1; i < max_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		}
-	} else { // data.canvas_quad_vertices != 0
+	} else {
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 		}
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		quad_ptr = is_cl ? static_cast<const void *>(QV_X) : static_cast<const void *>(QV);
+	}
 
-		static constexpr float qv[8] = {
-			0, 0,
-			0, 1,
-			1, 1,
-			1, 0
-		};
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+	glVertexPointer(2, coord_type, 0, quad_ptr);
+	glTexCoordPointer(2, coord_type, 0, quad_ptr);
 
-		glVertexPointer(2, GL_FLOAT, 0, qv);
-		glTexCoordPointer(2, GL_FLOAT, 0, qv);
-
-		if (state.using_light) {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			if (state.normal_used && max_units >= 4) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, 0, qv);
-
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, 0, qv);
-
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, 0, qv);
-			} else {
-				if (max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-				if (max_units >= 4) {
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-
-				if (max_units >= 2) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, qv);
-				}
-				if (state.using_shadow && max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, qv);
-				}
-			}
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
+	const GLint max_units = GLES1_CONFIG->max_texture_units;
+	if (state.using_light) {
+		if (state.normal_used && max_units >= 4) {
 			glClientActiveTexture(GL_TEXTURE0 + 1);
 			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, qv);
-			for (int i = 2; i < GLES1_CONFIG->max_texture_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
+			glTexCoordPointer(2, coord_type, 0, quad_ptr);
+
+			glClientActiveTexture(GL_TEXTURE0 + 2);
+			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+			glTexCoordPointer(2, coord_type, 0, quad_ptr);
+
+			glClientActiveTexture(GL_TEXTURE0 + 3);
+			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+			glTexCoordPointer(2, coord_type, 0, quad_ptr);
+		} else {
+			if (max_units >= 3) {
+				glClientActiveTexture(GL_TEXTURE0 + 2);
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 			}
-			glClientActiveTexture(GL_TEXTURE0);
-		} else {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			for (int i = 1; i < max_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
+			if (max_units >= 4) {
+				glClientActiveTexture(GL_TEXTURE0 + 3);
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 			}
 
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
+			if (max_units >= 2) {
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, quad_ptr);
 			}
+			if (state.using_shadow && max_units >= 3) {
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, quad_ptr);
+			}
+		}
+		if (max_units > 1) {
+			glClientActiveTexture(GL_TEXTURE0);
+		}
+	} else if (state.using_canvas_group && max_units >= 2) {
+		glClientActiveTexture(GL_TEXTURE0 + 1);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, coord_type, 0, quad_ptr);
+		for (int i = 2; i < max_units; i++) {
+			glClientActiveTexture(GL_TEXTURE0 + i);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		glClientActiveTexture(GL_TEXTURE0);
+	} else {
+		for (int i = 1; i < max_units; i++) {
+			glClientActiveTexture(GL_TEXTURE0 + i);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+
+		if (max_units > 1) {
+			glClientActiveTexture(GL_TEXTURE0);
 		}
 	}
 }
@@ -2669,6 +2633,17 @@ bool RasterizerCanvasGLES1::_batch_upload_buffers_2d() {
 			return false;
 		}
 		data_ptr = bdata.unit_vertices.get_data();
+	}
+
+	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl && bdata.vertices.size() > 0) {
+		int v_stride = 0;
+
+		if (bdata.fvf == BatcherEnums::FVF_UNBATCHED || bdata.fvf == BatcherEnums::FVF_REGULAR) {
+			v_stride = sizeof(BatchVertex);
+		} else {
+			v_stride = (buffer_bytes / bdata.vertices.size());
+		}
+		_convert_2d_batch_verts_to_fixed(const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(data_ptr)), bdata.vertices.size(), v_stride);
 	}
 
 	uint32_t alloc_size = bdata.vertex_buffer_size_bytes;
@@ -2790,42 +2765,54 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 		pointer_offset += (uintptr_t)base_ptr;
 	}
 
+	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
+	if (!use_vbo && GLES1_CONFIG->is_common_lite) {
+		// When VBO upload was bypassed (client-memory path), convert this batch's slice in-place.
+		const uint32_t vert_count = (
+			p_batch.type == BatcherEnums::BT_RECT
+		) ? (p_batch.num_commands * 4) : p_batch.num_commands;
+		_convert_2d_batch_verts_to_fixed(reinterpret_cast<uint8_t *>(static_cast<uintptr_t>(pointer_offset)), vert_count, sizeof_vert);
+	}
+
+	const void *pos_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(pointer_offset + offsetof(BatchVertex, pos)));
+	const void *uv_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(pointer_offset + offsetof(BatchVertex, uv)));
+
 	glEnableClientState(GL_VERTEX_ARRAY);
-	glVertexPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, pos)));
+	glVertexPointer(2, coord_type, sizeof_vert, pos_ptr);
 
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
 	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, uv)));
+	glTexCoordPointer(2, coord_type, sizeof_vert, uv_ptr);
 
 	if (state.using_light) {
-		GLint max_units = GLES1_CONFIG->max_texture_units;
+		const GLint max_units = GLES1_CONFIG->max_texture_units;
 		if (state.normal_used && max_units >= 4) {
 			if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
 				glClientActiveTexture(GL_TEXTURE0 + 1);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, uv)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, uv_ptr);
 
 				glClientActiveTexture(GL_TEXTURE0 + 2);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, uv)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, uv_ptr);
 
 				glClientActiveTexture(GL_TEXTURE0 + 3);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, uv)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, uv_ptr);
 			} else {
 				glClientActiveTexture(GL_TEXTURE0 + 1);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, pos)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, pos_ptr);
 
 				glClientActiveTexture(GL_TEXTURE0 + 2);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, uv)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, uv_ptr);
 
 				glClientActiveTexture(GL_TEXTURE0 + 3);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, pos)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, pos_ptr);
 			}
 		} else {
 			if (max_units >= 3) {
@@ -2840,26 +2827,26 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 			if (max_units >= 2) {
 				glClientActiveTexture(GL_TEXTURE0 + 1);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, pos)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, pos_ptr);
 			}
 			if (state.using_shadow && max_units >= 3) {
 				glClientActiveTexture(GL_TEXTURE0 + 2);
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, GL_FLOAT, sizeof_vert, (const void *)(uintptr_t)(pointer_offset + offsetof(BatchVertex, pos)));
+				glTexCoordPointer(2, coord_type, sizeof_vert, pos_ptr);
 			}
 		}
-		
+
 		if (max_units > 1) {
 			glClientActiveTexture(GL_TEXTURE0);
 		}
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::batch_render_generic: light texcoord pointer projection");
 	} else {
-		GLint max_units = GLES1_CONFIG->max_texture_units;
+		const GLint max_units = GLES1_CONFIG->max_texture_units;
 		for (int i = 1; i < max_units; i++) {
 			glClientActiveTexture(GL_TEXTURE0 + i);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
-		
+
 		if (max_units > 1) {
 			glClientActiveTexture(GL_TEXTURE0);
 		}
@@ -2869,7 +2856,7 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 		glDisableClientState(GL_COLOR_ARRAY);
 	} else if (!colored_verts) {
 		glDisableClientState(GL_COLOR_ARRAY);
-		glColor4f(
+		GLES1::Router::color4(
 			p_batch.color.r / 255.0f,
 			p_batch.color.g / 255.0f,
 			p_batch.color.b / 255.0f,
@@ -2890,12 +2877,7 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 			if (use_vbo) {
 				glDrawElements(GL_TRIANGLES, num_elements, GL_UNSIGNED_SHORT, nullptr);
 			} else {
-				if (
-					unlikely(
-						num_elements > bdata.fallback_indices.size() ||
-						!bdata.fallback_indices.get_data()
-					)
-				) {
+				if (unlikely(num_elements > bdata.fallback_indices.size() || !bdata.fallback_indices.get_data())) {
 					draw_ok = false;
 					break;
 				}
@@ -2941,7 +2923,7 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 	// Restore baseline color if the vertex array or
 	// material override, or a procedural material messed it up
 	if (colored_verts || procedural_mat) {
-		glColor4f(
+		GLES1::Router::color4(
 			state.uniforms.final_modulate.r,
 			state.uniforms.final_modulate.g,
 			state.uniforms.final_modulate.b,
@@ -3108,7 +3090,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							// Get the color now after the uniforms to not
 							// overwrite it
 							Color combined_color = r->modulate * state.uniforms.final_modulate;
-							glColor4f(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
+							GLES1::Router::color4(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
 
 							bool procedural_mat = is_procedural_material(p_material);
 							if ((rebind && p_material) || procedural_mat) {
@@ -3154,17 +3136,16 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							glMatrixMode(GL_TEXTURE);
 							glPushMatrix();
 
-							constexpr GLfloat TRANSPOSE[16] = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 							if (state.using_light) {
 								GLint max_units = GLES1_CONFIG->max_texture_units;
 								if (max_units >= 2) {
 									glActiveTexture(GL_TEXTURE0 + 1);
 									glMatrixMode(GL_TEXTURE);
 									glPushMatrix();
-									glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-									glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+									GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+									GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 									if (dst_rect.size.x < 0) {
-										glMultMatrixf(TRANSPOSE);
+										GLES1::Router::mult_matrix(TRANSPOSE);
 									}
 									glActiveTexture(GL_TEXTURE0);
 								}
@@ -3172,20 +3153,20 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 									glActiveTexture(GL_TEXTURE0 + 3);
 									glMatrixMode(GL_TEXTURE);
 									glPushMatrix();
-									glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-									glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+									GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+									GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 									if (dst_rect.size.x < 0) {
-										glMultMatrixf(TRANSPOSE);
+										GLES1::Router::mult_matrix(TRANSPOSE);
 									}
 									glActiveTexture(GL_TEXTURE0);
 								} else if (state.using_shadow && max_units >= 3) {
 									glActiveTexture(GL_TEXTURE0 + 2);
 									glMatrixMode(GL_TEXTURE);
 									glPushMatrix();
-									glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-									glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+									GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+									GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 									if (dst_rect.size.x < 0) {
-										glMultMatrixf(TRANSPOSE);
+										GLES1::Router::mult_matrix(TRANSPOSE);
 									}
 									glActiveTexture(GL_TEXTURE0);
 								}
@@ -3194,10 +3175,10 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								glActiveTexture(GL_TEXTURE0 + 1);
 								glMatrixMode(GL_TEXTURE);
 								glPushMatrix();
-								glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-								glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+								GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+								GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 								if (dst_rect.size.x < 0) {
-									glMultMatrixf(TRANSPOSE);
+									GLES1::Router::mult_matrix(TRANSPOSE);
 								}
 								glActiveTexture(GL_TEXTURE0);
 								glMatrixMode(GL_TEXTURE);
@@ -3306,7 +3287,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							// Get the color now after the uniforms to not overwrite it
 							Color combined_color = mr->modulate * state.uniforms.final_modulate;
-							glColor4f(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
+							GLES1::Router::color4(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
 
 							// Bind the default quad buffer
 							_bind_quad_buffer();
@@ -3366,16 +3347,15 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								glPushMatrix();
 
 								if (state.using_light) {
-									constexpr GLfloat transpose[16] = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 									GLint max_units = GLES1_CONFIG->max_texture_units;
 									if (max_units >= 2) {
 										glActiveTexture(GL_TEXTURE0 + 1);
 										glMatrixMode(GL_TEXTURE);
 										glPushMatrix();
-										glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-										glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+										GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+										GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 										if (dst_rect.size.x < 0) {
-											glMultMatrixf(transpose);
+											GLES1::Router::mult_matrix(TRANSPOSE);
 										}
 										glActiveTexture(GL_TEXTURE0);
 									}
@@ -3383,20 +3363,20 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 										glActiveTexture(GL_TEXTURE0 + 3);
 										glMatrixMode(GL_TEXTURE);
 										glPushMatrix();
-										glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-										glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+										GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+										GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 										if (dst_rect.size.x < 0) {
-											glMultMatrixf(transpose);
+											GLES1::Router::mult_matrix(TRANSPOSE);
 										}
 										glActiveTexture(GL_TEXTURE0);
 									} else if (state.using_shadow && max_units >= 3) {
 										glActiveTexture(GL_TEXTURE0 + 2);
 										glMatrixMode(GL_TEXTURE);
 										glPushMatrix();
-										glTranslatef(dst_rect.position.x, dst_rect.position.y, 0.0f);
-										glScalef(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
+										GLES1::Router::translate(dst_rect.position.x, dst_rect.position.y, 0.0f);
+										GLES1::Router::scale(Math::abs(dst_rect.size.x), Math::abs(dst_rect.size.y), 1.0f);
 										if (dst_rect.size.x < 0) {
-											glMultMatrixf(transpose);
+											GLES1::Router::mult_matrix(TRANSPOSE);
 										}
 										glActiveTexture(GL_TEXTURE0);
 									}
@@ -3463,7 +3443,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							glDisableClientState(GL_COLOR_ARRAY);
 							Color combined_color = np->color * state.uniforms.final_modulate;
-							glColor4f(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
+							GLES1::Router::color4(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
 
 							RS::CanvasItemTextureRepeat repeat = state.default_repeat;
 							if (batch.item && batch.item->texture_repeat != RS::CANVAS_ITEM_TEXTURE_REPEAT_DEFAULT) {
@@ -3557,6 +3537,10 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								static_cast<float>(np->rect.position.y + np->rect.size.y)
 							};
 
+							const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+							const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+							constexpr GLsizei NP_STRIDE = 4 * sizeof(float);
+
 							float buffer[16 * 2 + 16 * 2] = {};
 							for (int row = 0; row < 4; row++) {
 								for (int col = 0; col < 4; col++) {
@@ -3566,6 +3550,9 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 									buffer[idx + 2] = u[col] * static_cast<float>(state.texpixel_size.x);
 									buffer[idx + 3] = v[row] * static_cast<float>(state.texpixel_size.y);
 								}
+							}
+							if (is_cl) {
+								_convert_floats_to_fixed(buffer, reinterpret_cast<GLES1::GLfixed_t *>(buffer), 64);
 							}
 
 							bool use_ninepatch_vbo = (data.ninepatch_vertices != 0 && data.ninepatch_elements != 0);
@@ -3578,193 +3565,108 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								}
 							}
 
+							const void *np_pos_ptr = nullptr;
+							const void *np_uv_ptr = nullptr;
 							if (use_ninepatch_vbo) {
 								glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.ninepatch_elements);
-
-								glEnableClientState(GL_VERTEX_ARRAY);
-								glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-								glDisableClientState(GL_COLOR_ARRAY);
-
-								glVertexPointer(2, GL_FLOAT, 4 * sizeof(float), nullptr);
-								glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), (const void *)(sizeof(float) * 2));
-
-								if (state.using_light) {
-									GLint max_units = GLES1_CONFIG->max_texture_units;
-									if (state.normal_used && max_units >= 4) {
-										if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-											glClientActiveTexture(GL_TEXTURE0 + 1);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), (const void *)(sizeof(float) * 2));
-
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), (const void *)(sizeof(float) * 2));
-
-											glClientActiveTexture(GL_TEXTURE0 + 3);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), (const void *)(sizeof(float) * 2));
-										} else {
-											glClientActiveTexture(GL_TEXTURE0 + 1);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), nullptr);
-
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), (const void *)(sizeof(float) * 2));
-
-											glClientActiveTexture(GL_TEXTURE0 + 3);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), nullptr);
-										}
-									} else {
-										if (max_units >= 3) {
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-										}
-										if (max_units >= 4) {
-											glClientActiveTexture(GL_TEXTURE0 + 3);
-											glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-										}
-
-										if (max_units >= 2) {
-											glClientActiveTexture(GL_TEXTURE0 + 1);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), nullptr);
-										}
-										if (state.using_shadow && max_units >= 3) {
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), nullptr);
-										}
-									}
-									
-									if (max_units > 1) {
-										glClientActiveTexture(GL_TEXTURE0);
-									}
-								} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-									glClientActiveTexture(GL_TEXTURE0 + 1);
-									glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-									glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), nullptr);
-									for (int ii = 2; ii < GLES1_CONFIG->max_texture_units; ii++) {
-										glClientActiveTexture(GL_TEXTURE0 + ii);
-										glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-									}
-									glClientActiveTexture(GL_TEXTURE0);
-								} else {
-									GLint max_units = GLES1_CONFIG->max_texture_units;
-									for (int ii = 1; ii < max_units; ii++) {
-										glClientActiveTexture(GL_TEXTURE0 + ii);
-										glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-									}
-
-									if (max_units > 1) {
-										glClientActiveTexture(GL_TEXTURE0);
-									}
-								}
-								GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH client states");
-
-								glDrawElements(GL_TRIANGLES, 18 * 3 - (np->draw_center ? 0 : 6), GL_UNSIGNED_SHORT, nullptr);
-								if (current_render_info) {
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += (18 * 3 - (np->draw_center ? 0 : 6)) / 3;
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-								}
-								GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH glDrawElements");
-							} else { // data.ninepatch_vertices != 0 && data.ninepatch_elements != 0
+								np_pos_ptr = nullptr;
+								np_uv_ptr = reinterpret_cast<const void *>(sizeof(float) * 2);
+							} else {
 								if (GLES1_CONFIG->support_vbo) {
 									glBindBuffer(GL_ARRAY_BUFFER, 0);
 									glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 								}
-
-								glEnableClientState(GL_VERTEX_ARRAY);
-								glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-								glDisableClientState(GL_COLOR_ARRAY);
-
-								glVertexPointer(2, GL_FLOAT, 4 * sizeof(float), buffer);
-								glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer + 2);
-
-								if (state.using_light) {
-									GLint max_units = GLES1_CONFIG->max_texture_units;
-									if (state.normal_used && max_units >= 4) {
-										if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-											glClientActiveTexture(GL_TEXTURE0 + 1);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer + 2);
-
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer + 2);
-
-											glClientActiveTexture(GL_TEXTURE0 + 3);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer + 2);
-										} else {
-											glClientActiveTexture(GL_TEXTURE0 + 1);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer);
-
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer + 2);
-
-											glClientActiveTexture(GL_TEXTURE0 + 3);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer);
-										}
-									} else {
-										if (max_units >= 3) {
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-										}
-										if (max_units >= 4) {
-											glClientActiveTexture(GL_TEXTURE0 + 3);
-											glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-										}
-
-										if (max_units >= 2) {
-											glClientActiveTexture(GL_TEXTURE0 + 1);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer);
-										}
-										if (state.using_shadow && max_units >= 3) {
-											glClientActiveTexture(GL_TEXTURE0 + 2);
-											glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-											glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer);
-										}
-									}
-									if (max_units > 1) {
-										glClientActiveTexture(GL_TEXTURE0);
-									}
-								} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-									glClientActiveTexture(GL_TEXTURE0 + 1);
-									glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-									glTexCoordPointer(2, GL_FLOAT, 4 * sizeof(float), buffer);
-									for (int ii = 2; ii < GLES1_CONFIG->max_texture_units; ii++) {
-										glClientActiveTexture(GL_TEXTURE0 + ii);
-										glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-									}
-									glClientActiveTexture(GL_TEXTURE0);
-								} else {
-									GLint max_units = GLES1_CONFIG->max_texture_units;
-									for (int ii = 1; ii < max_units; ii++) {
-										glClientActiveTexture(GL_TEXTURE0 + ii);
-										glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-									}
-
-									if (max_units > 1) {
-										glClientActiveTexture(GL_TEXTURE0);
-									}
-								}
-								GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH client states (fallback)");
-
-								glDrawElements(GL_TRIANGLES, 18 * 3 - (np->draw_center ? 0 : 6), GL_UNSIGNED_SHORT, NINEPATCH_ELEMENTS);
-								if (current_render_info) {
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += (18 * 3 - (np->draw_center ? 0 : 6)) / 3;
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-								}
-								GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH glDrawElements (fallback)");
+								np_pos_ptr = buffer;
+								np_uv_ptr = buffer + 2;
 							}
+
+							glEnableClientState(GL_VERTEX_ARRAY);
+							glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+							glDisableClientState(GL_COLOR_ARRAY);
+
+							glVertexPointer(2, coord_type, NP_STRIDE, np_pos_ptr);
+							glTexCoordPointer(2, coord_type, NP_STRIDE, np_uv_ptr);
+
+							const GLint max_units = GLES1_CONFIG->max_texture_units;
+							if (state.using_light) {
+								if (state.normal_used && max_units >= 4) {
+									if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
+										glClientActiveTexture(GL_TEXTURE0 + 1);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_uv_ptr);
+
+										glClientActiveTexture(GL_TEXTURE0 + 2);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_uv_ptr);
+
+										glClientActiveTexture(GL_TEXTURE0 + 3);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_uv_ptr);
+									} else {
+										glClientActiveTexture(GL_TEXTURE0 + 1);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_pos_ptr);
+
+										glClientActiveTexture(GL_TEXTURE0 + 2);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_uv_ptr);
+
+										glClientActiveTexture(GL_TEXTURE0 + 3);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_pos_ptr);
+									}
+								} else {
+									if (max_units >= 3) {
+										glClientActiveTexture(GL_TEXTURE0 + 2);
+										glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+									}
+									if (max_units >= 4) {
+										glClientActiveTexture(GL_TEXTURE0 + 3);
+										glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+									}
+
+									if (max_units >= 2) {
+										glClientActiveTexture(GL_TEXTURE0 + 1);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_pos_ptr);
+									}
+									if (state.using_shadow && max_units >= 3) {
+										glClientActiveTexture(GL_TEXTURE0 + 2);
+										glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+										glTexCoordPointer(2, coord_type, NP_STRIDE, np_pos_ptr);
+									}
+								}
+								if (max_units > 1) {
+									glClientActiveTexture(GL_TEXTURE0);
+								}
+							} else if (state.using_canvas_group && max_units >= 2) {
+								glClientActiveTexture(GL_TEXTURE0 + 1);
+								glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+								glTexCoordPointer(2, coord_type, NP_STRIDE, np_pos_ptr);
+								for (int ii = 2; ii < max_units; ii++) {
+									glClientActiveTexture(GL_TEXTURE0 + ii);
+									glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+								}
+								glClientActiveTexture(GL_TEXTURE0);
+							} else {
+								for (int ii = 1; ii < max_units; ii++) {
+									glClientActiveTexture(GL_TEXTURE0 + ii);
+									glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+								}
+								if (max_units > 1) {
+									glClientActiveTexture(GL_TEXTURE0);
+								}
+							}
+							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH client states");
+
+							const GLsizei np_elem_count = 18 * 3 - (np->draw_center ? 0 : 6);
+							glDrawElements(GL_TRIANGLES, np_elem_count, GL_UNSIGNED_SHORT, use_ninepatch_vbo ? nullptr : NINEPATCH_ELEMENTS);
+							if (current_render_info) {
+								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
+								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += np_elem_count / 3;
+								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+							}
+							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH glDrawElements");
 
 							_cleanup_canvas_group_combiners();
 
@@ -3876,13 +3778,13 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 										state.default_repeat
 									);
 
-									glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-									glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-									glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-									glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_CONSTANT);
-									glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-									glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-									glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_CONSTANT);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_CONSTANT);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_CONSTANT);
 									GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: Item::Command::TYPE_MESH: tu1 glTexEnvi");
 
 									float env_color[4] = {
@@ -3891,7 +3793,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 										state.uniforms.final_modulate.b,
 										state.uniforms.final_modulate.a
 									};
-									glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_color);
+									GLES1::Router::tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_color);
 									GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: Item::Command::TYPE_MESH: tu1 glTexEnvfv");
 									glActiveTexture(GL_TEXTURE0);
 								}
@@ -3951,15 +3853,16 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 													if (mesh_cmd->mesh_instance.is_valid()) {
 														GLES1::MeshInstance *mi = GLES1::MeshStorage::get_singleton()->get_mesh_instance(mesh_cmd->mesh_instance);
 														if (mi && mi->surfaces.size() > j) {
+															const GLenum mesh_coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 															if (mi->surfaces[j].vertex_buffer != 0) {
 																glBindBuffer(GL_ARRAY_BUFFER, mi->surfaces[j].vertex_buffer);
 																glEnableClientState(GL_VERTEX_ARRAY);
-																glVertexPointer(mi->surfaces[j].vertex_size_cache, GL_FLOAT, mi->surfaces[j].vertex_stride_cache, nullptr);
+																glVertexPointer(mi->surfaces[j].vertex_size_cache, mesh_coord_type, mi->surfaces[j].vertex_stride_cache, nullptr);
 																instance_bound = true;
 															} else if (!mi->surfaces[j].vertex_buffer_fallback.is_empty()) {
 																glBindBuffer(GL_ARRAY_BUFFER, 0);
 																glEnableClientState(GL_VERTEX_ARRAY);
-																glVertexPointer(mi->surfaces[j].vertex_size_cache, GL_FLOAT, mi->surfaces[j].vertex_stride_cache, mi->surfaces[j].vertex_buffer_fallback.ptr());
+																glVertexPointer(mi->surfaces[j].vertex_size_cache, mesh_coord_type, mi->surfaces[j].vertex_stride_cache, mi->surfaces[j].vertex_buffer_fallback.ptr());
 																instance_bound = true;
 															}
 														}
@@ -4010,7 +3913,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 												} else if (k == RS::ARRAY_COLOR) {
 													glDisableClientState(GL_COLOR_ARRAY);
 													Color c = state.uniforms.final_modulate;
-													glColor4f(c.r, c.g, c.b, c.a);
+													GLES1::Router::color4(c.r, c.g, c.b, c.a);
 												} else if (k == RS::ARRAY_TEX_UV) {
 													glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 												}
@@ -4082,7 +3985,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								// Clean up texture trick
 								if (apply_tu1) {
 									glActiveTexture(GL_TEXTURE1);
-									glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+									GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 									glDisable(GL_TEXTURE_2D);
 									glActiveTexture(GL_TEXTURE0);
 								}
@@ -4179,13 +4082,13 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 									state.default_repeat
 								);
 
-								glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-								glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-								glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-								glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_CONSTANT);
-								glTexEnvi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-								glTexEnvi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-								glTexEnvi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_CONSTANT);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_CONSTANT);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_CONSTANT);
 								GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH tu1 glTexEnvi");
 								glActiveTexture(GL_TEXTURE0);
 							}
@@ -4372,8 +4275,8 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 											// Hijack the texture matrix to slice the sprite sheet per instance
 											glMatrixMode(GL_TEXTURE);
 											glLoadIdentity();
-											glTranslatef(offset_x, offset_y, 0.0f);
-											glScalef(1.0f / (float)h_frames, 1.0f / (float)v_frames, 1.0f);
+											GLES1::Router::translate(offset_x, offset_y, 0.0f);
+											GLES1::Router::scale(1.0f / (float)h_frames, 1.0f / (float)v_frames, 1.0f);
 											glMatrixMode(GL_MODELVIEW);
 
 											// The base MultiMesh quad is sized for the full atlas.
@@ -4400,13 +4303,13 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 											state.uniforms.final_modulate.b,
 											state.uniforms.final_modulate.a
 										};
-										glTexEnvfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_color);
+										GLES1::Router::tex_envfv(GL_TEXTURE_ENV, GL_TEXTURE_ENV_COLOR, env_color);
 										GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH tu1 glTexEnvfv");
 										glActiveTexture(GL_TEXTURE0);
 									}
 
 									// Always issue the modulate fallback so it pushes glColor4f
-									glColor4f(state.uniforms.final_modulate.r, state.uniforms.final_modulate.g, state.uniforms.final_modulate.b, state.uniforms.final_modulate.a);
+									GLES1::Router::color4(state.uniforms.final_modulate.r, state.uniforms.final_modulate.g, state.uniforms.final_modulate.b, state.uniforms.final_modulate.a);
 
 									if (s->index_count > 0) {
 										if (unlikely(needs_32_bit && !GLES1_CONFIG->support_32_bits_indices)) {
@@ -4470,7 +4373,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							// Clean up tu1
 							if (apply_tu1) {
 								glActiveTexture(GL_TEXTURE1);
-								glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+								GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 								glDisable(GL_TEXTURE_2D);
 								glActiveTexture(GL_TEXTURE0);
 							}
@@ -4541,167 +4444,90 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 	}
 	ERR_FAIL_NULL(p_vertices);
 	ERR_FAIL_NULL(p_uvs);
-	glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
 
-	uint32_t vertex_size = p_points * 2 * sizeof(float);
-	uint32_t color_size = p_colors ? p_points * sizeof(Color) : 0;
-	uint32_t uv_size = p_uvs ? p_points * 2 * sizeof(float) : 0;
-	uint32_t total_size = vertex_size + color_size + uv_size;
+	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+	const GLenum color_type = is_cl ? GL_UNSIGNED_BYTE : GL_FLOAT;
 
-	bool use_vbo = data.polygon_buffer != 0;
+	const uint32_t vertex_size = p_points * 2 * sizeof(float);
+	const uint32_t color_size = p_colors ? (is_cl ? (p_points * 4) : (p_points * sizeof(Color))) : 0;
+	const uint32_t uv_size = p_uvs ? p_points * 2 * sizeof(float) : 0;
+	const uint32_t total_size = vertex_size + color_size + uv_size;
 
-	if (use_vbo) {
+	const void *vtx_src_ptr = p_vertices;
+	const void *uv_src_ptr = p_uvs;
+	const void *col_src_ptr = p_colors;
+
+	if (is_cl) {
+		GLES1::GLfixed_t *vtx_x = SAFE_ALLOCA_ARRAY(GLES1::GLfixed_t, p_points * 2);
+		_convert_vec2_to_fixed(p_vertices, vtx_x, p_points);
+		vtx_src_ptr = vtx_x;
+
+		if (p_uvs) {
+			GLES1::GLfixed_t *uv_x = SAFE_ALLOCA_ARRAY(GLES1::GLfixed_t, p_points * 2);
+			_convert_vec2_to_fixed(p_uvs, uv_x, p_points);
+			uv_src_ptr = uv_x;
+		}
+		if (p_colors) {
+			uint8_t *col_u8 = SAFE_ALLOCA_ARRAY(uint8_t, p_points * 4);
+			_convert_colors_to_rgba8(p_colors, col_u8, p_points);
+			col_src_ptr = col_u8;
+		}
+	} else {
 		// Lower VRAM fragmentation by only growing the buffer.
 		// If it fits, we pass the tracked size with
 		// nullptr to perform a zero-cost buffer orphan.
-		if (total_size > data.polygon_buffer_size) {
-			data.polygon_buffer_size = next_power_of_2(total_size);
-		}
-		uint32_t offset = 0;
-		bool upload_success = false;
-
-		// Vertices
 #ifdef REAL_T_IS_DOUBLE
+		// Vertices
 		float *vtx_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
 		for (int i = 0; i < p_points; i++) {
 			vtx_f[i * 2 + 0] = static_cast<float>(p_vertices[i].x);
 			vtx_f[i * 2 + 1] = static_cast<float>(p_vertices[i].y);
 		}
-		upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, vertex_size, vtx_f, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-#else
-		upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, vertex_size, p_vertices, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-#endif
-		if (unlikely(!upload_success)) {
-			use_vbo = false;
-		}
-
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glVertexPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-
-		uint32_t uv_start_offset = offset + vertex_size + color_size;
-		if (state.using_light) {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			if (state.normal_used && max_units >= 4) {
-				if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, p_uvs ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, p_uvs ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, p_uvs ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-				} else {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, p_uvs ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-				}
-			} else {
-				if (max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-				if (max_units >= 4) {
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-
-				if (max_units >= 2) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-				}
-				if (state.using_shadow && max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-				}
-			}
-			
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-			glClientActiveTexture(GL_TEXTURE0 + 1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-			for (int i = 2; i < GLES1_CONFIG->max_texture_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			glClientActiveTexture(GL_TEXTURE0);
-		} else {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			for (int i = 1; i < max_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		}
-		offset += vertex_size;
-
-		// Colors
-		if (use_vbo) {
-			if (p_colors) {
-				upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, color_size, p_colors, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-				if (unlikely(!upload_success)) {
-					use_vbo = false;
-				} else {
-					glEnableClientState(GL_COLOR_ARRAY);
-					glColorPointer(4, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-					offset += color_size;
-				}
-			} else {
-				glDisableClientState(GL_COLOR_ARRAY);
-				Color c = state.uniforms.final_modulate;
-				glColor4f(c.r, c.g, c.b, c.a);
-			}
-		}
+		vtx_src_ptr = vtx_f;
 
 		// UVs
-		if (use_vbo) {
-			if (p_uvs) {
-#ifdef REAL_T_IS_DOUBLE
-				float *uv_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
-				for (int i = 0; i < p_points; i++) {
-					uv_f[i * 2 + 0] = static_cast<float>(p_uvs[i].x);
-					uv_f[i * 2 + 1] = static_cast<float>(p_uvs[i].y);
-				}
-				upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uv_size, uv_f, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-#else
-				upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uv_size, p_uvs, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-#endif
-				if (unlikely(!upload_success)) {
-					use_vbo = false;
-				} else {
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-					offset += uv_size;
-
-					// Ensure texture mapping is on
-					glEnable(GL_TEXTURE_2D);
-				}
-			} else {
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				glDisable(GL_TEXTURE_2D);
+		if (p_uvs) {
+			float *uv_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
+			for (int i = 0; i < p_points; i++) {
+				uv_f[i * 2 + 0] = static_cast<float>(p_uvs[i].x);
+				uv_f[i * 2 + 1] = static_cast<float>(p_uvs[i].y);
 			}
+			uv_src_ptr = uv_f;
 		}
-		if (use_vbo) {
-			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_draw_gui_primitive: buffer subdata and pointers");
+#endif
+	}
+
+	bool use_vbo = (data.polygon_buffer != 0);
+	const void *vtx_gl_ptr = vtx_src_ptr;
+	const void *col_gl_ptr = col_src_ptr;
+	const void *uv_gl_ptr = uv_src_ptr;
+
+	if (use_vbo) {
+		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
+		if (total_size > data.polygon_buffer_size) {
+			// Orphan the buffer and upload new data
+			data.polygon_buffer_size = next_power_of_2(total_size);
+		}
+
+		uint32_t offset = 0;
+		bool upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, vertex_size, vtx_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
+		vtx_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
+		offset += vertex_size;
+
+		if (upload_ok && p_colors) {
+			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, color_size, col_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+			col_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
+			offset += color_size;
+		}
+
+		if (upload_ok && p_uvs) {
+			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uv_size, uv_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+			uv_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
+		}
+
+		if (unlikely(!upload_ok)) {
+			use_vbo = false;
 		}
 	}
 
@@ -4710,127 +4536,104 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 		}
+		vtx_gl_ptr = vtx_src_ptr;
+		col_gl_ptr = col_src_ptr;
+		uv_gl_ptr = uv_src_ptr;
+	}
 
-#ifdef REAL_T_IS_DOUBLE
-		// Convert vertices to float array
-		float *vtx_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
-		for (int i = 0; i < p_points; i++) {
-			vtx_f[i * 2 + 0] = static_cast<float>(p_vertices[i].x);
-			vtx_f[i * 2 + 1] = static_cast<float>(p_vertices[i].y);
-		}
-		const float* vert_ptr = vtx_f;
-		glVertexPointer(2, GL_FLOAT, 0, vtx_f);
-#else
-		const Vector2 *vert_ptr = p_vertices;
-		glVertexPointer(2, GL_FLOAT, 0, vert_ptr);
-#endif
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glVertexPointer(2, coord_type, 0, vtx_gl_ptr);
 
-		glEnableClientState(GL_VERTEX_ARRAY);
+	const GLint max_units = GLES1_CONFIG->max_texture_units;
+	if (state.using_light) {
+		const void *dir_ptr = p_uvs ? uv_gl_ptr : vtx_gl_ptr;
+		if (state.normal_used && max_units >= 4) {
+			if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
 
-		// UV temporary
-#ifdef REAL_T_IS_DOUBLE
-		float *uv_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
-		for (int i = 0; i < p_points; i++) {
-			uv_f[i * 2 + 0] = static_cast<float>(p_uvs[i].x);
-			uv_f[i * 2 + 1] = static_cast<float>(p_uvs[i].y);
-		}
-		const float* uv_ptr = uv_f;
-#else
-		const Vector2 *uv_ptr = p_uvs;
-#endif
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
 
-		if (state.using_light) {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			if (state.normal_used && max_units >= 4) {
-				if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : vert_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : vert_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : vert_ptr);
-				} else {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, vert_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : vert_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, vert_ptr);
-				}
+				glClientActiveTexture(GL_TEXTURE0 + 3);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
 			} else {
-				if (max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-				if (max_units >= 4) {
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
 
-				if (max_units >= 2) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, vert_ptr);
-				}
-				if (state.using_shadow && max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, vert_ptr);
-				}
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
+
+				glClientActiveTexture(GL_TEXTURE0 + 3);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
 			}
-			
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-			glClientActiveTexture(GL_TEXTURE0 + 1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, vert_ptr);
-			for (int i = 2; i < GLES1_CONFIG->max_texture_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
+		} else {
+			if (max_units >= 3) {
+				glClientActiveTexture(GL_TEXTURE0 + 2);
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 			}
+			if (max_units >= 4) {
+				glClientActiveTexture(GL_TEXTURE0 + 3);
+				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			}
+
+			if (max_units >= 2) {
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
+			}
+			if (state.using_shadow && max_units >= 3) {
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
+			}
+		}
+		if (max_units > 1) {
 			glClientActiveTexture(GL_TEXTURE0);
-		} else {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			for (int i = 1; i < max_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
 		}
-
-		if (p_colors) {
-			glEnableClientState(GL_COLOR_ARRAY);
-			glColorPointer(4, GL_FLOAT, 0, p_colors);
-		} else {
-			glDisableClientState(GL_COLOR_ARRAY);
-			Color c = state.uniforms.final_modulate;
-			glColor4f(c.r, c.g, c.b, c.a);
-		}
-
-		if (p_uvs) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr);
-			glEnable(GL_TEXTURE_2D);
-		} else {
+	} else if (state.using_canvas_group && max_units >= 2) {
+		glClientActiveTexture(GL_TEXTURE0 + 1);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
+		for (int i = 2; i < max_units; i++) {
+			glClientActiveTexture(GL_TEXTURE0 + i);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			glDisable(GL_TEXTURE_2D);
+		}
+		glClientActiveTexture(GL_TEXTURE0);
+	} else {
+		for (int i = 1; i < max_units; i++) {
+			glClientActiveTexture(GL_TEXTURE0 + i);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		if (max_units > 1) {
+			glClientActiveTexture(GL_TEXTURE0);
 		}
 	}
+
+	if (p_colors) {
+		glEnableClientState(GL_COLOR_ARRAY);
+		glColorPointer(4, color_type, 0, col_gl_ptr);
+	} else {
+		glDisableClientState(GL_COLOR_ARRAY);
+		Color c = state.uniforms.final_modulate;
+		GLES1::Router::color4(c.r, c.g, c.b, c.a);
+	}
+
+	if (p_uvs) {
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, coord_type, 0, uv_gl_ptr);
+		glEnable(GL_TEXTURE_2D);
+	} else {
+		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		glDisable(GL_TEXTURE_2D);
+	}
+	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_draw_gui_primitive: pointers bound");
 
 	// For Gizmos, we often draw Lines, Triangles, or Points depending on p_points
 	GLenum draw_mode = GL_INVALID_ENUM;
@@ -4935,29 +4738,40 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 	state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
 	glEnable(GL_TEXTURE_2D);
 
-	uint32_t points_count = pd.points.size();
-	uint32_t points_size = points_count * 2 * sizeof(float);
-	uint32_t uvs_size = pd.uvs.size() * 2 * sizeof(float);
+	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+	const GLenum color_type = is_cl ? GL_UNSIGNED_BYTE : GL_FLOAT;
+
+	const uint32_t points_count = pd.points.size();
+	const uint32_t points_size = points_count * 2 * sizeof(float);
+	const uint32_t uvs_size = pd.uvs.size() * 2 * sizeof(float);
 
 	// Only allocate VBO space for colors if there is actually one color per vertex
-	bool use_vertex_colors = pd.colors.size() > 1;
-	uint32_t colors_size = use_vertex_colors ? (points_count * sizeof(Color)) : 0;
-	uint32_t bones_size = pd.bones.size() * sizeof(float);
-	uint32_t weights_size = pd.weights.size() * sizeof(float);
+	const bool use_vertex_colors = pd.colors.size() > 1;
+	const uint32_t colors_size = use_vertex_colors ? (is_cl ? (points_count * 4) : (points_count * sizeof(Color))) : 0;
+	const uint32_t bones_size = pd.bones.size() * sizeof(float);
+	const uint32_t weights_size = pd.weights.size() * sizeof(float);
 
-	bool use_vbo = data.polygon_buffer != 0 && data.polygon_index_buffer != 0;
+	LocalVector<GLES1::GLfixed_t> pts_x;
+	LocalVector<GLES1::GLfixed_t> uv_x;
+	LocalVector<Color> precalced_colors_vec;
+	LocalVector<uint8_t> col_u8;
 
-	if (use_vbo) {
-		// Setup vertex attributes
-		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
+	const void *pts_src_ptr = pd.points.ptr();
+	const void *uv_src_ptr = (uvs_size > 0) ? pd.uvs.ptr() : nullptr;
+	const void *col_src_ptr = nullptr;
 
-		// Orphan the buffer and upload new data
-		uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
-		if (total_size > data.polygon_buffer_size) {
-			data.polygon_buffer_size = next_power_of_2(total_size);
+	if (is_cl) {
+		pts_x.resize(points_count * 2);
+		_convert_vec2_to_fixed(pd.points.ptr(), pts_x.ptr(), points_count);
+		pts_src_ptr = pts_x.ptr();
+
+		if (uvs_size > 0) {
+			uv_x.resize(pd.uvs.size() * 2);
+			_convert_vec2_to_fixed(pd.uvs.ptr(), uv_x.ptr(), pd.uvs.size());
+			uv_src_ptr = uv_x.ptr();
 		}
-		uint32_t offset = 0;
-
+	} else {
 		// Points
 #ifdef REAL_T_IS_DOUBLE
 		float *pts_f = SAFE_ALLOCA_ARRAY(float, points_count * 2);
@@ -4965,313 +4779,184 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 			pts_f[i * 2 + 0] = static_cast<float>(pd.points[i].x);
 			pts_f[i * 2 + 1] = static_cast<float>(pd.points[i].y);
 		}
-		bool upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, points_size, pts_f, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-#else
-		bool upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, points_size, pd.points.ptr(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-#endif
-		if (unlikely(!upload_success)) {
-			use_vbo = false;
-		}
+		pts_src_ptr = pts_f;
 
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glVertexPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-
-		uint32_t uv_start_offset = offset + points_size + colors_size;
-
-		if (state.using_light) {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			if (state.normal_used && max_units >= 4) {
-				if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uvs_size > 0 ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uvs_size > 0 ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uvs_size > 0 ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-				} else {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uvs_size > 0 ? (const void *)(uintptr_t)uv_start_offset : (const void *)(uintptr_t)offset);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-				}
-			} else {
-				if (max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-				if (max_units >= 4) {
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-
-				if (max_units >= 2) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-				}
-				if (state.using_shadow && max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-				}
-			}
-			
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-			// Feed local polygon vertex positions into TU1 so the texture matrix
-			// maps them to [0, 1] screen UVs when sampling the backbuffer texture.
-			glClientActiveTexture(GL_TEXTURE0 + 1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-			for (int i = 2; i < GLES1_CONFIG->max_texture_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			glClientActiveTexture(GL_TEXTURE0);
-		} else {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			for (int i = 1; i < max_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		}
-
-		offset += points_size;
-
-		// UVs
-		if (use_vbo) {
-			if (uvs_size > 0) {
-#ifdef REAL_T_IS_DOUBLE
-				float *uv_f = SAFE_ALLOCA_ARRAY(float, pd.uvs.size() * 2);
-				for (int i = 0; i < pd.uvs.size(); i++) {
-					uv_f[i * 2 + 0] = static_cast<float>(pd.uvs[i].x);
-					uv_f[i * 2 + 1] = static_cast<float>(pd.uvs[i].y);
-				}
-				upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uvs_size, uv_f, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-#else
-				upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uvs_size, pd.uvs.ptr(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-#endif
-				if (unlikely(!upload_success)) {
-					use_vbo = false;
-				} else {
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-					offset += uvs_size;
-				}
-			} else {
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-		}
-
-		// Colors
-		if (use_vbo) {
-			if (pd.colors.size() == 1) {
-				// Flat colored polygon (e.g., editor backgrounds)
-				glDisableClientState(GL_COLOR_ARRAY);
-				Color combined_color = pd.colors[0] * state.uniforms.final_modulate;
-				glColor4f(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
-			} else if (use_vertex_colors) {
-				// Vertex colored polygon
-				Color *precalced_colors = SAFE_ALLOCA_ARRAY(Color, points_count);
-
-				if (likely(precalced_colors)) {
-					int num_colors_specified = MIN((int)pd.colors.size(), (int)points_count);
-					Color vcol = pd.colors[0] * state.uniforms.final_modulate;
-
-					for (int n = 0; n < num_colors_specified; n++) {
-						precalced_colors[n] = pd.colors[n] * state.uniforms.final_modulate;
-					}
-					// Pad the missing vertices
-					for (int n = num_colors_specified; n < (int)points_count; n++) {
-						precalced_colors[n] = vcol;
-					}
-
-					upload_success = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, colors_size, precalced_colors, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-					if (unlikely(!upload_success)) {
-						use_vbo = false;
-					} else {
-						glEnableClientState(GL_COLOR_ARRAY);
-						glColorPointer(4, GL_FLOAT, 0, (const void *)(uintptr_t)offset);
-					}
-				}
-			} else {
-				// Default modulate color
-				glDisableClientState(GL_COLOR_ARRAY);
-				Color c = state.uniforms.final_modulate;
-				glColor4f(c.r, c.g, c.b, c.a);
-			}
-		}
-		if (use_vbo) {
-			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: color subdata and pointers");
-		}
-	}
-
-	if (!use_vbo) { // non-VBO
-		
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-
-#ifdef REAL_T_IS_DOUBLE
-		float *pts_f = nullptr;
-		const float *pts_ptr = nullptr;
-		if (points_size > 0) {
-			pts_f = SAFE_ALLOCA_ARRAY(float, points_count * 2);
-			for (uint32_t i = 0; i < points_count; i++) {
-				pts_f[i * 2 + 0] = static_cast<float>(pd.points[i].x);
-				pts_f[i * 2 + 1] = static_cast<float>(pd.points[i].y);
-			}
-			pts_ptr = pts_f;
-		}
-#else
-		const Point2 *pts_ptr = pd.points.ptr();
-#endif
-
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glVertexPointer(2, GL_FLOAT, 0, pts_ptr);
-
-#ifdef REAL_T_IS_DOUBLE
-		float* uv_f = nullptr;
-		const float *uv_ptr = nullptr;
 		if (uvs_size > 0) {
-			uv_f = SAFE_ALLOCA_ARRAY(float, pd.uvs.size() * 2);
-			for (int i = 0; i < pd.uvs.size(); i++) {
+			float *uv_f = SAFE_ALLOCA_ARRAY(float, pd.uvs.size() * 2);
+			for (uint32_t i = 0; i < pd.uvs.size(); i++) {
 				uv_f[i * 2 + 0] = static_cast<float>(pd.uvs[i].x);
 				uv_f[i * 2 + 1] = static_cast<float>(pd.uvs[i].y);
 			}
-			uv_ptr = uv_f;
+			uv_src_ptr = uv_f;
 		}
-#else
-		const Point2 *uv_ptr = pd.uvs.ptr();
 #endif
+	}
 
-		if (state.using_light) {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			if (state.normal_used && max_units >= 4) {
-				if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : pts_ptr);
+	if (use_vertex_colors) {
+		// Vertex colored polygon
+		precalced_colors_vec.resize(points_count);
+		Color *precalced_colors = precalced_colors_vec.ptr();
+		const int num_colors_specified = MIN((int)pd.colors.size(), (int)points_count);
+		const Color vcol = pd.colors[0] * state.uniforms.final_modulate;
 
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : pts_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : pts_ptr);
-				} else {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, pts_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr ? uv_ptr : pts_ptr);
-
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, pts_ptr);
-				}
-			} else {
-				if (max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-				if (max_units >= 4) {
-					glClientActiveTexture(GL_TEXTURE0 + 3);
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-
-				if (max_units >= 2) {
-					glClientActiveTexture(GL_TEXTURE0 + 1);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, pts_ptr);
-				}
-				if (state.using_shadow && max_units >= 3) {
-					glClientActiveTexture(GL_TEXTURE0 + 2);
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-					glTexCoordPointer(2, GL_FLOAT, 0, pts_ptr);
-				}
-			}
-			
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-		} else if (state.using_canvas_group && GLES1_CONFIG->max_texture_units >= 2) {
-			glClientActiveTexture(GL_TEXTURE0 + 1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, pts_ptr);
-			for (int i = 2; i < GLES1_CONFIG->max_texture_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			glClientActiveTexture(GL_TEXTURE0);
-		} else {
-			GLint max_units = GLES1_CONFIG->max_texture_units;
-			for (int i = 1; i < max_units; i++) {
-				glClientActiveTexture(GL_TEXTURE0 + i);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
+		for (int n = 0; n < num_colors_specified; n++) {
+			precalced_colors[n] = pd.colors[n] * state.uniforms.final_modulate;
+		}
+		// Pad the missing vertices
+		for (int n = num_colors_specified; n < (int)points_count; n++) {
+			precalced_colors[n] = vcol;
 		}
 
-		if (uvs_size > 0) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, GL_FLOAT, 0, uv_ptr);
+		if (is_cl) {
+			col_u8.resize(points_count * 4);
+			_convert_colors_to_rgba8(precalced_colors, col_u8.ptr(), points_count);
+			col_src_ptr = col_u8.ptr();
 		} else {
+			col_src_ptr = precalced_colors;
+		}
+	}
+
+	bool use_vbo = (data.polygon_buffer != 0 && data.polygon_index_buffer != 0);
+	const void *pts_gl_ptr = pts_src_ptr;
+	const void *uv_gl_ptr = uv_src_ptr;
+	const void *col_gl_ptr = col_src_ptr;
+
+	if (use_vbo) {
+		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
+
+		const uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
+		if (total_size > data.polygon_buffer_size) {
+			data.polygon_buffer_size = next_power_of_2(total_size);
+		}
+
+		uint32_t offset = 0;
+		bool upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, points_size, pts_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
+		pts_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
+		offset += points_size;
+
+		if (upload_ok && uvs_size > 0) {
+			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uvs_size, uv_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+			uv_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
+			offset += uvs_size;
+		}
+
+		if (upload_ok && use_vertex_colors && col_src_ptr) {
+			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, colors_size, col_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+			col_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
+		}
+
+		if (unlikely(!upload_ok)) {
+			use_vbo = false;
+		}
+	}
+
+	if (!use_vbo) {
+		if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+		}
+		pts_gl_ptr = pts_src_ptr;
+		uv_gl_ptr = uv_src_ptr;
+		col_gl_ptr = col_src_ptr;
+	}
+
+	glEnableClientState(GL_VERTEX_ARRAY);
+	glVertexPointer(2, coord_type, 0, pts_gl_ptr);
+
+	const GLint max_units = GLES1_CONFIG->max_texture_units;
+	if (state.using_light) {
+		const void *dir_ptr = (uvs_size > 0) ? uv_gl_ptr : pts_gl_ptr;
+		if (state.normal_used && max_units >= 4) {
+			if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
+
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
+
+				glClientActiveTexture(GL_TEXTURE0 + 3);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
+			} else {
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
+
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, dir_ptr);
+
+				glClientActiveTexture(GL_TEXTURE0 + 3);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
+			}
+		} else {
+			if (max_units >= 3) {
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			}
+			if (max_units >= 4) {
+				glClientActiveTexture(GL_TEXTURE0 + 3);
+				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			}
+
+			if (max_units >= 2) {
+				glClientActiveTexture(GL_TEXTURE0 + 1);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
+			}
+			if (state.using_shadow && max_units >= 3) {
+				glClientActiveTexture(GL_TEXTURE0 + 2);
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
+			}
+		}
+		if (max_units > 1) {
+			glClientActiveTexture(GL_TEXTURE0);
+		}
+	} else if (state.using_canvas_group && max_units >= 2) {
+		glClientActiveTexture(GL_TEXTURE0 + 1);
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
+		for (int i = 2; i < max_units; i++) {
+			glClientActiveTexture(GL_TEXTURE0 + i);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
-
-		if (pd.colors.size() == 1) {
-			glDisableClientState(GL_COLOR_ARRAY);
-			Color combined_color = pd.colors[0] * state.uniforms.final_modulate;
-			glColor4f(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
-		} else if (use_vertex_colors) {
-			Color *precalced_colors = SAFE_ALLOCA_ARRAY(Color, points_count);
-
-			if (likely(precalced_colors)) {
-				int num_colors_specified = MIN((int)pd.colors.size(), (int)points_count);
-				Color vcol = pd.colors[0] * state.uniforms.final_modulate;
-
-				for (int n = 0; n < num_colors_specified; n++) {
-					precalced_colors[n] = pd.colors[n] * state.uniforms.final_modulate;
-				}
-				for (int n = num_colors_specified; n < (int)points_count; n++) {
-					precalced_colors[n] = vcol;
-				}
-
-				glEnableClientState(GL_COLOR_ARRAY);
-				glColorPointer(4, GL_FLOAT, 0, precalced_colors);
-			}
-		} else {
-			glDisableClientState(GL_COLOR_ARRAY);
-			Color c = state.uniforms.final_modulate;
-			glColor4f(c.r, c.g, c.b, c.a);
+		glClientActiveTexture(GL_TEXTURE0);
+	} else {
+		for (int i = 1; i < max_units; i++) {
+			glClientActiveTexture(GL_TEXTURE0 + i);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
-		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: color subdata and pointers");
+		if (max_units > 1) {
+			glClientActiveTexture(GL_TEXTURE0);
+		}
 	}
+
+	if (uvs_size > 0) {
+		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		glTexCoordPointer(2, coord_type, 0, uv_gl_ptr);
+	} else {
+		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+	}
+
+	if (pd.colors.size() == 1) {
+		// Flat colored polygon (e.g., editor backgrounds)
+		glDisableClientState(GL_COLOR_ARRAY);
+		const Color combined_color = pd.colors[0] * state.uniforms.final_modulate;
+		GLES1::Router::color4(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
+	} else if (use_vertex_colors && col_gl_ptr) {
+		// Vertex colored polygon
+		glEnableClientState(GL_COLOR_ARRAY);
+		glColorPointer(4, color_type, 0, col_gl_ptr);
+	} else {
+		// Default modulate color
+		glDisableClientState(GL_COLOR_ARRAY);
+		const Color c = state.uniforms.final_modulate;
+		GLES1::Router::color4(c.r, c.g, c.b, c.a);
+	}
+	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: pointers bound");
 
 	// Map primitive type
 	GLenum gl_primitive = _gl_get_primitive_type(p_poly->primitive);

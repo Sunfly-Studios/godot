@@ -232,9 +232,15 @@ void *_egl_load_function_wrapper_gles1(const char *p_name) {
 #ifdef ANDROID_ENABLED
 	if (!ptr) {
 		// Fallback for core functions on old Android versions
-		static void *gles_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
-		if (gles_dll) {
-			ptr = dlsym(gles_dll, p_name);
+		static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
+		if (gles_cm_dll) {
+			ptr = dlsym(gles_cm_dll, p_name);
+		}
+		if (!ptr) {
+			static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
+			if (gles_cl_dll) {
+				ptr = dlsym(gles_cl_dll, p_name);
+			}
 		}
 	}
 #endif
@@ -383,14 +389,16 @@ RasterizerGLES1::RasterizerGLES1() {
 	}
 
 	// OpenGL needs to be initialized before initializing the Rasterizers
+	polyfill = memnew(GLES1::Polyfill);
+	ERR_FAIL_NULL(polyfill);
+
 	config = memnew(GLES1::Config);
 	ERR_FAIL_NULL(config);
 
+	GLES1::Router::initialize();
+
 	utilities = memnew(GLES1::Utilities);
 	ERR_FAIL_NULL(utilities);
-
-	polyfill = memnew(GLES1::Polyfill);
-	ERR_FAIL_NULL(polyfill);
 
 	texture_storage = memnew(GLES1::TextureStorage);
 	ERR_FAIL_NULL(texture_storage);
@@ -455,56 +463,68 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 	}
 
 	// State capture
-	GLboolean prev_blend = glIsEnabled(GL_BLEND);
-	GLboolean prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
-	GLboolean prev_cull_face = glIsEnabled(GL_CULL_FACE);
-	GLboolean prev_scissor_test = glIsEnabled(GL_SCISSOR_TEST);
+	const bool can_query = GLES1_CONFIG->support_state_queries;
+	GLint num_tex_units = CLAMP(GLES1_CONFIG->max_texture_units, 1, 32);
 
-	GLboolean prev_depth_mask = 0;
-	glGetBooleanv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
-
+	GLboolean prev_blend = GL_FALSE;
+	GLboolean prev_depth_test = GL_FALSE;
+	GLboolean prev_cull_face = GL_FALSE;
+	GLboolean prev_scissor_test = GL_FALSE;
+	GLboolean prev_depth_mask = GL_TRUE;
 	GLint prev_viewport[4] = {};
-	glGetIntegerv(GL_VIEWPORT, prev_viewport);
-
-	GLfloat prev_clear_color[4] = {};
-	glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear_color);
-
-	GLboolean prev_color_array = 0;
-	GLboolean prev_normal_array = 0;
-	GLboolean prev_vertex_array = 0;
-	glGetBooleanv(GL_COLOR_ARRAY, &prev_color_array);
-	glGetBooleanv(GL_NORMAL_ARRAY, &prev_normal_array);
-	glGetBooleanv(GL_VERTEX_ARRAY, &prev_vertex_array);
-
-	GLint prev_active_tex = 0;
-	glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
-
-	GLint prev_client_active_tex = 0;
-	glGetIntegerv(GL_CLIENT_ACTIVE_TEXTURE, &prev_client_active_tex);
-
-	ERR_FAIL_NULL(config);
-	GLint num_tex_units = CLAMP(config->max_texture_units, 1, 32);
-
+	GLfloat prev_clear_color[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	GLboolean prev_color_array = GL_FALSE;
+	GLboolean prev_normal_array = GL_FALSE;
+	GLboolean prev_vertex_array = GL_FALSE;
+	GLint prev_active_tex = GL_TEXTURE0;
+	GLint prev_client_active_tex = GL_TEXTURE0;
 	GLboolean prev_tex_2d_units[32] = { 0 };
 	GLboolean prev_tex_coord_array_units[32] = { 0 };
 	GLint prev_bound_tex_units[32] = { 0 };
+	GLint prev_array_buffer = 0;
+	GLint prev_element_buffer = 0;
 
-	for (int i = 0; i < num_tex_units; i++) {
-		glActiveTexture(GL_TEXTURE0 + i);
-		prev_tex_2d_units[i] = glIsEnabled(GL_TEXTURE_2D);
-		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bound_tex_units[i]);
+	if (can_query) {
+		prev_blend = glIsEnabled(GL_BLEND);
+		prev_depth_test = glIsEnabled(GL_DEPTH_TEST);
+		prev_cull_face = glIsEnabled(GL_CULL_FACE);
+		prev_scissor_test = glIsEnabled(GL_SCISSOR_TEST);
+		glGetBooleanv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
+		glGetIntegerv(GL_VIEWPORT, prev_viewport);
+		if (!GLES1_CONFIG->is_common_lite) {
+			glGetFloatv(GL_COLOR_CLEAR_VALUE, prev_clear_color);
+		}
+		glGetBooleanv(GL_COLOR_ARRAY, &prev_color_array);
+		glGetBooleanv(GL_NORMAL_ARRAY, &prev_normal_array);
+		glGetBooleanv(GL_VERTEX_ARRAY, &prev_vertex_array);
+		if (num_tex_units > 1) {
+			glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+			glGetIntegerv(GL_CLIENT_ACTIVE_TEXTURE, &prev_client_active_tex);
+		}
 
-		glClientActiveTexture(GL_TEXTURE0 + i);
-		glGetBooleanv(GL_TEXTURE_COORD_ARRAY, &prev_tex_coord_array_units[i]);
-	}
+		for (int i = 0; i < num_tex_units; i++) {
+			if (num_tex_units > 1) {
+				glActiveTexture(GL_TEXTURE0 + i);
+			}
+			prev_tex_2d_units[i] = glIsEnabled(GL_TEXTURE_2D);
+			glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bound_tex_units[i]);
 
-	glActiveTexture(GL_TEXTURE0);
-	glClientActiveTexture(GL_TEXTURE0);
+			if (num_tex_units > 1) {
+				glClientActiveTexture(GL_TEXTURE0 + i);
+			}
+			glGetBooleanv(GL_TEXTURE_COORD_ARRAY, &prev_tex_coord_array_units[i]);
+		}
 
-	GLint prev_array_buffer = 0, prev_element_buffer = 0;
-	if (GLES1_CONFIG->support_vbo) {
-		glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
-		glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prev_element_buffer);
+		if (num_tex_units > 1) {
+			glActiveTexture(GL_TEXTURE0);
+			glClientActiveTexture(GL_TEXTURE0);
+		}
+
+		if (GLES1_CONFIG->support_vbo) {
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+			glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prev_element_buffer);
+		}
+		GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: state capture");
 	}
 	GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: state capture");
 
@@ -539,7 +559,7 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 
 		glDepthMask(prev_depth_mask);
 		glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
-		glClearColor(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
+		GLES1::Router::clear_color(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
 
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ARRAY_BUFFER, prev_array_buffer);
@@ -593,9 +613,9 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 				// Respect the FBO's transparency when clearing the OS window
 				if (rt->is_transparent) {
-					glClearColor(0.0, 0.0, 0.0, 0.0);
+					GLES1::Router::clear_color(0.0, 0.0, 0.0, 0.0);
 				} else {
-					glClearColor(0.0, 0.0, 0.0, 1.0);
+					GLES1::Router::clear_color(0.0, 0.0, 0.0, 1.0);
 				}
 				glClear(GL_COLOR_BUFFER_BIT);
 				GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: first pass clear");
@@ -629,10 +649,10 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 		glBindTexture(GL_TEXTURE_2D, rt->color);
 
 		// Make sure we don't blur the image when the RT is smaller than the screen
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: texture setup");
 
 		// Unbind VBOs so glVertexPointer reads from our local CPU array
@@ -645,12 +665,12 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 		glDisable(GL_FOG);
 		glDisable(GL_ALPHA_TEST);
 		glDisable(GL_COLOR_MATERIAL);
-		glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
 		glClientActiveTexture(GL_TEXTURE0);
 		glDisableClientState(GL_NORMAL_ARRAY);
 		glDisableClientState(GL_COLOR_ARRAY);
-		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 		GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: VBO unbind and color reset");
 
 		// Eradicate secondary texture unit state leaks
@@ -723,8 +743,31 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 		glEnableClientState(GL_VERTEX_ARRAY);
 		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 
-		glVertexPointer(2, GL_FLOAT, 0, vertices);
-		glTexCoordPointer(2, GL_FLOAT, 0, flip_y ? uvs_flipped : uvs_normal);
+		if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+			static constexpr GLES1::GLfixed_t uvs_flipped_x[8] = {
+				0, 0,
+				0, 65536,
+				65536, 0,
+				65536, 65536
+			};
+			static constexpr GLES1::GLfixed_t uvs_normal_x[8] = {
+				0, 65536,
+				0, 0,
+				65536, 65536,
+				65536, 0
+			};
+			static constexpr GLES1::GLfixed_t vertices_x[8] = {
+				-65536, 65536,
+				-65536, -65536,
+				65536, 65536,
+				65536, -65536
+			};
+			glVertexPointer(2, GL_FIXED, 0, vertices_x);
+			glTexCoordPointer(2, GL_FIXED, 0, flip_y ? uvs_flipped_x : uvs_normal_x);
+		} else {
+			glVertexPointer(2, GL_FLOAT, 0, vertices);
+			glTexCoordPointer(2, GL_FLOAT, 0, flip_y ? uvs_flipped : uvs_normal);
+		}
 		GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: pointer setup");
 
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -739,72 +782,94 @@ void RasterizerGLES1::_blit_render_target_to_screen(RID p_render_target, Display
 	}
 
 	// State restore
-	if (prev_blend) {
-		glEnable(GL_BLEND);
-	} else {
-		glDisable(GL_BLEND);
-	}
-	if (prev_depth_test) {
-		glEnable(GL_DEPTH_TEST);
-	} else {
-		glDisable(GL_DEPTH_TEST);
-	}
-	if (prev_cull_face) {
-		glEnable(GL_CULL_FACE);
-	} else {
-		glDisable(GL_CULL_FACE);
-	}
-	if (prev_scissor_test) {
-		glEnable(GL_SCISSOR_TEST);
-	} else {
-		glDisable(GL_SCISSOR_TEST);
-	}
+	if (can_query) {
+		if (prev_blend) {
+			glEnable(GL_BLEND);
+		} else {
+			glDisable(GL_BLEND);
+		}
+		if (prev_depth_test) {
+			glEnable(GL_DEPTH_TEST);
+		} else {
+			glDisable(GL_DEPTH_TEST);
+		}
+		if (prev_cull_face) {
+			glEnable(GL_CULL_FACE);
+		} else {
+			glDisable(GL_CULL_FACE);
+		}
+		if (prev_scissor_test) {
+			glEnable(GL_SCISSOR_TEST);
+		} else {
+			glDisable(GL_SCISSOR_TEST);
+		}
 
-	// Restore global depth mask
-	glDepthMask(prev_depth_mask);
-	glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
-	glClearColor(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
+		// Restore global depth mask
+		glDepthMask(prev_depth_mask);
+		glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+		GLES1::Router::clear_color(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
 
-	if (GLES1_CONFIG->support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, prev_array_buffer);
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, prev_element_buffer);
-	}
+		if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ARRAY_BUFFER, prev_array_buffer);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, prev_element_buffer);
+		}
 
-	if (prev_color_array) {
-		glEnableClientState(GL_COLOR_ARRAY);
-	} else {
-		glDisableClientState(GL_COLOR_ARRAY);
-	}
-	if (prev_normal_array) {
-		glEnableClientState(GL_NORMAL_ARRAY);
-	} else {
-		glDisableClientState(GL_NORMAL_ARRAY);
-	}
-	if (prev_vertex_array) {
-		glEnableClientState(GL_VERTEX_ARRAY);
+		if (prev_color_array) {
+			glEnableClientState(GL_COLOR_ARRAY);
+		} else {
+			glDisableClientState(GL_COLOR_ARRAY);
+		}
+		if (prev_normal_array) {
+			glEnableClientState(GL_NORMAL_ARRAY);
+		} else {
+			glDisableClientState(GL_NORMAL_ARRAY);
+		}
+		if (prev_vertex_array) {
+			glEnableClientState(GL_VERTEX_ARRAY);
+		} else {
+			glDisableClientState(GL_VERTEX_ARRAY);
+		}
+
+		for (int i = 0; i < num_tex_units; i++) {
+			if (num_tex_units > 1) {
+				glActiveTexture(GL_TEXTURE0 + i);
+			}
+			glBindTexture(GL_TEXTURE_2D, prev_bound_tex_units[i]);
+			if (prev_tex_2d_units[i]) {
+				glEnable(GL_TEXTURE_2D);
+			} else {
+				glDisable(GL_TEXTURE_2D);
+			}
+
+			if (num_tex_units > 1) {
+				glClientActiveTexture(GL_TEXTURE0 + i);
+			}
+			if (prev_tex_coord_array_units[i]) {
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+			} else {
+				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			}
+		}
+
+		if (num_tex_units > 1) {
+			glActiveTexture(prev_active_tex);
+			glClientActiveTexture(prev_client_active_tex);
+		}
 	} else {
 		glDisableClientState(GL_VERTEX_ARRAY);
-	}
-
-	for (int i = 0; i < num_tex_units; i++) {
-		glActiveTexture(GL_TEXTURE0 + i);
-		glBindTexture(GL_TEXTURE_2D, prev_bound_tex_units[i]);
-		if (prev_tex_2d_units[i]) {
-			glEnable(GL_TEXTURE_2D);
-		} else {
-			glDisable(GL_TEXTURE_2D);
+		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glDisable(GL_TEXTURE_2D);
+		glDepthMask(GL_TRUE);
+		if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 		}
-
-		glClientActiveTexture(GL_TEXTURE0 + i);
-		if (prev_tex_coord_array_units[i]) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		} else {
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		if (num_tex_units > 1) {
+			glActiveTexture(GL_TEXTURE0);
+			glClientActiveTexture(GL_TEXTURE0);
 		}
 	}
-
-	glActiveTexture(prev_active_tex);
-	glClientActiveTexture(prev_client_active_tex);
 	GL_CHECK_ERROR("GLES1::RasterizerGLES1::_blit_render_target_to_screen: state restore");
 }
 
@@ -838,7 +903,7 @@ void RasterizerGLES1::set_boot_image(const Ref<Image> &p_image, const Color &p_c
 	}
 	glDepthMask(GL_FALSE);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	glClearColor(p_color.r, p_color.g, p_color.b, 1.0);
+	GLES1::Router::clear_color(p_color.r, p_color.g, p_color.b, 1.0);
 	glClear(GL_COLOR_BUFFER_BIT);
 	GL_CHECK_ERROR("GLES1::RasterizerGLES1::set_boot_image: viewport and clear");
 
@@ -895,7 +960,7 @@ void RasterizerGLES1::set_boot_image(const Ref<Image> &p_image, const Color &p_c
 
 	// Ensure the texture is multiplied by pure white,
 	// not whatever ghost color was left over
-	glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 
 	// Godot's logo has a transparent background.
 	glEnable(GL_BLEND);

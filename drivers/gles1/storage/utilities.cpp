@@ -544,6 +544,8 @@ String Utilities::get_video_adapter_api_version() const {
 	// Mobile and WebGL drivers prefix the version string.
 	if (full_version.begins_with("OpenGL ES-CM ")) {
 		api_prefix = "OpenGL ES-CM "; // CM = Common Profile
+	} else if (full_version.begins_with("OpenGL ES-CL ")) {
+		api_prefix = "OpenGL ES-CL "; // CL = Common-Lite Profile
 	} else if (full_version.begins_with("OpenGL ES ")) {
 		api_prefix = "OpenGL ES ";
 	} else if (full_version.begins_with("WebGL ")) {

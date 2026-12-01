@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  function_router_gles1.h                                               */
+/*  mobile_fixed_functions.h                                              */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,18 +28,43 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#ifndef FUNCTION_ROUTER_GLES1_H
-#define FUNCTION_ROUTER_GLES1_H
+#ifndef MOBILE_FIXED_FUNCTIONS_H
+#define MOBILE_FIXED_FUNCTIONS_H
 
-#include "platform_gl.h"
+#ifdef GLES1_ENABLED
 
-namespace GLES1 {
-class Router {
+#include "drivers/gles_common/common_math.h"
 
-public:
-	static void clear_depth(float p_depth);
-	static void clip_plane(GLenum plane_enum, const GLfloat *plane_eqs);
-};
+#ifdef ANDROID_ENABLED
+#include <dlfcn.h>
+
+// TODO (MBCX): To unify this loader once this is done
+static void *_gles1_resolve_symbol(const char *p_name) {
+	void *ptr = (void *)eglGetProcAddress(p_name);
+	if (!ptr) {
+		static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
+		if (gles_cm_dll) {
+			ptr = dlsym(gles_cm_dll, p_name);
+		}
+	}
+	if (!ptr) {
+		static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
+		if (gles_cl_dll) {
+			ptr = dlsym(gles_cl_dll, p_name);
+		}
+	}
+	return ptr;
 }
+#endif // ANDROID_ENABLED
 
-#endif // FUNCTION_ROUTER_GLES1_H
+#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
+static void GL_APIENTRY mobile_glMultiTexCoord4f(GLenum target, GLfloat s, GLfloat t, GLfloat r, GLfloat q) {
+	if (GLES1::Polyfill::multiTexCoord4x) {
+		GLES1::Polyfill::multiTexCoord4x(target, _gl_float_to_fixed16(s), _gl_float_to_fixed16(t), _gl_float_to_fixed16(r), _gl_float_to_fixed16(q));
+	}
+}
+#endif
+
+#endif // GLES1_ENABLED
+
+#endif // MOBILE_FIXED_FUNCTIONS_H

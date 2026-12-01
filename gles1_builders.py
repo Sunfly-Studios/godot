@@ -23,7 +23,7 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\t\tmatrix[i * 4 + j] = p.columns[i][j];\n"
         "\t\t\t\t\t}\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglLoadMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::load_matrix(matrix);\n"
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: projection_matrix\");"
     ),
@@ -43,7 +43,7 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglLoadMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::load_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: modelview_matrix\");"
     ),
     "extra_matrix": ( # Godot canvas applies extra_matrix after modelview
@@ -62,45 +62,45 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglMultMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::mult_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: extra_matrix\");"
     ),
     "modulate": (
         "Color c = p_value;\n"
-        "\t\t\t\tglColor4f(c.r, c.g, c.b, c.a);\n"
+        "\t\t\t\tGLES1::Router::color4(c.r, c.g, c.b, c.a);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: modulate\");"
     ),
     "final_modulate": (
         "Color c = p_value;\n"
-        "\t\t\t\tglColor4f(c.r, c.g, c.b, c.a);\n"
+        "\t\t\t\tGLES1::Router::color4(c.r, c.g, c.b, c.a);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: final_modulate\");"
     ),
     "color_in": (
         "Color c = p_value;\n"
-        "\t\t\t\tglColor4f(c.r, c.g, c.b, c.a);\n"
+        "\t\t\t\tGLES1::Router::color4(c.r, c.g, c.b, c.a);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: color_in\");"
     ),
     "point_size": (
-        "glPointSize((float)p_value);\n"
+        "GLES1::Router::point_size((float)p_value);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: point_size\");"
     ),
     "albedo": (
         "Color c = p_value;\n"
         "\t\t\t\tGLfloat mat_col[4] = { c.r, c.g, c.b, c.a };\n"
-        "\t\t\t\tglMaterialfv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, mat_col);\n"
-        "\t\t\t\tglColor4f(c.r, c.g, c.b, c.a);\n"
+        "\t\t\t\tGLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE, mat_col);\n"
+        "\t\t\t\tGLES1::Router::color4(c.r, c.g, c.b, c.a);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::albedo\");"
     ),
     "specular": (
         "GLfloat s = p_value;\n"
         "\t\t\t\tGLfloat mat_col[4] = { s, s, s, 1.0f };\n"
-        "\t\t\t\tglMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, mat_col);\n"
+        "\t\t\t\tGLES1::Router::materialv(GL_FRONT_AND_BACK, GL_SPECULAR, mat_col);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::specular\");"
     ),
     "emission": (
         "Color c = p_value;\n"
         "\t\t\t\tGLfloat mat_col[4] = { c.r, c.g, c.b, c.a };\n"
-        "\t\t\t\tglMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, mat_col);\n"
+        "\t\t\t\tGLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, mat_col);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::emission\");"
     ),
 
@@ -114,7 +114,7 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\t\tmatrix[i * 4 + j] = p.columns[i][j];\n"
         "\t\t\t\t\t}\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglLoadMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::load_matrix(matrix);\n"
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: projection\");"
     ),
@@ -134,7 +134,8 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglLoadMatrixf(matrix);\n"
+        "\t\t\t\tmemcpy(_cached_modelview, matrix, sizeof(matrix));\n"
+        "\t\t\t\tGLES1::Router::load_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: modelview1\");"
     ),
     "modelview2": (
@@ -153,21 +154,33 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglMultMatrixf(matrix);\n"
+        "\t\t\t\tGLfloat combined[16]={};\n"
+        "\t\t\t\tfor (int c = 0; c < 4; c++) {\n"
+        "\t\t\t\t\tfor (int r = 0; r < 4; r++) {\n"
+        "\t\t\t\t\t\tcombined[c * 4 + r] = _cached_modelview[0 * 4 + r] * matrix[c * 4 + 0] + _cached_modelview[1 * 4 + r] * matrix[c * 4 + 1] + _cached_modelview[2 * 4 + r] * matrix[c * 4 + 2] + _cached_modelview[3 * 4 + r] * matrix[c * 4 + 3];\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\tmemcpy(_cached_modelview, combined, sizeof(combined));\n"
+        "\t\t\t\tGLES1::Router::mult_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: modelview2\");"
     ),
     "direction": (
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
         "\t\t\t\tVector2 dir = p_value;\n"
         "\t\t\t\tGLfloat mat[16]={};\n"
-        "\t\t\t\tglGetFloatv(GL_MODELVIEW_MATRIX, mat);\n"
+        "\t\t\t\tif (GLES1_CONFIG->support_state_queries && !GLES1_CONFIG->is_common_lite) {\n"
+        "\t\t\t\t\tglGetFloatv(GL_MODELVIEW_MATRIX, mat);\n"
+        "\t\t\t\t} else {\n"
+        "\t\t\t\t\tmemcpy(mat, _cached_modelview, sizeof(mat));\n"
+        "\t\t\t\t}\n"
         "\t\t\t\tmat[2]  = dir.x * mat[0]  + dir.y * mat[1];\n"
         "\t\t\t\tmat[6]  = dir.x * mat[4]  + dir.y * mat[5];\n"
         "\t\t\t\tmat[10] = 0.0f;\n"
         "\t\t\t\tmat[14] = dir.x * mat[12] + dir.y * mat[13];\n"
         "\t\t\t\tmat[8]  = dir.x;\n"
         "\t\t\t\tmat[9]  = dir.y;\n"
-        "\t\t\t\tglLoadMatrixf(mat);\n"
+        "\t\t\t\tmemcpy(_cached_modelview, mat, sizeof(mat));\n"
+        "\t\t\t\tGLES1::Router::load_matrix(mat);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: direction\");"
     ),
 
@@ -179,16 +192,16 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
         "\t\t\t\tglLoadIdentity();\n"
         "\t\t\t\t// copy_section is x,y,w,h in 0-1. Map -1..1 NDC to this rect.\n"
-        "\t\t\t\tglTranslatef(-1.0f + (cs.x * 2.0f) + cs.z, -1.0f + (cs.y * 2.0f) + cs.w, 0.0f);\n"
-        "\t\t\t\tglScalef(cs.z, cs.w, 1.0f);\n"
+        "\t\t\t\tGLES1::Router::translate(-1.0f + (cs.x * 2.0f) + cs.z, -1.0f + (cs.y * 2.0f) + cs.w, 0.0f);\n"
+        "\t\t\t\tGLES1::Router::scale(cs.z, cs.w, 1.0f);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: copy_section\");"
     ),
     "source_section": (
         "Vector4 ss = p_value;\n"
         "\t\t\t\tglMatrixMode(GL_TEXTURE);\n"
         "\t\t\t\tglLoadIdentity();\n"
-        "\t\t\t\tglTranslatef(ss.x, ss.y, 0.0f);\n"
-        "\t\t\t\tglScalef(ss.z, ss.w, 1.0f);\n"
+        "\t\t\t\tGLES1::Router::translate(ss.x, ss.y, 0.0f);\n"
+        "\t\t\t\tGLES1::Router::scale(ss.z, ss.w, 1.0f);\n"
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: source_section\");"
     ),
@@ -197,12 +210,12 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\tif (p_value.get_type() == Variant::RECT2) { dr = p_value; }\n"
         "\t\t\t\telse { Color c = p_value; dr = Rect2(c.r, c.g, c.b, c.a); }\n"
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
-        "\t\t\t\tglTranslatef(dr.position.x, dr.position.y, 0.0f);\n"
-        "\t\t\t\tglScalef(Math::abs(dr.size.x), Math::abs(dr.size.y), 1.0f);\n"
+        "\t\t\t\tGLES1::Router::translate(dr.position.x, dr.position.y, 0.0f);\n"
+        "\t\t\t\tGLES1::Router::scale(Math::abs(dr.size.x), Math::abs(dr.size.y), 1.0f);\n"
         "\t\t\t\tif (dr.size.x < 0) {\n"
         "\t\t\t\t\t// Emulate shader 'vertex.xy = vertex.yx' via local matrix swap\n"
         "\t\t\t\t\tGLfloat transpose[16] = {0,1,0,0, 1,0,0,0, 0,0,1,0, 0,0,0,1};\n"
-        "\t\t\t\t\tglMultMatrixf(transpose);\n"
+        "\t\t\t\t\tGLES1::Router::mult_matrix(transpose);\n"
         "\t\t\t\t}\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: dst_rect\");"
     ),
@@ -212,8 +225,8 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\telse { Color c = p_value; sr = Rect2(c.r, c.g, c.b, c.a); }\n"
         "\t\t\t\tglMatrixMode(GL_TEXTURE);\n"
         "\t\t\t\tglLoadIdentity();\n"
-        "\t\t\t\tglTranslatef(sr.position.x, sr.position.y, 0.0f);\n"
-        "\t\t\t\tglScalef(sr.size.x, sr.size.y, 1.0f);\n"
+        "\t\t\t\tGLES1::Router::translate(sr.position.x, sr.position.y, 0.0f);\n"
+        "\t\t\t\tGLES1::Router::scale(sr.size.x, sr.size.y, 1.0f);\n"
         "\t\t\t\tglMatrixMode(GL_MODELVIEW);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: src_rect\");"
     ),
@@ -227,7 +240,7 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\tmatrix[4]=tr.basis.rows[0][1]; matrix[5]=tr.basis.rows[1][1]; matrix[6]=tr.basis.rows[2][1]; matrix[7]=0;\n"
         "\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
-        "\t\t\t\tglLoadMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::load_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::view_matrix\");"
     ),
     "world_transform": (
@@ -238,7 +251,7 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\tmatrix[4]=tr.basis.rows[0][1]; matrix[5]=tr.basis.rows[1][1]; matrix[6]=tr.basis.rows[2][1]; matrix[7]=0;\n"
         "\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
-        "\t\t\t\tglMultMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::mult_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::world_transform\");"
     ),
 
@@ -251,12 +264,12 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\tmatrix[4]=tr.basis.rows[0][1]; matrix[5]=tr.basis.rows[1][1]; matrix[6]=tr.basis.rows[2][1]; matrix[7]=0;\n"
         "\t\t\t\tmatrix[8]=tr.basis.rows[0][2]; matrix[9]=tr.basis.rows[1][2]; matrix[10]=tr.basis.rows[2][2]; matrix[11]=0;\n"
         "\t\t\t\tmatrix[12]=tr.origin.x; matrix[13]=tr.origin.y; matrix[14]=tr.origin.z; matrix[15]=1;\n"
-        "\t\t\t\tglLoadMatrixf(matrix);\n"
+        "\t\t\t\tGLES1::Router::load_matrix(matrix);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::orientation\");"
     ),
     "clear_color": (
         "Color c = p_value;\n"
-        "\t\t\t\tglColor4f(c.r, c.g, c.b, c.a);\n"
+        "\t\t\t\tGLES1::Router::color4(c.r, c.g, c.b, c.a);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"ShaderGLES1::_apply_gles1_state: clear_color\");"
     ),
 
@@ -264,7 +277,7 @@ GL_1_5_MAPPINGS = {
     "ambient_light_color_energy": (
         "Color c = p_value;\n"
         "\t\t\t\tGLfloat ambient[4] = { c.r, c.g, c.b, c.a };\n"
-        "\t\t\t\tglLightModelfv(GL_LIGHT_MODEL_AMBIENT, ambient);\n"
+        "\t\t\t\tGLES1::Router::light_modelv(GL_LIGHT_MODEL_AMBIENT, ambient);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::glLightModelfv_ambient\");"
     ),
     "fog_enabled": (
@@ -277,22 +290,22 @@ GL_1_5_MAPPINGS = {
     ),
     "fog_mode": (
         "if ((int)p_value == 1) {\n"
-        "\t\t\t\t\tglFogf(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));\n"
+        "\t\t\t\t\tGLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));\n"
         "\t\t\t\t} else {\n"
-        "\t\t\t\t\tglFogf(GL_FOG_MODE, static_cast<GLfloat>(GL_EXP));\n"
+        "\t\t\t\t\tGLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_EXP));\n"
         "\t\t\t\t}\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::glFogf_mode\");"
     ),
     "fog_density": (
-        "glFogf(GL_FOG_DENSITY, (float)p_value);\n"
+        "GLES1::Router::fog(GL_FOG_DENSITY, (float)p_value);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::glFogf_density\");"
     ),
     "fog_depth_begin": (
-        "glFogf(GL_FOG_START, (float)p_value);\n"
+        "GLES1::Router::fog(GL_FOG_START, (float)p_value);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::glFogf_start\");"
     ),
     "fog_depth_end": (
-        "glFogf(GL_FOG_END, (float)p_value);\n"
+        "GLES1::Router::fog(GL_FOG_END, (float)p_value);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::glFogf_end\");"
     ),
     "fog_light_color": (
@@ -308,7 +321,7 @@ GL_1_5_MAPPINGS = {
         "\t\t\t\t\tfog_col[1] = color.y;\n"
         "\t\t\t\t\tfog_col[2] = color.z;\n"
         "\t\t\t\t}\n"
-        "\t\t\t\tglFogfv(GL_FOG_COLOR, fog_col);\n"
+        "\t\t\t\tGLES1::Router::fogv(GL_FOG_COLOR, fog_col);\n"
         "\t\t\t\tGL_CHECK_ERROR(\"GLES1::ShaderGLES1::_apply_gles1_state::glFogfv_color\");"
     ),
 }
@@ -664,10 +677,15 @@ def build_gles_header(
     )
     fd.write("\n\n")
     fd.write('#include "' + include + '"\n')
+    fd.write('#include "drivers/gles1/functions/function_router_gles1.h"\n') # for properly routing the functions
     fd.write('#include "drivers/gles_common/error_macros.h"' + '\n\n\n') # for error checking
     fd.write("class " + out_file_class + " : public Shader" + class_suffix + " {\n\n")
 
     fd.write("public:\n\n")
+
+    # Do these operations in a single cached variable via memcpy
+    # for performance.
+    fd.write("\tGLfloat _cached_modelview[16] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };")
 
     if header_data.uniforms:
         fd.write("\tenum Uniforms {\n")

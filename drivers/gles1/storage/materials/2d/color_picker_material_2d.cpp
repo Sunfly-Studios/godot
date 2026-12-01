@@ -38,6 +38,7 @@
 #include "color_picker_material_2d.h"
 
 #include "drivers/gles1/storage/config.h"
+#include "drivers/gles1/functions/function_router_gles1.h"
 #include "drivers/gles_common/error_macros.h"
 #include "drivers/gles_common/common_defines.h"
 
@@ -223,10 +224,10 @@ void ColorPickerMaterialProcessor::_generate_texture(ColorPickerMaterialState &r
 
 	// Apply.
 	if (is_new) {
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, ptr);
 		GL_CHECK_ERROR("GLES1::ColorPickerMaterialProcessor::_generate_texture: glTexImage2D");
 	} else {
@@ -265,16 +266,14 @@ void ColorPickerMaterialProcessor::bind_state(ColorPickerMaterialState &r_state)
 	}
 	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, r_state.tex_id);
-	glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	GL_CHECK_ERROR("GLES1::ColorPickerMaterialProcessor::bind_state: glBindTexture");
+	Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
 	if (r_state.mode == ColorPickerMaterialState::MODE_CIRCLE_VHS) {
 		const float val = CLAMP(r_state.v, 0.0f, 1.0f);
-		glColor4f(val, val, val, 1.0f);
+		Router::color4(val, val, val, 1.0f);
 	} else {
-		glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+		Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	}
-	GL_CHECK_ERROR("GLES1::ColorPickerMaterialProcessor::bind_state: glColor4f");
 }
 
 void ColorPickerMaterialProcessor::free_state(ColorPickerMaterialState &r_state) {

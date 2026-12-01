@@ -37,13 +37,7 @@
 // may be available in any given platform.
 
 #include "platform_gl.h"
-
-// Define some missing functions in Android / iOS
-#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
-#ifndef PFNGLMULTITEXCOORD4FPROC
-typedef void(GL_APIENTRYP PFNGLMULTITEXCOORD4FPROC)(GLenum target, GLfloat s, GLfloat t, GLfloat r, GLfloat q);
-#endif
-#endif
+#include "polyfill_types_gles1.h"
 
 namespace GLES1 {
 	struct Polyfill {
@@ -60,11 +54,11 @@ namespace GLES1 {
 		static PFNGLFRAMEBUFFERRENDERBUFFERPROC frameBufferRenderBuffer;
 		static PFNGLDELETERENDERBUFFERSPROC deleteRenderBuffers;
 		static PFNGLGENERATEMIPMAPPROC generateMipMap;
-#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
-		static PFNGLDEPTHRANGEFPROC depthRange;
-#else
+
+		// Typed DepthRange entry points
 		static PFNGLDEPTHRANGEPROC depthRange;
-#endif
+		static PFNGLDEPTHRANGEFPROC depthRangef;
+		static PFNGLDEPTHRANGEXPROC depthRangex;
 
 		// Blend extensions
 		static PFNGLBLENDEQUATIONPROC blendEquation;
@@ -82,9 +76,38 @@ namespace GLES1 {
 		static PFNGLACTIVETEXTUREPROC activeTexture;
 		static PFNGLCLIENTACTIVETEXTUREPROC clientActiveTexture;
 		static PFNGLMULTITEXCOORD4FPROC multiTexCoord4f;
+		static PFNGLMULTITEXCOORD4XPROC multiTexCoord4x;
 
 		// Texture compression extensions
 		static PFNGLCOMPRESSEDTEXIMAGE2DPROC compressedTexImage2D;
+
+		// ES-CL fixed-point (*x) entry points
+		static PFNGLCLEARDEPTHXPROC clearDepthx;
+		static PFNGLCLEARCOLORXPROC clearColorx;
+		static PFNGLCOLOR4XPROC color4x;
+		static PFNGLNORMAL3XPROC normal3x;
+		static PFNGLLOADMATRIXXPROC loadMatrixx;
+		static PFNGLMULTMATRIXXPROC multMatrixx;
+		static PFNGLTRANSLATEXPROC translatex;
+		static PFNGLSCALEXPROC scalex;
+		static PFNGLROTATEXPROC rotatex;
+		static PFNGLALPHAFUNCXPROC alphaFuncx;
+		static PFNGLCLIPPLANEXPROC clipPlanex;
+		static PFNGLLIGHTXPROC lightx;
+		static PFNGLLIGHTXVPROC lightxv;
+		static PFNGLLIGHTMODELXPROC lightModelx;
+		static PFNGLLIGHTMODELXVPROC lightModelxv;
+		static PFNGLMATERIALXPROC materialx;
+		static PFNGLMATERIALXVPROC materialxv;
+		static PFNGLFOGXPROC fogx;
+		static PFNGLFOGXVPROC fogxv;
+		static PFNGLTEXPARAMETERXPROC texParameterx;
+		static PFNGLTEXENVXPROC texEnvx;
+		static PFNGLTEXENVXVPROC texEnvxv;
+		static PFNGLPOLYGONOFFSETXPROC polygonOffsetx;
+		static PFNGLLINEWIDTHXPROC lineWidthx;
+		static PFNGLPOINTSIZEXPROC pointSizex;
+		static PFNGLGETFIXEDVPROC getFixedv;
 
 		Polyfill();
 		~Polyfill() = default;
@@ -181,13 +204,6 @@ namespace GLES1 {
 #define glCheckFramebufferStatusOES(target) \
 	(likely(GLES1::Polyfill::checkFrameBufferStatus) ? GLES1::Polyfill::checkFrameBufferStatus(target) : 0)
 
-#undef glDepthRangef
-#define glDepthRangef(near, far)                    \
-	do {                                            \
-		if (likely(GLES1::Polyfill::depthRange))    \
-			GLES1::Polyfill::depthRange(near, far); \
-	} while (0)
-
 #undef glDepthRange
 #define glDepthRange(near, far)                     \
 	do {                                            \
@@ -195,11 +211,18 @@ namespace GLES1 {
 			GLES1::Polyfill::depthRange(near, far); \
 	} while (0)
 
+#undef glDepthRangef
+#define glDepthRangef(near, far)                     \
+	do {                                             \
+		if (likely(GLES1::Polyfill::depthRangef))    \
+			GLES1::Polyfill::depthRangef(near, far); \
+	} while (0)
+
 #undef glDepthRangex
-#define glDepthRangex(near, far)                    \
-	do {                                            \
-		if (likely(GLES1::Polyfill::depthRange))    \
-			GLES1::Polyfill::depthRange(near, far); \
+#define glDepthRangex(near, far)                     \
+	do {                                             \
+		if (likely(GLES1::Polyfill::depthRangex))    \
+			GLES1::Polyfill::depthRangex(near, far); \
 	} while (0)
 
 #undef glBlendEquationOES

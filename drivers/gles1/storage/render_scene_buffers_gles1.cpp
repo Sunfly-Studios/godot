@@ -161,10 +161,10 @@ void RenderSceneBuffersGLES1::_check_render_buffers() {
 		glTexImage2D(texture_target, 0, color_internal_format, internal_size.x, internal_size.y, 0, color_format, color_type, nullptr);
 		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: color glTexImage2D");
 
-		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 		GLES1::Utilities::get_singleton()->texture_allocated_data(internal3d.color, internal_size.x * internal_size.y * color_format_size, "3D color texture");
 
@@ -175,15 +175,17 @@ void RenderSceneBuffersGLES1::_check_render_buffers() {
 			glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
 			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: depth glTexImage2D");
 
-			glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 			GLES1::Utilities::get_singleton()->texture_allocated_data(internal3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D depth texture");
 		} else {
 			GLint prev_rbo = 0;
-			glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+			if (GLES1_CONFIG->support_state_queries) {
+				glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+			}
 			glGenRenderbuffersOES(1, &internal3d.depth);
 			glBindRenderbufferOES(GL_RENDERBUFFER_OES, internal3d.depth);
 			glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, internal_size.x, internal_size.y);
@@ -289,6 +291,25 @@ void RenderSceneBuffersGLES1::check_backbuffer(bool p_need_color, bool p_need_de
 	GLenum texture_target = GL_TEXTURE_2D;
 	uint32_t depth_format_size = 2;
 
+	if (backbuffer3d.color == 0 && p_need_color) {
+		glGenTextures(1, &backbuffer3d.color);
+		glBindTexture(texture_target, backbuffer3d.color);
+
+		glTexImage2D(texture_target, 0, color_internal_format, internal_size.x, internal_size.y, 0, color_format, color_type, nullptr);
+		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: color glTexImage2D");
+
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+		GLES1::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.color, internal_size.x * internal_size.y * color_format_size, "3D back buffer color texture");
+
+		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, texture_target, backbuffer3d.color, 0);
+		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: glFramebufferTexture2DOES color");
+		needs_init_check = true;
+	}
+
 	if (backbuffer3d.depth == 0 && p_need_depth) {
 		if (GLES1_CONFIG->support_depth_texture) {
 			glGenTextures(1, &backbuffer3d.depth);
@@ -297,17 +318,19 @@ void RenderSceneBuffersGLES1::check_backbuffer(bool p_need_color, bool p_need_de
 			glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
 			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: depth glTexImage2D");
 
-			glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 			GLES1::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D back buffer depth texture");
 
 			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, backbuffer3d.depth, 0);
 		} else {
 			GLint prev_rbo = 0;
-			glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+			if (GLES1_CONFIG->support_state_queries) {
+				glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+			}
 			glGenRenderbuffersOES(1, &backbuffer3d.depth);
 			glBindRenderbufferOES(GL_RENDERBUFFER_OES, backbuffer3d.depth);
 			glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, internal_size.x, internal_size.y);
@@ -318,24 +341,6 @@ void RenderSceneBuffersGLES1::check_backbuffer(bool p_need_color, bool p_need_de
 
 			glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, backbuffer3d.depth);
 		}
-		needs_init_check = true;
-	}
-
-	if (backbuffer3d.depth == 0 && p_need_depth) {
-		glGenTextures(1, &backbuffer3d.depth);
-		glBindTexture(texture_target, backbuffer3d.depth);
-
-		glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
-		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: depth glTexImage2D");
-
-		glTexParameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		glTexParameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-		GLES1::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D back buffer depth texture");
-
-		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, backbuffer3d.depth, 0);
 		needs_init_check = true;
 	}
 
@@ -404,10 +409,10 @@ void RenderSceneBuffersGLES1::check_glow_buffers() {
 		glTexImage2D(GL_TEXTURE_2D, 0, color_internal_format, level_size.x, level_size.y, 0, color_format, color_type, nullptr);
 		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_glow_buffers: glTexImage2D");
 
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 		GLES1::Utilities::get_singleton()->texture_allocated_data(glow.levels[i].color, level_size.x * level_size.y * color_format_size, String("Glow buffer ") + String::num_int64(i));
 
