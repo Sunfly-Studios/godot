@@ -7053,7 +7053,7 @@ void RasterizerSceneGLES1::_render_list_template(RenderListParameters *p_params,
 	// Record info
 	if constexpr (p_pass_mode != PASS_MODE_DEPTH) {
 		// Don't count elements during depth pre-pass to match the RD renderers.
-		if (p_render_data->render_info) {
+		if (p_render_data->render_info && !p_replay) {
 			RS::ViewportRenderInfoType info_type;
 			if constexpr (p_pass_mode == PASS_MODE_SHADOW) {
 				info_type = RS::VIEWPORT_RENDER_INFO_TYPE_SHADOW;

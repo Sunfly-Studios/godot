@@ -298,6 +298,7 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		s->surface_index = surface->surface_index;
 		s->use_static_vbo_loop = wants_static_lane;
 		s->use_mpi = wants_mpi;
+		s->is_dynamic = is_dynamic;
 	}
 }
 
@@ -316,7 +317,10 @@ bool RasterizerSceneBatcherCommon<T_API>::_sort_items_match_3d(const BSortItem3D
 			(p_a.surface_index == p_b.surface_index)
 		);
 	}
-	return p_a.spatial_cell_id == p_b.spatial_cell_id;
+	return (
+		(p_a.is_dynamic == p_b.is_dynamic) &&
+		(p_a.spatial_cell_id == p_b.spatial_cell_id)
+	);
 }
 
 template <typename T_API>
@@ -457,11 +461,14 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 		uint32_t surf_flags = get_this()->batch_get_surface_flags(surface);
 		BatchColor surf_modulate = get_this()->batch_get_surface_modulate(surface);
 		const bool is_multimesh = (surf_flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0;
+
+		// Get the item data
 		const bool item_uses_static_loop = bdata.sort_items[i].use_static_vbo_loop;
 		const bool item_uses_mpi = bdata.sort_items[i].use_mpi;
-		uint32_t est_vert_bytes = _get_appropiate_batch_vertex_tier<p_pass_mode>(surf_flags);
+		const bool item_is_dynamic = bdata.sort_items[i].is_dynamic;
 
 		// Reserve 16 bytes of alignment headroom so 16-byte rounded uploads never exceed max_vbo_bytes.
+		uint32_t est_vert_bytes = _get_appropiate_batch_vertex_tier<p_pass_mode>(surf_flags);
 		const uint32_t usable_vbo_bytes = (bdata.hardware_limits.max_vbo_bytes > 16U) ? (bdata.hardware_limits.max_vbo_bytes - 16U) : bdata.hardware_limits.max_vbo_bytes;
 		const uint32_t max_verts_by_bytes = (usable_vbo_bytes > 0) ? (usable_vbo_bytes / est_vert_bytes) : MAX_VERTICES_32;
 		const uint32_t max_safe_verts = MIN(
@@ -578,6 +585,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 					if (
 						!strip_winding_mismatch &&
 						!prevent_join &&
+						item_is_dynamic == curr_joined->is_dynamic &&
 						bdata.sort_items[i].spatial_cell_id == curr_joined->spatial_cell_id &&
 						surface->primitive == _render_item_state.current_primitive &&
 						masked_item_hash == masked_curr_hash
@@ -604,7 +612,12 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				curr_joined->surface_index = bdata.sort_items[i].surface_index;
 				curr_joined->use_static_vbo_loop = item_uses_static_loop;
 				curr_joined->use_mpi = item_uses_mpi;
-				curr_joined->batch_content_hash = (item_uses_static_loop || item_uses_mpi) ? 0 : _fnv1a_64_mix(FNV1A_64_OFFSET_BASIS, static_cast<uint64_t>(p_pass_mode));
+				curr_joined->is_dynamic = item_is_dynamic;
+				curr_joined->batch_content_hash = (
+					item_uses_static_loop ||
+					item_uses_mpi ||
+					item_is_dynamic
+				) ? 0 : _fnv1a_64_mix(FNV1A_64_OFFSET_BASIS, static_cast<uint64_t>(p_pass_mode));
 				if (curr_joined->batch_content_hash != 0) {
 					curr_joined->batch_content_hash = _fnv1a_64_mix(curr_joined->batch_content_hash, curr_joined->state_hash);
 				}

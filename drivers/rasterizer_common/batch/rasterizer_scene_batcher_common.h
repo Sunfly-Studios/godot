@@ -407,6 +407,7 @@ public:
 			surface_index = o.surface_index;
 			use_static_vbo_loop = o.use_static_vbo_loop;
 			use_mpi = o.use_mpi;
+			is_dynamic = o.is_dynamic;
 		}
 		void *item;
 		AABB aabb;
@@ -417,6 +418,7 @@ public:
 		uint32_t surface_index;
 		bool use_static_vbo_loop;
 		bool use_mpi;
+		bool is_dynamic;
 	};
 
 	// Batch joined item may represent 1 or more surfaces sharing compatible render state.
@@ -439,6 +441,7 @@ public:
 		uint32_t total_color_changes;
 		bool use_static_vbo_loop;
 		bool use_mpi;
+		bool is_dynamic;
 
 		// Single non-instanced items (or items that explicitly forbid CPU vertex baking)
 		// use the GPU modelview matrix directly rather than paying CPU software-transform overhead.
@@ -549,9 +552,9 @@ public:
 		}
 
 		static constexpr uint32_t TRANSIENT_RING_SIZE = 6;
-		static constexpr uint32_t SOFT_PERSISTENT_VBO_POOLS = 64; // in slab count
-		static constexpr uint32_t HARD_PERSISTENT_VBO_POOLS = 512; // in slab count
-		static constexpr uint64_t PERSISTENT_POOL_EVICT_AGE_FRAMES = 60;
+		static constexpr uint32_t SOFT_PERSISTENT_VBO_POOLS = 32; // in slab count
+		static constexpr uint32_t HARD_PERSISTENT_VBO_POOLS = 96; // in slab count
+		static constexpr uint64_t PERSISTENT_POOL_EVICT_AGE_FRAMES = 30;
 
 		VBOPool transient_vbo_ring[TRANSIENT_RING_SIZE];
 		LocalVector<VBOPool> transient_overflow_pools;
@@ -773,6 +776,9 @@ protected:
 					return A.surface_index < B.surface_index;
 				}
 				return A.depth < B.depth;
+			}
+			if (A.is_dynamic != B.is_dynamic) {
+				return !A.is_dynamic;
 			}
 			if (A.spatial_cell_id != B.spatial_cell_id) {
 				return A.spatial_cell_id < B.spatial_cell_id;
