@@ -101,7 +101,8 @@
  * against the new pass state.
  *
  * 64-BIT STATE HASHING:
- * Pipeline state is packed from most expensive to change (MSB) to least expensive (LSB) so standard
+ * Inspired by Christer Ericson's "Order your graphics draw calls around!" Blog post,
+ * the pipeline state is packed from most expensive to change (MSB) to least expensive (LSB) so standard
  * ascending sorts naturally minimise driver state churn:
  *
  *  63          52 51                  32 31          31 30                  16 15                  0

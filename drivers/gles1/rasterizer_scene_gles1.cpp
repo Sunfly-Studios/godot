@@ -4118,7 +4118,7 @@ bool RasterizerSceneGLES1::_batch_render_single_mesh_fallback(RS::PrimitiveType 
 }
 
 bool RasterizerSceneGLES1::_batch_render_same_mesh_group(GLES1::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent) {
-	// Executes the same-mesh state grouping (SMSG, FVF_3D_SAME_MESH_LOOP) for repeated
+	// Executes same-mesh state grouping (SMSG, FVF_3D_SAME_MESH_LOOP) for repeated
 	// heavy meshes (> 1024 vertices) and MultiMesh instances. Binds the material and the
 	// mesh's native static VBO/IBO (or client arrays when VBOs are unsupported) once for
 	// the entire contiguous run, then loops over each reference/instance updating only
