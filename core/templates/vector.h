@@ -52,7 +52,7 @@
 template <typename T>
 class VectorWriteProxy {
 public:
-	_FORCE_INLINE_ T &operator[](Size p_index) {
+	_FORCE_INLINE_ T &operator[](ISize p_index) {
 		// Vector<T> is standard-layout and this is the first member.
 		Vector<T> *vec = reinterpret_cast<Vector<T> *>(this);
 		CRASH_BAD_INDEX(p_index, vec->_cowdata.size());
@@ -79,9 +79,9 @@ public:
 	_FORCE_INLINE_ bool append(const T &p_elem) { return push_back(p_elem); } //alias
 	void fill(T p_elem);
 
-	void remove_at(Size p_index) { _cowdata.remove_at(p_index); }
+	void remove_at(ISize p_index) { _cowdata.remove_at(p_index); }
 	_FORCE_INLINE_ bool erase(const T &p_val) {
-		Size idx = find(p_val);
+		ISize idx = find(p_val);
 		if (idx >= 0) {
 			remove_at(idx);
 			return true;
@@ -96,18 +96,18 @@ public:
 	_FORCE_INLINE_ void clear() { resize(0); }
 	_FORCE_INLINE_ bool is_empty() const { return _cowdata.is_empty(); }
 
-	_FORCE_INLINE_ T get(Size p_index) { return _cowdata.get(p_index); }
-	_FORCE_INLINE_ const T &get(Size p_index) const { return _cowdata.get(p_index); }
-	_FORCE_INLINE_ void set(Size p_index, const T &p_elem) { _cowdata.set(p_index, p_elem); }
-	_FORCE_INLINE_ Size size() const { return _cowdata.size(); }
-	Error resize(Size p_size) { return _cowdata.resize(p_size); }
-	Error resize_zeroed(Size p_size) { return _cowdata.template resize<true>(p_size); }
-	_FORCE_INLINE_ const T &operator[](Size p_index) const { return _cowdata.get(p_index); }
+	_FORCE_INLINE_ T get(ISize p_index) { return _cowdata.get(p_index); }
+	_FORCE_INLINE_ const T &get(ISize p_index) const { return _cowdata.get(p_index); }
+	_FORCE_INLINE_ void set(ISize p_index, const T &p_elem) { _cowdata.set(p_index, p_elem); }
+	_FORCE_INLINE_ ISize size() const { return _cowdata.size(); }
+	Error resize(ISize p_size) { return _cowdata.resize(p_size); }
+	Error resize_zeroed(ISize p_size) { return _cowdata.template resize<true>(p_size); }
+	_FORCE_INLINE_ const T &operator[](ISize p_index) const { return _cowdata.get(p_index); }
 	// Must take a copy instead of a reference (see GH-31736).
-	Error insert(Size p_pos, T p_val) { return _cowdata.insert(p_pos, p_val); }
-	Size find(const T &p_val, Size p_from = 0) const { return _cowdata.find(p_val, p_from); }
-	Size rfind(const T &p_val, Size p_from = -1) const { return _cowdata.rfind(p_val, p_from); }
-	Size count(const T &p_val) const { return _cowdata.count(p_val); }
+	Error insert(ISize p_pos, T p_val) { return _cowdata.insert(p_pos, p_val); }
+	ISize find(const T &p_val, ISize p_from = 0) const { return _cowdata.find(p_val, p_from); }
+	ISize rfind(const T &p_val, ISize p_from = -1) const { return _cowdata.rfind(p_val, p_from); }
+	ISize count(const T &p_val) const { return _cowdata.count(p_val); }
 
 	// Must take a copy instead of a reference (see GH-31736).
 	void append_array(Vector<T> p_other);
@@ -120,7 +120,7 @@ public:
 
 	template <typename Comparator, bool Validate = SORT_ARRAY_VALIDATE_ENABLED, typename... Args>
 	void sort_custom(Args &&...args) {
-		Size len = _cowdata.size();
+		ISize len = _cowdata.size();
 		if (len == 0) {
 			return;
 		}
@@ -130,12 +130,12 @@ public:
 		sorter.sort(data, len);
 	}
 
-	Size bsearch(const T &p_value, bool p_before) {
+	ISize bsearch(const T &p_value, bool p_before) {
 		return bsearch_custom<_DefaultComparator<T>>(p_value, p_before);
 	}
 
 	template <typename Comparator, typename Value, typename... Args>
-	Size bsearch_custom(const Value &p_value, bool p_before, Args &&...args) {
+	ISize bsearch_custom(const Value &p_value, bool p_before, Args &&...args) {
 		SearchArray<T, Comparator> search{ args... };
 		return search.bisect(ptrw(), size(), p_value, p_before);
 	}
@@ -145,7 +145,7 @@ public:
 	}
 
 	void ordered_insert(const T &p_val) {
-		Size i;
+		ISize i;
 		for (i = 0; i < _cowdata.size(); i++) {
 			if (p_val < operator[](i)) {
 				break;
@@ -170,28 +170,28 @@ public:
 		return ret;
 	}
 
-	Vector<T> slice(Size p_begin, Size p_end = MAX_INT) const {
+	Vector<T> slice(ISize p_begin, ISize p_end = MAX_INT) const {
 		Vector<T> result;
 
-		const Size s = size();
+		const ISize s = size();
 
-		Size begin = CLAMP(p_begin, -s, s);
+		ISize begin = CLAMP(p_begin, -s, s);
 		if (begin < 0) {
 			begin += s;
 		}
-		Size end = CLAMP(p_end, -s, s);
+		ISize end = CLAMP(p_end, -s, s);
 		if (end < 0) {
 			end += s;
 		}
 
 		ERR_FAIL_COND_V(begin > end, result);
 
-		Size result_size = end - begin;
+		ISize result_size = end - begin;
 		result.resize(result_size);
 
 		const T *const r = ptr();
 		T *const w = result.ptrw();
-		for (Size i = 0; i < result_size; ++i) {
+		for (ISize i = 0; i < result_size; ++i) {
 			w[i] = r[begin + i];
 		}
 
@@ -199,11 +199,11 @@ public:
 	}
 
 	bool operator==(const Vector<T> &p_arr) const {
-		Size s = size();
+		ISize s = size();
 		if (s != p_arr.size()) {
 			return false;
 		}
-		for (Size i = 0; i < s; i++) {
+		for (ISize i = 0; i < s; i++) {
 			if (operator[](i) != p_arr[i]) {
 				return false;
 			}
@@ -212,11 +212,11 @@ public:
 	}
 
 	bool operator!=(const Vector<T> &p_arr) const {
-		Size s = size();
+		ISize s = size();
 		if (s != p_arr.size()) {
 			return true;
 		}
-		for (Size i = 0; i < s; i++) {
+		for (ISize i = 0; i < s; i++) {
 			if (operator[](i) != p_arr[i]) {
 				return true;
 			}
@@ -306,7 +306,7 @@ static_assert(std::is_standard_layout_v<Vector<void *>>,
 
 template <typename T>
 void Vector<T>::reverse() {
-	for (Size i = 0; i < size() / 2; i++) {
+	for (ISize i = 0; i < size() / 2; i++) {
 		T *p = ptrw();
 		SWAP(p[i], p[size() - i - 1]);
 	}
@@ -314,13 +314,13 @@ void Vector<T>::reverse() {
 
 template <typename T>
 void Vector<T>::append_array(Vector<T> p_other) {
-	const Size ds = p_other.size();
+	const ISize ds = p_other.size();
 	if (ds == 0) {
 		return;
 	}
-	const Size bs = size();
+	const ISize bs = size();
 	resize(bs + ds);
-	for (Size i = 0; i < ds; ++i) {
+	for (ISize i = 0; i < ds; ++i) {
 		ptrw()[bs + i] = p_other[i];
 	}
 }
@@ -337,7 +337,7 @@ bool Vector<T>::push_back(T p_elem) {
 template <typename T>
 void Vector<T>::fill(T p_elem) {
 	T *p = ptrw();
-	for (Size i = 0; i < size(); i++) {
+	for (ISize i = 0; i < size(); i++) {
 		p[i] = p_elem;
 	}
 }

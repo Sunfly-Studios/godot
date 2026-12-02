@@ -200,7 +200,7 @@ private:
 	void _ref(const CowData *p_from);
 	void _ref(const CowData &p_from);
 	USize _copy_on_write();
-	Error _realloc(Size p_alloc_size);
+	Error _realloc(ISize p_alloc_size);
 
 public:
 	void operator=(const CowData<T> &p_from) { _ref(p_from); }
@@ -223,7 +223,7 @@ public:
 		return _ptr;
 	}
 
-	_FORCE_INLINE_ Size size() const {
+	_FORCE_INLINE_ ISize size() const {
 		USize *size = (USize *)_get_size();
 		if (size) {
 			return *size;
@@ -235,45 +235,45 @@ public:
 	_FORCE_INLINE_ void clear() { resize(0); }
 	_FORCE_INLINE_ bool is_empty() const { return _ptr == nullptr; }
 
-	_FORCE_INLINE_ void set(Size p_index, const T &p_elem) {
+	_FORCE_INLINE_ void set(ISize p_index, const T &p_elem) {
 		ERR_FAIL_INDEX(p_index, size());
 		_copy_on_write();
 		_ptr[p_index] = p_elem;
 	}
 
-	_FORCE_INLINE_ T &get_m(Size p_index) {
+	_FORCE_INLINE_ T &get_m(ISize p_index) {
 		CRASH_BAD_INDEX(p_index, size());
 		_copy_on_write();
 		return _ptr[p_index];
 	}
 
-	_FORCE_INLINE_ const T &get(Size p_index) const {
+	_FORCE_INLINE_ const T &get(ISize p_index) const {
 		CRASH_BAD_INDEX(p_index, size());
 
 		return _ptr[p_index];
 	}
 
 	template <bool p_ensure_zero = false>
-	Error resize(Size p_size);
+	Error resize(ISize p_size);
 
-	_FORCE_INLINE_ void remove_at(Size p_index) {
+	_FORCE_INLINE_ void remove_at(ISize p_index) {
 		ERR_FAIL_INDEX(p_index, size());
 		T *p = ptrw();
-		Size len = size();
-		for (Size i = p_index; i < len - 1; i++) {
+		ISize len = size();
+		for (ISize i = p_index; i < len - 1; i++) {
 			p[i] = std::move(p[i + 1]);
 		}
 
 		resize(len - 1);
 	}
 
-	Error insert(Size p_pos, const T &p_val) {
-		Size new_size = size() + 1;
+	Error insert(ISize p_pos, const T &p_val) {
+		ISize new_size = size() + 1;
 		ERR_FAIL_INDEX_V(p_pos, new_size, ERR_INVALID_PARAMETER);
 		Error err = resize(new_size);
 		ERR_FAIL_COND_V(err, err);
 		T *p = ptrw();
-		for (Size i = new_size - 1; i > p_pos; i--) {
+		for (ISize i = new_size - 1; i > p_pos; i--) {
 			p[i] = std::move(p[i - 1]);
 		}
 		p[p_pos] = p_val;
@@ -281,9 +281,9 @@ public:
 		return OK;
 	}
 
-	Size find(const T &p_val, Size p_from = 0) const;
-	Size rfind(const T &p_val, Size p_from = -1) const;
-	Size count(const T &p_val) const;
+	ISize find(const T &p_val, ISize p_from = 0) const;
+	ISize rfind(const T &p_val, ISize p_from = -1) const;
+	ISize count(const T &p_val) const;
 
 	_FORCE_INLINE_ CowData() {}
 	_FORCE_INLINE_ ~CowData() { _unref(); }
@@ -377,10 +377,10 @@ USize CowData<T>::_copy_on_write() {
 
 template <typename T>
 template <bool p_ensure_zero>
-Error CowData<T>::resize(Size p_size) {
+Error CowData<T>::resize(ISize p_size) {
 	ERR_FAIL_COND_V(p_size < 0, ERR_INVALID_PARAMETER);
 
-	Size current_size = size();
+	ISize current_size = size();
 
 	if (p_size == current_size) {
 		return OK;
@@ -434,7 +434,7 @@ Error CowData<T>::resize(Size p_size) {
 		} else {
 			// Always formally begin the object lifetime
 			// for anything with non-trivial operators
-			for (Size i = *_get_size(); i < p_size; i++) {
+			for (ISize i = *_get_size(); i < p_size; i++) {
 				unaligned_construct<T>(_ptr + i, T());
 			}
 		}
@@ -466,10 +466,10 @@ Error CowData<T>::resize(Size p_size) {
 }
 
 template <typename T>
-Error CowData<T>::_realloc(Size p_alloc_size) {
+Error CowData<T>::_realloc(ISize p_alloc_size) {
 	if constexpr (std::is_trivially_copyable_v<T>) {
 		// Safe to C-realloc
-		Size current_alloc_size = _get_alloc_size(*_get_size());
+		ISize current_alloc_size = _get_alloc_size(*_get_size());
 		uint8_t *mem_new = static_cast<uint8_t *>(Memory::realloc_aligned_static(((uint8_t *)_ptr) - DATA_OFFSET, p_alloc_size + DATA_OFFSET, current_alloc_size + DATA_OFFSET, Memory::MAX_ALIGN));
 		ERR_FAIL_NULL_V(mem_new, ERR_OUT_OF_MEMORY);
 
@@ -510,14 +510,14 @@ Error CowData<T>::_realloc(Size p_alloc_size) {
 }
 
 template <typename T>
-Size CowData<T>::find(const T &p_val, Size p_from) const {
+ISize CowData<T>::find(const T &p_val, ISize p_from) const {
 	if (p_from < 0) {
 		return -1;
 	}
 
-	const Size s = size();
+	const ISize s = size();
 
-	for (Size i = p_from; i < s; i++) {
+	for (ISize i = p_from; i < s; i++) {
 		if (_ptr[i] == p_val) {
 			return i;
 		}
@@ -527,8 +527,8 @@ Size CowData<T>::find(const T &p_val, Size p_from) const {
 }
 
 template <typename T>
-Size CowData<T>::rfind(const T &p_val, Size p_from) const {
-	const Size s = size();
+ISize CowData<T>::rfind(const T &p_val, ISize p_from) const {
+	const ISize s = size();
 
 	if (p_from < 0) {
 		p_from = s + p_from;
@@ -537,7 +537,7 @@ Size CowData<T>::rfind(const T &p_val, Size p_from) const {
 		p_from = s - 1;
 	}
 
-	for (Size i = p_from; i >= 0; i--) {
+	for (ISize i = p_from; i >= 0; i--) {
 		if (_ptr[i] == p_val) {
 			return i;
 		}
@@ -546,10 +546,10 @@ Size CowData<T>::rfind(const T &p_val, Size p_from) const {
 }
 
 template <typename T>
-Size CowData<T>::count(const T &p_val) const {
-	Size amount = 0;
-	const Size s = size();
-	for (Size i = 0; i < s; i++) {
+ISize CowData<T>::count(const T &p_val) const {
+	ISize amount = 0;
+	const ISize s = size();
+	for (ISize i = 0; i < s; i++) {
 		if (_ptr[i] == p_val) {
 			amount++;
 		}
@@ -589,7 +589,7 @@ CowData<T>::CowData(std::initializer_list<T> p_init) {
 		return;
 	}
 
-	Size i = 0;
+	ISize i = 0;
 	for (const T &element : p_init) {
 		set(i++, element);
 	}

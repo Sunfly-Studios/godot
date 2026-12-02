@@ -193,11 +193,11 @@ constexpr T get_num_bits(T x) {
 }
 
 #if defined(IS_32_BIT)
-typedef int32_t Size;
+typedef int32_t ISize;
 typedef uint32_t USize;
 static constexpr USize MAX_INT = INT32_MAX;
 #else
-typedef int64_t Size;
+typedef int64_t ISize;
 typedef uint64_t USize;
 static constexpr USize MAX_INT = INT64_MAX;
 #endif
