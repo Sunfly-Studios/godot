@@ -32,8 +32,11 @@
 #include "polyfill_gles1.h"
 #include "drivers/gles_common/common_math.h"
 
-#include "drivers/gles1/functions/desktop_fixed_functions.h"
+#if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
 #include "drivers/gles1/functions/mobile_fixed_functions.h"
+#else
+#include "drivers/gles1/functions/desktop_fixed_functions.h"
+#endif // ANDROID_ENABLED || IOS_ENABLED
 
 #ifdef GLES1_ENABLED
 
