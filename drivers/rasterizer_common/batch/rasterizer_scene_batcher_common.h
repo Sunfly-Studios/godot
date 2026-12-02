@@ -405,6 +405,7 @@ public:
 			spatial_cell_id = o.spatial_cell_id;
 			mesh_id = o.mesh_id;
 			surface_index = o.surface_index;
+			priority = o.priority;
 			use_static_vbo_loop = o.use_static_vbo_loop;
 			use_mpi = o.use_mpi;
 			is_dynamic = o.is_dynamic;
@@ -416,6 +417,7 @@ public:
 		uint64_t spatial_cell_id;
 		uint32_t mesh_id;
 		uint32_t surface_index;
+		uint8_t priority;
 		bool use_static_vbo_loop;
 		bool use_mpi;
 		bool is_dynamic;
@@ -439,6 +441,7 @@ public:
 		uint32_t total_indices;
 		uint32_t total_instances;
 		uint32_t total_color_changes;
+		uint8_t priority;
 		bool use_static_vbo_loop;
 		bool use_mpi;
 		bool is_dynamic;
@@ -766,6 +769,9 @@ protected:
 
 	struct SortOpaque { // FTB sorting
 		_FORCE_INLINE_ bool operator()(const BSortItem3D &A, const BSortItem3D &B) const {
+			if (A.priority != B.priority) {
+				return A.priority < B.priority;
+			}
 			const uint64_t masked_a = A.state_hash & MASK_ID;
 			const uint64_t masked_b = B.state_hash & MASK_ID;
 			if (masked_a != masked_b) {
@@ -807,6 +813,9 @@ protected:
 
 	struct SortTransparent { // BTF sorting
 		_FORCE_INLINE_ bool operator()(const BSortItem3D &A, const BSortItem3D &B) const {
+			if (A.priority != B.priority) {
+				return A.priority < B.priority;
+			}
 			return A.depth > B.depth;
 		}
 	};

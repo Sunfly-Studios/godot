@@ -299,6 +299,7 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		// Get mesh ID
 		s->mesh_id = surface->surface ? static_cast<uint32_t>((uintptr_t)surface->surface >> 4) : 0;
 		s->surface_index = surface->surface_index;
+		s->priority = static_cast<uint8_t>(surface->sort.priority);
 		s->use_static_vbo_loop = wants_static_lane;
 		s->use_mpi = wants_mpi;
 		s->is_dynamic = is_dynamic;
@@ -307,6 +308,9 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 
 template <typename T_API>
 bool RasterizerSceneBatcherCommon<T_API>::_sort_items_match_3d(const BSortItem3D &p_a, const BSortItem3D &p_b) const {
+	if (p_a.priority != p_b.priority) {
+		return false;
+	}
 	if ((p_a.state_hash & MASK_ID) != (p_b.state_hash & MASK_ID)) {
 		return false;
 	}
@@ -549,7 +553,13 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 			}
 
 			bool can_join = false;
-			if (curr_joined && !capacity_full && (curr_joined->use_static_vbo_loop == item_uses_static_loop) && (curr_joined->use_mpi == item_uses_mpi)) {
+			if (
+				curr_joined &&
+				!capacity_full &&
+				(curr_joined->priority == bdata.sort_items[i].priority) &&
+				(curr_joined->use_static_vbo_loop == item_uses_static_loop) &&
+				(curr_joined->use_mpi == item_uses_mpi)
+			) {
 				uint64_t masked_item_hash = bdata.sort_items[i].state_hash & MASK_ID;
 				uint64_t masked_curr_hash = curr_joined->state_hash & MASK_ID;
 				bool curr_is_multimesh = (curr_joined->flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0;
@@ -613,6 +623,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				curr_joined->spatial_cell_id = bdata.sort_items[i].spatial_cell_id;
 				curr_joined->mesh_id = bdata.sort_items[i].mesh_id;
 				curr_joined->surface_index = bdata.sort_items[i].surface_index;
+				curr_joined->priority = bdata.sort_items[i].priority;
 				curr_joined->use_static_vbo_loop = item_uses_static_loop;
 				curr_joined->use_mpi = item_uses_mpi;
 				curr_joined->is_dynamic = item_is_dynamic;
@@ -1335,6 +1346,7 @@ void RasterizerSceneBatcherCommon<T_API>::_bypass_surface(T_SURFACE *p_surface, 
 		BSortItem3D bypassed_trans{};
 		bypassed_trans.item = (void *)p_surface;
 		bypassed_trans.depth = p_depth;
+		bypassed_trans.priority = static_cast<uint8_t>(p_surface->sort.priority);
 		bdata.bypassed_transparent_items.push_back(bypassed_trans);
 	}
 }
