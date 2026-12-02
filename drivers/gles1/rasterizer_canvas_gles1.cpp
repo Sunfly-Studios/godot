@@ -1994,11 +1994,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 							glVertexPointer(2, GL_FLOAT, 0, cl->shadow.directional_shadow_volumes.ptr());
 							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
 						}
-						if (current_render_info) {
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, float_count);
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-						}
+						record_render_info(GL_TRIANGLES, float_count);
 						GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: draw directional shadow");
 					}
 				} else {
@@ -2019,11 +2015,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 							glVertexPointer(2, GL_FLOAT, 0, cl->shadow.shadow_volumes.ptr());
 							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
 						}
-						if (current_render_info) {
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, float_count);
-							current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-						}
+						record_render_info(GL_TRIANGLES, float_count);
 						GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: draw point shadow");
 					}
 				}
@@ -2883,22 +2875,14 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 				}
 				glDrawElements(GL_TRIANGLES, num_elements, GL_UNSIGNED_SHORT, bdata.fallback_indices.get_data());
 			}
-			if (current_render_info) {
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, num_elements);
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			record_render_info(GL_TRIANGLES, num_elements);
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::batch_render_generic: glDrawElements (BT_RECT)");
 		} break;
 		case BatcherEnums::BT_POLY: {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 			int num_elements = p_batch.num_commands;
 			glDrawArrays(GL_TRIANGLES, 0, num_elements);
-			if (current_render_info) {
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME] += 1;
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLES, num_elements);
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			record_render_info(GL_TRIANGLES, num_elements);
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::batch_render_generic: glDrawArrays (BT_POLY)");
 		} break;
 		default:
@@ -3189,11 +3173,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							glEnable(GL_TEXTURE_2D);
 							glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-							if (current_render_info) {
-								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += 2;
-								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-							}
+							record_render_info(GL_TRIANGLE_FAN, 2);
 							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_RECT glDrawArrays");
 
 							// Cleanup and restore
@@ -3387,11 +3367,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								state.canvas_shader->version_set_uniform(CanvasShaderGLES1::SRC_RECT, Color(src_rect.position.x, src_rect.position.y, src_rect.size.x, src_rect.size.y), state.shader_version, state.mode_variant, state.specialization);
 
 								glDrawArrays(GL_TRIANGLE_FAN, 0, 4);
-								if (current_render_info) {
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += 2;
-									current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-								}
+								record_render_info(GL_TRIANGLE_FAN, 2);
 
 								// Cleanup and restore per rect
 								if (state.using_light) {
@@ -3661,11 +3637,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							const GLsizei np_elem_count = 18 * 3 - (np->draw_center ? 0 : 6);
 							glDrawElements(GL_TRIANGLES, np_elem_count, GL_UNSIGNED_SHORT, use_ninepatch_vbo ? nullptr : NINEPATCH_ELEMENTS);
-							if (current_render_info) {
-								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += np_elem_count / 3;
-								current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-							}
+							record_render_info(GL_TRIANGLES, np_elem_count / 3);
 							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH glDrawElements");
 
 							_cleanup_canvas_group_combiners();
@@ -3944,35 +3916,22 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 											GLenum index_type = needs_32_bit ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
 											if (use_index_vbo) {
 												glDrawElements(gl_primitive, s->index_count, index_type, nullptr);
-												if (current_render_info) {
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, s->index_count);
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-												}
+												record_render_info(gl_primitive, s->index_count);
 											} else {
 												ERR_FAIL_COND_V(s->index_buffer_fallback.is_empty(), false);
 												glDrawElements(gl_primitive, s->index_count, index_type, s->index_buffer_fallback.ptr());
-												if (current_render_info) {
-													uint32_t fallback_size = 0;
+												uint32_t fallback_size = 0;
 
-													for (uint8_t ii = 0; ii < s->index_buffer_fallback.size(); ii++) {
-														fallback_size += s->index_buffer_fallback.ptrw()[ii];
-													}
-
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, fallback_size);
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+												for (uint8_t ii = 0; ii < s->index_buffer_fallback.size(); ii++) {
+													fallback_size += s->index_buffer_fallback.ptrw()[ii];
 												}
+												record_render_info(gl_primitive, fallback_size);
 											}
 											GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MESH glDrawElements");
 										}
 									} else {
 										glDrawArrays(gl_primitive, 0, s->vertex_count);
-										if (current_render_info) {
-											current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-											current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, s->vertex_count);
-											current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-										}
+										record_render_info(gl_primitive, s->vertex_count);
 										GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MESH glDrawArrays");
 									}
 
@@ -4317,35 +4276,22 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 										} else {
 											if (use_index_vbo) {
 												glDrawElements(gl_primitive, s->index_count, index_type, nullptr);
-												if (current_render_info) {
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, s->index_count);
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-												}
+												record_render_info(gl_primitive, s->index_count);
 											} else {
 												ERR_FAIL_COND_V(s->index_buffer_fallback.is_empty(), false);
 												glDrawElements(gl_primitive, s->index_count, index_type, s->index_buffer_fallback.ptr());
-												if (current_render_info) {
-													uint32_t fallback_size = 0;
+												uint32_t fallback_size = 0;
 
-													for (uint8_t ii = 0; ii < s->index_buffer_fallback.size(); ii++) {
-														fallback_size += s->index_buffer_fallback.ptrw()[ii];
-													}
-
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, fallback_size);
-													current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
+												for (uint8_t ii = 0; ii < s->index_buffer_fallback.size(); ii++) {
+													fallback_size += s->index_buffer_fallback.ptrw()[ii];
 												}
+												record_render_info(gl_primitive, fallback_size);
 											}
 											GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH glDrawElements");
 										}
 									} else {
 										glDrawArrays(gl_primitive, 0, s->vertex_count);
-										if (current_render_info) {
-											current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-											current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, s->vertex_count);
-											current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-										}
+										record_render_info(gl_primitive, s->vertex_count);
 										GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH glDrawArrays");
 									}
 								}
@@ -4649,11 +4595,7 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 	}
 
 	glDrawArrays(draw_mode, 0, p_points);
-	if (current_render_info) {
-		current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-		current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(draw_mode, p_points);
-		current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-	}
+	record_render_info(draw_mode, p_points);
 	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_draw_gui_primitive: glDrawArrays");
 
 	glDisableClientState(GL_VERTEX_ARRAY);
@@ -4995,11 +4937,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 
 		if (use_ibo) {
 			glDrawElements(gl_primitive, index_count, GL_UNSIGNED_SHORT, nullptr);
-			if (current_render_info) {
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, index_count);
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			record_render_info(gl_primitive, index_count);
 			if (GLES1_CONFIG->support_vbo) {
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 			}
@@ -5008,11 +4946,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 			}
 			glDrawElements(gl_primitive, index_count, GL_UNSIGNED_SHORT, indices_16);
-			if (current_render_info) {
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, index_count);
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			record_render_info(gl_primitive, index_count);
 		}
 	} else {
 		if (GLES1_CONFIG->support_vbo) {
@@ -5023,19 +4957,11 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 		// Godot passes PRIMITIVE_TRIANGLES, but un-indexed polygons must be fanned.
 		if (gl_primitive == GL_TRIANGLES) {
 			glDrawArrays(GL_TRIANGLE_FAN, 0, pd.points.size());
-			if (current_render_info) {
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(GL_TRIANGLE_FAN, pd.points.size());
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			record_render_info(GL_TRIANGLE_FAN, pd.points.size());
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: glDrawArrays (GL_TRIANGLE_FAN)");
 		} else {
 			glDrawArrays(gl_primitive, 0, pd.points.size());
-			if (current_render_info) {
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_OBJECTS_IN_FRAME]++;
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_PRIMITIVES_IN_FRAME] += _gl_indices_to_primitives_2d(gl_primitive, pd.points.size());
-				current_render_info->info[RS::VIEWPORT_RENDER_INFO_TYPE_CANVAS][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-			}
+			record_render_info(gl_primitive, pd.points.size());
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: glDrawArrays (Primitive)");
 		}
 	}
