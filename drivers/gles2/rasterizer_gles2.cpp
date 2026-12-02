@@ -365,14 +365,14 @@ RasterizerGLES2::RasterizerGLES2() {
 	}
 
 	// OpenGL needs to be initialized before initializing the Rasterizers
+	polyfill = memnew(GLES2::Polyfill);
+	ERR_FAIL_NULL(polyfill);
+
 	config = memnew(GLES2::Config);
 	ERR_FAIL_NULL(config);
 
 	utilities = memnew(GLES2::Utilities);
 	ERR_FAIL_NULL(utilities);
-
-	polyfill = memnew(GLES2::Polyfill);
-	ERR_FAIL_NULL(polyfill);
 
 	texture_storage = memnew(GLES2::TextureStorage);
 	ERR_FAIL_NULL(texture_storage);
