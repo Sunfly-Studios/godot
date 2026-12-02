@@ -540,6 +540,11 @@ Config::Config() {
 		rendering_device_name.contains("SwiftShader") ||
 		rendering_device_name.contains("Goldfish")
 	);
+	
+	if (rendering_device_name.contains("Apple Software")) {
+		// Apple Software GPU renderer crashes while reporting it has it available
+		support_disjoint_timer_query = false;
+	}
 
 	if (is_android_emulator) {
 		// Force a simpler 2-unit pipeline
