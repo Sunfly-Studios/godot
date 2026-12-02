@@ -95,15 +95,6 @@ void GLManagerLegacy_MacOS::window_resize(DisplayServer::WindowID p_window_id, i
 
 	GLWindow &win = windows[p_window_id];
 
-	// Defend against nullptr dereference if OpenGL framework failed to load
-	if (CGLSetParameter && CGLEnable) {
-		GLint dim[2];
-		dim[0] = p_width;
-		dim[1] = p_height;
-		CGLSetParameter((CGLContextObj)[win.context CGLContextObj], kCGLCPSurfaceBackingSize, &dim[0]);
-		CGLEnable((CGLContextObj)[win.context CGLContextObj], kCGLCESurfaceBackingSize);
-	}
-
 	if (OS::get_singleton()->is_hidpi_allowed()) {
 		[win.window_view setWantsBestResolutionOpenGLSurface:YES];
 	} else {

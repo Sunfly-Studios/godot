@@ -74,7 +74,16 @@
 #import <IOKit/IOKitLib.h>
 #import <IOKit/hid/IOHIDKeys.h>
 #import <IOKit/hid/IOHIDLib.h>
+#include <sys/sysctl.h>
 
+static bool _is_running_in_vm() {
+	int hv_vmm_present = 0;
+	size_t size = sizeof(hv_vmm_present);
+	if (sysctlbyname("kern.hv_vmm_present", &hv_vmm_present, &size, nullptr, 0) == 0 && hv_vmm_present == 1) {
+		return true;
+	}
+	return OS::get_singleton()->get_processor_name().contains("Virtual");
+}
 
 DisplayServerMacOS::WindowID DisplayServerMacOS::_create_window(WindowMode p_mode, VSyncMode p_vsync_mode, const Rect2i &p_rect) {
 	WindowID id;
@@ -4035,6 +4044,10 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 
 		// Add items to the menu bar.
 		NSMenu *main_menu = [NSApp mainMenu];
+		if (!main_menu) {
+			main_menu = [[NSMenu alloc] initWithTitle:@""];
+			[NSApp setMainMenu:main_menu];
+		}
 		menu_item = [main_menu addItemWithTitle:@"" action:nil keyEquivalent:@""];
 		[main_menu setSubmenu:application_menu forItem:menu_item];
 
@@ -4047,6 +4060,9 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 		[main_menu setAutoenablesItems:NO];
 
 		native_menu->_register_system_menus(main_menu, application_menu, window_menu, help_menu, dock_menu);
+		
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		[NSApp finishLaunching];
 	}
 	//!!!!!!!!!!!!!!!!!!!!!!!!!!
 	//TODO - do Vulkan and OpenGL support checks, driver selection and fallback
@@ -4323,7 +4339,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 				driver_compiled = true;
 
 				if (rendering_driver == "opengl3") {
-					bool is_vm = OS::get_singleton()->get_processor_name().contains("Virtual");
+					bool is_vm = _is_running_in_vm();
 					if (!ignore_blacklist && is_vm && fb_angle3) {
 						WARN_PRINT("Virtual Machine detected, skipping native OpenGL 3.");
 						init_failed = true;
@@ -4358,7 +4374,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 				driver_compiled = true;
 
 				if (rendering_driver == "opengl2") {
-					bool is_vm = OS::get_singleton()->get_processor_name().contains("Virtual");
+					bool is_vm = _is_running_in_vm();
 					if (!ignore_blacklist && is_vm && fb_angle2) {
 						WARN_PRINT("Virtual Machine detected, skipping native OpenGL 2.");
 						init_failed = true;
@@ -4393,7 +4409,7 @@ DisplayServerMacOS::DisplayServerMacOS(const String &p_rendering_driver, WindowM
 				driver_compiled = true;
 
 				if (rendering_driver == "opengl1") {
-					bool is_vm = OS::get_singleton()->get_processor_name().contains("Virtual");
+					bool is_vm = _is_running_in_vm();
 					if (!ignore_blacklist && is_vm && fb_angle1) {
 						WARN_PRINT("Virtual Machine detected, skipping native OpenGL 1.");
 						init_failed = true;

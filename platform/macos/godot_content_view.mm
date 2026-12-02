@@ -71,11 +71,8 @@
 	DisplayServerMacOS *ds = (DisplayServerMacOS *)DisplayServer::get_singleton();
 	if (ds && ds->has_window(window_id)) {
 		DisplayServerMacOS::WindowData &wd = ds->get_window(window_id);
-		if (!wd.im_active) {
-			return;
-		}
-
 		NSRect frameRect = [wd.window_object frame];
+		
 		if (wd.fs_transition || wd.initial_size) {
 			self.layerContentsPlacement = NSViewLayerContentsPlacementScaleAxesIndependently;
 			wd.initial_size = false;

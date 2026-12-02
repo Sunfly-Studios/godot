@@ -81,6 +81,22 @@
 	zoom_button = [NSWindow standardWindowButton:NSWindowZoomButton forStyleMask:NSWindowStyleMaskTitled];
 	[zoom_button setFrameOrigin:NSMakePoint(rtl ? 0 : spacing * 2, 0)];
 	[self addSubview:zoom_button];
+	
+	NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+
+	close_button = [NSWindow standardWindowButton:NSWindowCloseButton forStyleMask:mask];
+	[close_button setFrameOrigin:NSMakePoint(rtl ? spacing * 2 : 0, 0)];
+	[close_button setTarget:self];
+	[close_button setAction:@selector(closeButtonClicked:)];
+	[self addSubview:close_button];
+
+	miniaturize_button = [NSWindow standardWindowButton:NSWindowMiniaturizeButton forStyleMask:mask];
+	[miniaturize_button setFrameOrigin:NSMakePoint(spacing, 0)];
+	[self addSubview:miniaturize_button];
+
+	zoom_button = [NSWindow standardWindowButton:NSWindowZoomButton forStyleMask:mask];
+	[zoom_button setFrameOrigin:NSMakePoint(rtl ? 0 : spacing * 2, 0)];
+	[self addSubview:zoom_button];
 
 	offset.y = button_offset.y - zoom_button.frame.size.height / 2;
 	offset.x = button_offset.x - zoom_button.frame.size.width / 2;
@@ -147,6 +163,19 @@
 
 	mouse_in_group = false;
 	[self displayButtons];
+}
+
+- (void)closeButtonClicked:(id)sender {
+	if (!self.window) {
+		return;
+	}
+	if (self.window.delegate && [self.window.delegate respondsToSelector:@selector(windowShouldClose:)]) {
+		if ([self.window.delegate windowShouldClose:self.window]) {
+			[self.window close];
+		}
+	} else {
+		[self.window performClose:sender];
+	}
 }
 
 - (void)displayButtons {

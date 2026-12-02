@@ -50,6 +50,9 @@
 #include <os/log.h>
 #include <sys/sysctl.h>
 
+// Strong reference to prevent autorelease pool in removing this
+static GodotApplicationDelegate *app_delegate = nil;
+
 void OS_MacOS::pre_wait_observer_cb(CFRunLoopObserverRef p_observer, CFRunLoopActivity p_activiy, void *p_context) {
 	// Prevent main loop from sleeping and redraw window during modal popup display.
 	// Do not redraw when rendering is done from the separate thread, it will conflict with the OpenGL context updates.
@@ -1005,6 +1008,13 @@ void OS_MacOS::run() {
 
 OS_MacOS::OS_MacOS() {
 	pre_wait_observer = nullptr;
+
+	@autoreleasepool {
+		[GodotApplication sharedApplication];
+		app_delegate = [[GodotApplicationDelegate alloc] init];
+		[NSApp setDelegate:app_delegate];
+		[NSApp setMainMenu:[[NSMenu alloc] init]];
+	}
 
 	if (is_sandboxed()) {
 		// Load security-scoped bookmarks, request access, remove stale or invalid bookmarks.

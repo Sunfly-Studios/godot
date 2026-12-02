@@ -1391,7 +1391,7 @@ void NativeMenuMacOS::clear(const RID &p_rid) {
 	ERR_FAIL_COND_MSG(_is_menu_opened(md->menu), "Can't remove open menu!");
 
 	// Add main_menu to the protected system loop
-	if (p_rid == application_menu || p_rid == window_menu || p_rid == help_menu || p_rid == main_menu) {
+	if (p_rid == application_menu || p_rid == window_menu || p_rid == help_menu) {
 		int start = _get_system_menu_start(md->menu);
 		int count = _get_system_menu_count(md->menu);
 		for (int i = start + count - 1; i >= start; i--) {
@@ -1401,9 +1401,6 @@ void NativeMenuMacOS::clear(const RID &p_rid) {
 		[md->menu removeAllItems];
 	}
 
-	// Completely comment out this code. 
-	// They are no longer being destroyed in the first place.
-/*
 	if (p_rid == main_menu) {
 		// Restore Apple, Window and Help menu.
 		MenuData *md_app = menus.get_or_null(application_menu);
@@ -1422,7 +1419,6 @@ void NativeMenuMacOS::clear(const RID &p_rid) {
 			[md->menu setSubmenu:md_hlp->menu forItem:menu_item];
 		}
 	}
-*/
 }
 
 NativeMenuMacOS::NativeMenuMacOS() {}
