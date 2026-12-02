@@ -1174,6 +1174,30 @@ private:
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Unbind state");
 	}
 
+	_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_weight) {
+		for (uint32_t i = 0; i < p_vert_count; i++) {
+			uint8_t *v = p_base + (i * p_stride);
+			float *pos_f = reinterpret_cast<float *>(v + p_pos_ofs);
+			GLES1::GLfixed_t *pos_x = reinterpret_cast<GLES1::GLfixed_t *>(pos_f);
+			pos_x[0] = _gl_float_to_fixed16(pos_f[0]);
+			pos_x[1] = _gl_float_to_fixed16(pos_f[1]);
+			pos_x[2] = _gl_float_to_fixed16(pos_f[2]);
+
+			if (p_has_uv) {
+				float *uv_f = reinterpret_cast<float *>(v + p_uv_ofs);
+				GLES1::GLfixed_t *uv_x = reinterpret_cast<GLES1::GLfixed_t *>(uv_f);
+				uv_x[0] = _gl_float_to_fixed16(uv_f[0]);
+				uv_x[1] = _gl_float_to_fixed16(uv_f[1]);
+			}
+
+			if (p_has_weight) {
+				float *w_f = reinterpret_cast<float *>(v + p_weight_ofs);
+				GLES1::GLfixed_t *w_x = reinterpret_cast<GLES1::GLfixed_t *>(w_f);
+				w_x[0] = _gl_float_to_fixed16(w_f[0]);
+			}
+		}
+	}
+
 	// Tracks the chuncked lights
 	struct GlActiveLight {
 		RS::LightType type = RS::LIGHT_DIRECTIONAL;
@@ -1396,30 +1420,6 @@ private:
 				info_type = RS::VIEWPORT_RENDER_INFO_TYPE_VISIBLE;
 			}
 			r_rendering_info->info[info_type][RS::VIEWPORT_RENDER_INFO_DRAW_CALLS_IN_FRAME]++;
-		}
-	}
-
-	_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_weight) {
-		for (uint32_t i = 0; i < p_vert_count; i++) {
-			uint8_t *v = p_base + (i * p_stride);
-			float *pos_f = reinterpret_cast<float *>(v + p_pos_ofs);
-			GLES1::GLfixed_t *pos_x = reinterpret_cast<GLES1::GLfixed_t *>(pos_f);
-			pos_x[0] = _gl_float_to_fixed16(pos_f[0]);
-			pos_x[1] = _gl_float_to_fixed16(pos_f[1]);
-			pos_x[2] = _gl_float_to_fixed16(pos_f[2]);
-
-			if (p_has_uv) {
-				float *uv_f = reinterpret_cast<float *>(v + p_uv_ofs);
-				GLES1::GLfixed_t *uv_x = reinterpret_cast<GLES1::GLfixed_t *>(uv_f);
-				uv_x[0] = _gl_float_to_fixed16(uv_f[0]);
-				uv_x[1] = _gl_float_to_fixed16(uv_f[1]);
-			}
-
-			if (p_has_weight) {
-				float *w_f = reinterpret_cast<float *>(v + p_weight_ofs);
-				GLES1::GLfixed_t *w_x = reinterpret_cast<GLES1::GLfixed_t *>(w_f);
-				w_x[0] = _gl_float_to_fixed16(w_f[0]);
-			}
 		}
 	}
 
