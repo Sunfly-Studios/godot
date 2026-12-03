@@ -61,14 +61,22 @@ public:
 	GLint max_texture_image_units = 0;
 	GLint max_texture_size = 0;
 	GLint max_viewport_size[2] = { 0, 0 };
+
+	// Limits
 	GLint64 max_uniform_buffer_size = 0;
+	GLint max_vertex_uniform_vectors = 128;
+	uint32_t max_mpi_instances = 16;
 	uint32_t max_shader_varyings = 0;
-	uint32_t context_generation = 1;
 
 	int64_t max_renderable_elements = 0;
 	int64_t max_renderable_lights = 0;
 	int64_t max_lights_per_object = 0;
+	uint32_t max_frame_vertices = 0;
+	uint32_t max_frame_primitives = 0;
+	uint64_t max_batcher_vram_bytes = 64ULL * 1024ULL * 1024ULL;
+	uint32_t max_canvas_polygon_buffer_bytes = 2048U * 1024U;
 
+	uint32_t context_generation = 1;
 	bool generate_wireframes = false;
 
 	HashSet<String> extensions;

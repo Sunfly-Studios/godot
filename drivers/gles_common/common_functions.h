@@ -32,24 +32,37 @@
 #define COMMON_FUNCTIONS_GLES_COMMON_H
 
 #include "core/typedefs.h"
+#include "drivers/rasterizer_common/rasterizer_primitive_utils.h"
 #include "platform_gl.h"
 
 _FORCE_INLINE_ GLenum _gl_get_primitive_type(RS::PrimitiveType p_primitive) {
-    constexpr GLenum PRIM[5] = { GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP };
-    return PRIM[int(p_primitive)];
+	constexpr GLenum PRIM[5] = { GL_POINTS, GL_LINES, GL_LINE_STRIP, GL_TRIANGLES, GL_TRIANGLE_STRIP };
+	return PRIM[int(p_primitive)];
 }
 
 _FORCE_INLINE_ uint32_t _gl_indices_to_primitives_3d(RS::PrimitiveType p_primitive, uint32_t p_indices) {
-    constexpr uint32_t DIVISOR[RS::PRIMITIVE_MAX] = { 1, 2, 1, 3, 1 };
-    constexpr uint32_t SUBSTRACTOR[RS::PRIMITIVE_MAX] = { 0, 0, 1, 0, 1 };
+	return _raster_util_indices_to_primitives(p_primitive, p_indices);
+}
 
-    if (
-        p_primitive <= 0 &&
-        unlikely(p_primitive >= RS::PRIMITIVE_MAX || p_indices < SUBSTRACTOR[p_primitive])
-    ) {
-        return 0;
-    }
-    return (p_indices - SUBSTRACTOR[p_primitive]) / DIVISOR[p_primitive];
+_FORCE_INLINE_ uint32_t _gl_indices_to_primitives_2d(GLenum p_primitive, uint32_t p_indices) {
+	switch (p_primitive) {
+		case GL_POINTS:
+			return _raster_util_indices_to_primitives(TOPOLOGY_POINTS, p_indices);
+		case GL_LINES:
+			return _raster_util_indices_to_primitives(TOPOLOGY_LINES, p_indices);
+		case GL_LINE_STRIP:
+			return _raster_util_indices_to_primitives(TOPOLOGY_LINE_STRIP, p_indices);
+		case GL_LINE_LOOP:
+			return _raster_util_indices_to_primitives(TOPOLOGY_LINE_LOOP, p_indices);
+		case GL_TRIANGLES:
+			return _raster_util_indices_to_primitives(TOPOLOGY_TRIANGLES, p_indices);
+		case GL_TRIANGLE_STRIP:
+			return _raster_util_indices_to_primitives(TOPOLOGY_TRIANGLE_STRIP, p_indices);
+		case GL_TRIANGLE_FAN:
+			return _raster_util_indices_to_primitives(TOPOLOGY_TRIANGLE_FAN, p_indices);
+		default:
+			return 0U;
+	}
 }
 
 #endif // COMMON_FUNCTIONS_GLES_COMMON_H

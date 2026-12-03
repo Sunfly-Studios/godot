@@ -709,6 +709,13 @@ private:
 				if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
 					glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
 				}
+				if (bdata.transient_overflow_pools[i].allocated_bytes > 0) {
+					if (bdata.allocated_vram_bytes >= bdata.transient_overflow_pools[i].allocated_bytes) {
+						bdata.allocated_vram_bytes = (bdata.allocated_vram_bytes - bdata.transient_overflow_pools[i].allocated_bytes);
+					} else {
+						bdata.allocated_vram_bytes = 0ULL;
+					}
+				}
 			}
 			bdata.transient_overflow_pools.clear();
 			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: free transient overflow pools");
@@ -724,6 +731,16 @@ private:
 		if (r_pool.gl_index_buffer != 0) {
 			glDeleteBuffers(1, &r_pool.gl_index_buffer);
 			r_pool.gl_index_buffer = 0;
+		}
+		if (r_pool.allocated_bytes > 0) {
+			bdata.allocated_vram_bytes = (bdata.allocated_vram_bytes >= r_pool.allocated_bytes) ? (bdata.allocated_vram_bytes - r_pool.allocated_bytes) : 0ULL;
+			r_pool.allocated_bytes = 0;
+		}
+
+		// Enforce VRAM ceiling before issuing GPU allocations.
+		const uint64_t required_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
+		if (unlikely(!bdata.can_allocate_vram(required_bytes))) {
+			return false;
 		}
 
 		glGenBuffers(1, &r_pool.gl_vertex_buffer);
@@ -761,6 +778,8 @@ private:
 			return false;
 		}
 
+		r_pool.allocated_bytes = required_bytes;
+		bdata.allocated_vram_bytes += required_bytes;
 		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: pool allocation");
 		return true;
 	}
@@ -785,6 +804,14 @@ private:
 					if (pool.gl_index_buffer != 0) {
 						glDeleteBuffers(1, &pool.gl_index_buffer);
 						pool.gl_index_buffer = 0;
+					}
+					if (pool.allocated_bytes > 0) {
+						if (bdata.allocated_vram_bytes >= pool.allocated_bytes) {
+							bdata.allocated_vram_bytes = (bdata.allocated_vram_bytes - pool.allocated_bytes);
+						} else {
+							bdata.allocated_vram_bytes = 0ULL;
+						}
+						pool.allocated_bytes = 0;
 					}
 					live_pools--;
 				}
@@ -1329,9 +1356,9 @@ private:
 		return false;
 	}
 	_FORCE_INLINE_ uint32_t _batch_get_mpi_palette_capacity() const {
-		// Hardcoded to 32 instances to match the uniform palette array size
-		// in the scene shader
-		return 32U;
+		// Maximum to 32 instances to match the uniform palette array size
+		// in the scene shader and derived from hardware vertex uniform capacity.
+		return CLAMP(GLES2_CONFIG->max_mpi_instances, 2U, 32U);
 	}
 	bool batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool _batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const;

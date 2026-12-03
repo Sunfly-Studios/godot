@@ -1506,6 +1506,16 @@ private:
 			glDeleteBuffers(1, &r_pool.gl_index_buffer);
 			r_pool.gl_index_buffer = 0;
 		}
+		if (r_pool.allocated_bytes > 0) {
+			bdata.allocated_vram_bytes = (bdata.allocated_vram_bytes >= r_pool.allocated_bytes) ? (bdata.allocated_vram_bytes - r_pool.allocated_bytes) : 0ULL;
+			r_pool.allocated_bytes = 0;
+		}
+
+		// Enforce VRAM ceiling before issuing GPU allocations.
+		const uint64_t required_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
+		if (unlikely(!bdata.can_allocate_vram(required_bytes))) {
+			return false;
+		}
 
 		glGenBuffers(1, &r_pool.gl_vertex_buffer);
 		glGenBuffers(1, &r_pool.gl_index_buffer);
@@ -1542,6 +1552,8 @@ private:
 			return false;
 		}
 
+		r_pool.allocated_bytes = required_bytes;
+		bdata.allocated_vram_bytes += required_bytes;
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_allocate_vbo_pool: pool allocation");
 		return true;
 	}
@@ -1554,6 +1566,13 @@ private:
 				}
 				if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
 					glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
+				}
+				if (bdata.transient_overflow_pools[i].allocated_bytes > 0) {
+					if (bdata.allocated_vram_bytes >= bdata.transient_overflow_pools[i].allocated_bytes) {
+						bdata.allocated_vram_bytes = (bdata.allocated_vram_bytes - bdata.transient_overflow_pools[i].allocated_bytes);
+					} else {
+						bdata.allocated_vram_bytes = 0ULL;
+					}
 				}
 			}
 			bdata.transient_overflow_pools.clear();
@@ -1581,6 +1600,14 @@ private:
 					if (pool.gl_index_buffer != 0) {
 						glDeleteBuffers(1, &pool.gl_index_buffer);
 						pool.gl_index_buffer = 0;
+					}
+					if (pool.allocated_bytes > 0) {
+						if (bdata.allocated_vram_bytes >= pool.allocated_bytes) {
+							bdata.allocated_vram_bytes = (bdata.allocated_vram_bytes - pool.allocated_bytes);
+						} else {
+							bdata.allocated_vram_bytes = 0ULL;
+						}
+						pool.allocated_bytes = 0;
 					}
 					live_pools--;
 				}

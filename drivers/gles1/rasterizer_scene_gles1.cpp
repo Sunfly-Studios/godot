@@ -2383,7 +2383,21 @@ void RasterizerSceneGLES1::batch_get_hardware_limits(BatchType::BatchLimits &r_l
 	// to reduce internal fragmentation and per-slab spikes.
 	r_limits.max_vertices_per_buffer = 65535;
 	r_limits.max_indices_per_buffer = 131072;
-	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
+
+	// Populate proactive frame and VRAM budgets from config.
+	r_limits.max_frame_vertices = GLES1_CONFIG->max_frame_vertices;
+	r_limits.max_frame_primitives = GLES1_CONFIG->max_frame_primitives;
+	r_limits.max_vram_bytes = GLES1_CONFIG->max_batcher_vram_bytes;
+
+	// Scale slab size proportionally under tight VRAM ceilings
+	// so multiple ring/persistent slabs fit.
+	if (r_limits.max_vram_bytes <= 8ULL * 1024ULL * 1024ULL) {
+		r_limits.max_vbo_bytes = 512U * 1024U;
+	} else if (r_limits.max_vram_bytes <= 16ULL * 1024ULL * 1024ULL) {
+		r_limits.max_vbo_bytes = 1024U * 1024U;
+	} else {
+		r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
+	}
 
 	// For GLES1 we do stuff manually via CPU-side transforms,
 	// but we do heavily depend on matrix palettes to improve
@@ -3212,6 +3226,11 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		if (use_overflow) {
 			const uint32_t ovf_idx = bdata.transient_ring_advances_in_pass - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
 			if (ovf_idx >= bdata.transient_overflow_pools.size()) {
+				// Refuse unbounded overflow pool growth when at the VRAM ceiling.
+				const uint64_t required_bytes = static_cast<uint64_t>(max_vbo_bytes) + static_cast<uint64_t>(max_ibo_bytes);
+				if (unlikely(!bdata.can_allocate_vram(required_bytes))) {
+					return false;
+				}
 				bdata.transient_overflow_pools.resize(ovf_idx + 1);
 			}
 			ring_ptr = &bdata.transient_overflow_pools[ovf_idx];

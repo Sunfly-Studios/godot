@@ -103,6 +103,9 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p
 		return;
 	}
 
+	// Reset proactive per-frame vertex/primitive counters once per frame.
+	bdata.reset_frame_budgets_if_new_frame(RSG::rasterizer->get_frame_number());
+
 	// Bypass the batcher entirely and dispatch directly through RSII
 	// if staging buffers failed to initialize or batching is disabled.
 	if (!bdata.is_initialized || !bdata.settings_use_batching) {
@@ -136,6 +139,13 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p
 
 			typename T_API::MaterialData *material = get_this()->batch_get_material_data(first_surface);
 			RS::PrimitiveType primitive = first_surface->primitive;
+
+			// Account for multi-pass replay geometry against the proactive frame budget.
+			const uint32_t replay_prims = BatchData3D::estimate_primitives(primitive, batch.num_indices);
+			if (unlikely(!bdata.try_consume_frame_budget(batch.num_verts, replay_prims, p_pass_mode, true))) {
+				WARN_PRINT_ONCE("GLES Scene Batcher: Secondary pass budget threshold reached during replay. Shedding remaining replay geometry.");
+				return;
+			}
 
 			bdata.fvf = batch.fvf;
 			_prepare_unit_vertices_for_fvf(batch.fvf);
@@ -200,6 +210,17 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		// Get total verts counts
 		uint32_t instances = surface->owner->instance_count >= 0 ? surface->owner->instance_count : 1;
 		if (instances == 0) {
+			continue;
+		}
+
+		// Proactively enforce per-frame vertex and primitive budgets across all lanes
+		// before geometry enters staging or immediate submission.
+		const uint64_t total_surface_verts_64 = static_cast<uint64_t>(base_verts) * static_cast<uint64_t>(instances);
+		const uint64_t total_surface_prims_64 = static_cast<uint64_t>(BatchData3D::estimate_primitives(surface->primitive, base_indices)) * static_cast<uint64_t>(instances);
+		const uint32_t total_surface_verts = static_cast<uint32_t>(MIN(total_surface_verts_64, static_cast<uint64_t>(UINT32_MAX)));
+		const uint32_t total_surface_prims = static_cast<uint32_t>(MIN(total_surface_prims_64, static_cast<uint64_t>(UINT32_MAX)));
+		if (unlikely(!bdata.try_consume_frame_budget(total_surface_verts, total_surface_prims, bdata.pass_mode, false))) {
+			WARN_PRINT_ONCE("GLES Scene Batcher: Per-frame vertex/primitive budget reached. Dropping excess geometry for this frame.");
 			continue;
 		}
 

@@ -394,6 +394,8 @@ void RasterizerCanvasGLES1::initialize() {
 		uint32_t poly_size = GLOBAL_DEF("rendering/limits/buffers/canvas_polygon_buffer_size_kb", 128);
 		poly_size = MAX(poly_size, (uint32_t)128); // minimum 128k
 		poly_size *= 1024;
+		// Clamp initial allocation to the proactive polygon buffer VRAM ceiling.
+		poly_size = MIN(poly_size, GLES1_CONFIG->max_canvas_polygon_buffer_bytes);
 
 		data.polygon_buffer = 0;
 		if (GLES1_CONFIG->support_vbo) {
@@ -416,6 +418,7 @@ void RasterizerCanvasGLES1::initialize() {
 		uint32_t index_size = GLOBAL_DEF("rendering/limits/buffers/canvas_polygon_index_buffer_size_kb", 128);
 		index_size = MAX(index_size, (uint32_t)128);
 		index_size *= 1024;
+		index_size = MIN(index_size, GLES1_CONFIG->max_canvas_polygon_buffer_bytes);
 
 		data.polygon_index_buffer = 0;
 
@@ -1962,18 +1965,15 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				glMatrixMode(GL_MODELVIEW);
 				glPushMatrix();
 				glEnableClientState(GL_VERTEX_ARRAY);
-				glBindBuffer(GL_ARRAY_BUFFER, 0); // Ensure client pointers
-				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+				if (GLES1_CONFIG->support_vbo) {
+					glBindBuffer(GL_ARRAY_BUFFER, 0); // Ensure client pointers
+					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+				}
 
 				if (config->is_android_emulator) {
 					// Emulator bug: glColorMask is ignored on FBOs.
 					// Force the geometry to be fully transparent.
 					GLES1::Router::color4(0.0f, 0.0f, 0.0f, 0.0f);
-				}
-
-				// Clear IBOs
-				if (config->support_vbo) {
-					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 				}
 				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: shadow state setup");
 
@@ -2462,6 +2462,11 @@ void RasterizerCanvasGLES1::disable_scissor() const {
 	glDisable(GL_SCISSOR_TEST);
 }
 
+void RasterizerCanvasGLES1::batch_get_frame_budget_limits(uint32_t &r_max_verts, uint32_t &r_max_prims) const {
+	r_max_verts = GLES1_CONFIG->max_frame_vertices;
+	r_max_prims = GLES1_CONFIG->max_frame_primitives;
+}
+
 void RasterizerCanvasGLES1::_bind_quad_buffer() const {
 	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
@@ -2879,7 +2884,9 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::batch_render_generic: glDrawElements (BT_RECT)");
 		} break;
 		case BatcherEnums::BT_POLY: {
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			if (GLES1_CONFIG->support_vbo) {
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			}
 			int num_elements = p_batch.num_commands;
 			glDrawArrays(GL_TRIANGLES, 0, num_elements);
 			record_render_info(GL_TRIANGLES, num_elements);
@@ -4444,7 +4451,12 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 #endif
 	}
 
-	bool use_vbo = (data.polygon_buffer != 0);
+	// Route oversized primitives to client memory if we might overflow VRAM
+	bool use_vbo = (
+		GLES1_CONFIG->support_vbo &&
+		data.polygon_buffer != 0 &&
+		total_size <= GLES1_CONFIG->max_canvas_polygon_buffer_bytes
+	);
 	const void *vtx_gl_ptr = vtx_src_ptr;
 	const void *col_gl_ptr = col_src_ptr;
 	const void *uv_gl_ptr = uv_src_ptr;
@@ -4453,7 +4465,7 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
 		if (total_size > data.polygon_buffer_size) {
 			// Orphan the buffer and upload new data
-			data.polygon_buffer_size = next_power_of_2(total_size);
+			data.polygon_buffer_size = MIN(next_power_of_2(total_size), GLES1_CONFIG->max_canvas_polygon_buffer_bytes);
 		}
 
 		uint32_t offset = 0;
@@ -4758,7 +4770,14 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 		}
 	}
 
-	bool use_vbo = (data.polygon_buffer != 0 && data.polygon_index_buffer != 0);
+	const uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
+	// Route oversized primitives to client memory if we might overflow VRAM
+	bool use_vbo = (
+		GLES1_CONFIG->support_vbo &&
+		data.polygon_buffer != 0 &&
+		data.polygon_index_buffer != 0 &&
+		total_size <= GLES1_CONFIG->max_canvas_polygon_buffer_bytes
+	);
 	const void *pts_gl_ptr = pts_src_ptr;
 	const void *uv_gl_ptr = uv_src_ptr;
 	const void *col_gl_ptr = col_src_ptr;
@@ -4766,9 +4785,8 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 	if (use_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
 
-		const uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
 		if (total_size > data.polygon_buffer_size) {
-			data.polygon_buffer_size = next_power_of_2(total_size);
+			data.polygon_buffer_size = MIN(next_power_of_2(total_size), GLES1_CONFIG->max_canvas_polygon_buffer_bytes);
 		}
 
 		uint32_t offset = 0;
@@ -4910,7 +4928,18 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 		// GLES1 strictly requires 16-bit indices.
 		if (unlikely(pd.points.size() > 65535)) {
 			ERR_PRINT_ONCE("GLES1: Cannot draw polygon with more than 65535 vertices due to 16-bit index hardware limits.");
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+			// Clean up before returning.
+			_cleanup_canvas_group_combiners();
+			glDisableClientState(GL_VERTEX_ARRAY);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			glDisableClientState(GL_COLOR_ARRAY);
+			glDisable(GL_TEXTURE_2D);
+			if (GLES1_CONFIG->support_vbo) {
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: 16-bit index limit cleanup");
 			return;
 		}
 
@@ -4919,14 +4948,17 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 			indices_16[i] = (uint16_t)pd.indices[i];
 		}
 
-		bool use_ibo = use_vbo && data.polygon_index_buffer != 0;
+		const uint32_t index_size = static_cast<uint32_t>(index_count) * sizeof(uint16_t);
+		bool use_ibo = (
+			use_vbo &&
+			data.polygon_index_buffer != 0 &&
+			index_size <= GLES1_CONFIG->max_canvas_polygon_buffer_bytes
+		);
 		if (use_ibo) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.polygon_index_buffer);
 
-			uint32_t index_size = index_count * sizeof(uint16_t);
-
 			if (index_size > data.polygon_index_buffer_size) {
-				data.polygon_index_buffer_size = next_power_of_2(index_size);
+				data.polygon_index_buffer_size = MIN(next_power_of_2(index_size), GLES1_CONFIG->max_canvas_polygon_buffer_bytes);
 			}
 
 			bool upload_success = _buffer_orphan_and_upload_2d(data.polygon_index_buffer_size, 0, index_size, indices_16, GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
@@ -5042,7 +5074,10 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES1::request_polygon(const Vec
 	Vector<uint8_t> polygon_buffer;
 	polygon_buffer.resize(buffer_size * sizeof(float));
 	{
-		glBindBuffer(GL_ARRAY_BUFFER, pb.vertex_buffer);
+		if (GLES1_CONFIG->support_vbo && pb.vertex_buffer != 0) {
+			glBindBuffer(GL_ARRAY_BUFFER, pb.vertex_buffer);
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glBindBuffer(GL_ARRAY_BUFFER)");
+		}
 		uint8_t *r = polygon_buffer.ptrw();
 		uint32_t base_offset = 0;
 
@@ -5113,27 +5148,34 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES1::request_polygon(const Vec
 		}
 
 		ERR_FAIL_COND_V(base_offset != stride, 0);
-		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, pb.vertex_buffer, vertex_count * stride * sizeof(float), polygon_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D vertex buffer");
+		if (GLES1_CONFIG->support_vbo && pb.vertex_buffer != 0) {
+			GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, pb.vertex_buffer, vertex_count * stride * sizeof(float), polygon_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D vertex buffer");
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: buffer_allocate_data vertex");
+		}
 	}
 
 	if (p_indices.size()) {
+		// Pack 16-bit indices
 		Vector<uint8_t> index_buffer;
-		index_buffer.resize(p_indices.size() * sizeof(int32_t));
+		index_buffer.resize(p_indices.size() * sizeof(uint16_t));
 		{
 			uint8_t *w = index_buffer.ptrw();
 			const int32_t *indices_ptr = p_indices.ptr();
 			for (int i = 0; i < p_indices.size(); i++) {
-				unaligned_write<int32_t>(w + i * sizeof(int32_t), indices_ptr[i]);
+				unaligned_write<uint16_t>(w + i * sizeof(uint16_t), static_cast<uint16_t>(indices_ptr[i]));
 			}
 		}
 
 		if (GLES1_CONFIG->support_vbo) {
 			glGenBuffers(1, &pb.index_buffer);
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer);
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glGenBuffers(pb.index_buffer)");
+			if (pb.index_buffer != 0) {
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer);
+				// Multiply size by 2 (sizeof(uint16_t))
+				GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * sizeof(uint16_t), index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
+				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: buffer_allocate_data index");
+			}
 		}
-
-		// Multiply size by 2 (sizeof(uint16_t))
-		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * 2, index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
 		pb.count = p_indices.size();
 	}
 
