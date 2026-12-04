@@ -653,7 +653,7 @@ public:
 		Callable::CallError cerr;
 		Variant ret;
 
-		callp(p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args), ret, cerr);
+		callp(p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs), ret, cerr);
 		if (cerr.error != Callable::CallError::CALL_OK) {
 			_variant_call_error(p_method, cerr);
 		}
@@ -957,18 +957,18 @@ template <typename... VarArgs>
 Variant Callable::call(const VarArgs &...p_args) const {
 	Variant ret;
 	CallError ce;
-	callp(make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args), ret, ce);
+	callp(PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs), ret, ce);
 	return ret;
 }
 
 template <typename... VarArgs>
 void Callable::call_deferred(const VarArgs &...p_args) const {
-	return call_deferredp(make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+	return call_deferredp(PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 }
 
 template <typename... VarArgs>
 Callable Callable::bind(const VarArgs &...p_args) const {
-	return bindp(make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+	return bindp(PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 }
 
 Variant &Array::Iterator::operator*() const {

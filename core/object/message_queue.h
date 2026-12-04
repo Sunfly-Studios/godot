@@ -108,7 +108,7 @@ public:
 	Error push_callp(ObjectID p_id, const StringName &p_method, const Variant **p_args, int p_argcount, bool p_show_error = false);
 	template <typename... VarArgs>
 	Error push_call(ObjectID p_id, const StringName &p_method, const VarArgs &...p_args) {
-		return push_callp(p_id, p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return push_callp(p_id, p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	Error push_callablep(const Callable &p_callable, const Variant **p_args, int p_argcount, bool p_show_error = false);
@@ -117,13 +117,13 @@ public:
 
 	template <typename... VarArgs>
 	Error push_callable(const Callable &p_callable, const VarArgs &...p_args) {
-		return push_callablep(p_callable, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return push_callablep(p_callable, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	Error push_callp(Object *p_object, const StringName &p_method, const Variant **p_args, int p_argcount, bool p_show_error = false);
 	template <typename... VarArgs>
 	Error push_call(Object *p_object, const StringName &p_method, const VarArgs &...p_args) {
-		return push_callp(p_object, p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return push_callp(p_object, p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	Error push_notification(Object *p_object, int p_notification);

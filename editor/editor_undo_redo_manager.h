@@ -92,12 +92,12 @@ public:
 
 	template <typename... VarArgs>
 	void add_do_method(Object *p_object, const StringName &p_method, const VarArgs &...p_args) {
-		add_do_methodp(p_object, p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		add_do_methodp(p_object, p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	template <typename... VarArgs>
 	void add_undo_method(Object *p_object, const StringName &p_method, const VarArgs &...p_args) {
-		add_undo_methodp(p_object, p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		add_undo_methodp(p_object, p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	void _add_do_method(const Variant **p_args, int p_argcount, Callable::CallError &r_error);

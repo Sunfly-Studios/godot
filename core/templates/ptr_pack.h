@@ -33,31 +33,39 @@
 
 #include "core/typedefs.h"
 
-#include <memory>
+#include <utility>
 
 template <typename T, size_t N>
-struct PtrPack {
-	const T *pointers[N];
+class PtrPack {
+	T _values[N];
+	const T *_pointers[N];
 
-	_ALWAYS_INLINE_ constexpr const T **ptr() { return pointers; }
-	_ALWAYS_INLINE_ constexpr const T *const *ptr() const { return pointers; }
+	template <size_t... Is, typename... Args>
+	_ALWAYS_INLINE_ constexpr PtrPack(IndexSequence<Is...>, Args &&...p_args) :
+			_values{ std::forward<Args>(p_args)... }, _pointers{ (_values + Is)... } {}
+
+public:
+	_FORCE_INLINE_ constexpr const T **ptr() { return _pointers; }
+	_FORCE_INLINE_ constexpr const T *const *ptr() const { return _pointers; }
+
+	// Doing this prevents accidentally moving it and
+	// leaving dangling pointers
+	constexpr PtrPack() = default;
+	PtrPack(const PtrPack &) = delete;
+	PtrPack(PtrPack &&) = delete;
+	PtrPack &operator=(const PtrPack &) = delete;
+	PtrPack &operator=(PtrPack &&) = delete;
+
+	template <typename... Args>
+	_FORCE_INLINE_ constexpr PtrPack(Args &&...p_args) :
+			PtrPack(typename BuildIndexSequence<sizeof...(Args)>::Type{}, std::forward<Args>(p_args)...) {}
 };
 
 template <typename T>
-struct PtrPack<T, 0> {
+class PtrPack<T, 0> {
+public:
 	_ALWAYS_INLINE_ constexpr const T **ptr() { return nullptr; }
 	_ALWAYS_INLINE_ constexpr const T *const *ptr() const { return nullptr; }
 };
-
-// Transforms addresses of arguments into array of pointers. If used with temporaries
-// must be called directly inside the function call site and used immediately.
-template <typename T, typename... Args>
-_ALWAYS_INLINE_ static constexpr PtrPack<T, sizeof...(Args)> make_ptr_pack(const Args &...p_args) {
-	if constexpr (sizeof...(Args) > 0) {
-		return PtrPack<T, sizeof...(Args)>{ { std::addressof(p_args)... } };
-	} else {
-		return PtrPack<T, 0>{};
-	}
-}
 
 #endif // PTR_PACK_H

@@ -1012,7 +1012,7 @@ public:
 	template <typename... VarArgs>
 	Variant call(const StringName &p_method, const VarArgs &...p_args) {
 		Callable::CallError cerr;
-		const Variant ret = callp(p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args), cerr);
+		const Variant ret = callp(p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs), cerr);
 		if (cerr.error == Callable::CallError::CALL_OK) {
 			return ret;
 		}
@@ -1062,7 +1062,7 @@ public:
 
 	template <typename... VarArgs>
 	Error emit_signal(const StringName &p_name, const VarArgs &...p_args) {
-		return emit_signalp(p_name, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return emit_signalp(p_name, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	MTVIRTUAL Error emit_signalp(const StringName &p_name, const Variant **p_args, int p_argcount);

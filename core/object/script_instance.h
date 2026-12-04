@@ -60,7 +60,7 @@ public:
 	template <typename... VarArgs>
 	Variant call(const StringName &p_method, const VarArgs &...p_args) {
 		Callable::CallError cerr;
-		return callp(p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args), cerr);
+		return callp(p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs), cerr);
 	}
 
 	virtual Variant call_const(const StringName &p_method, const Variant **p_args, int p_argcount, Callable::CallError &r_error); // implement if language supports const functions

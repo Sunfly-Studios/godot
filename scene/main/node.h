@@ -780,7 +780,7 @@ public:
 	void call_deferred_thread_groupp(const StringName &p_method, const Variant **p_args, int p_argcount, bool p_show_error = false);
 	template <typename... VarArgs>
 	void call_deferred_thread_group(const StringName &p_method, const VarArgs &...p_args) {
-		call_deferred_thread_groupp(p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		call_deferred_thread_groupp(p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 	void set_deferred_thread_group(const StringName &p_property, const Variant &p_value);
 	void notify_deferred_thread_group(int p_notification);
@@ -788,7 +788,7 @@ public:
 	void call_thread_safep(const StringName &p_method, const Variant **p_args, int p_argcount, bool p_show_error = false);
 	template <typename... VarArgs>
 	void call_thread_safe(const StringName &p_method, const VarArgs &...p_args) {
-		call_deferred_thread_groupp(p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		call_deferred_thread_groupp(p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 	void set_thread_safe(const StringName &p_property, const Variant &p_value);
 	void notify_thread_safe(int p_notification);
@@ -836,13 +836,13 @@ typedef HashSet<Node *, Node::Comparator> NodeSet;
 // See this StackOverflow question for more information: https://stackoverflow.com/questions/495021/why-can-templates-only-be-implemented-in-the-header-file
 
 template <typename... VarArgs>
-Error Node::rpc(const StringName &p_method, const VarArgs &...p_args) {
+_ALWAYS_INLINE_ Error Node::rpc(const StringName &p_method, const VarArgs &...p_args) {
 	return rpc_id(0, p_method, p_args...);
 }
 
 template <typename... VarArgs>
 Error Node::rpc_id(int p_peer_id, const StringName &p_method, const VarArgs &...p_args) {
-	return rpcp(p_peer_id, p_method, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+	return rpcp(p_peer_id, p_method, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 }
 
 #ifdef DEBUG_ENABLED

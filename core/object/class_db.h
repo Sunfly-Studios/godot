@@ -70,8 +70,7 @@ MethodDefinition D_METHODP(const char *p_name, const char *const **p_args, uint3
 
 template <typename... Args>
 MethodDefinition D_METHOD(const char *p_name, const Args &...p_args) {
-	using char_ptr = const char *;
-	return D_METHODP(p_name, make_ptr_pack<char_ptr>(char_ptr(p_args)...).ptr(), sizeof...(p_args));
+	return D_METHODP(p_name, PtrPack<const char *, sizeof...(Args)>(p_args...).ptr(), sizeof...(Args));
 }
 
 #else
@@ -352,7 +351,7 @@ public:
 		if constexpr (std::is_same_v<typename member_function_traits<M>::return_type, Object *>) {
 			bind->set_return_type_is_raw_object_ptr(true);
 		}
-		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, false, p_method_name, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, false, p_method_name, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	template <typename M, M m_method, typename N, typename... VarArgs>
@@ -369,7 +368,7 @@ public:
 		if constexpr (std::is_same_v<typename member_function_traits<M>::return_type, Object *>) {
 			bind->set_return_type_is_raw_object_ptr(true);
 		}
-		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, false, p_method_name, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, false, p_method_name, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	template <typename M, M m_method, typename N, typename... VarArgs>
@@ -385,7 +384,7 @@ public:
 		if constexpr (std::is_same_v<typename member_function_traits<M>::return_type, Object *>) {
 			bind->set_return_type_is_raw_object_ptr(true);
 		}
-		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, true, p_method_name, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, true, p_method_name, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	template <typename M, M m_method, typename N, typename... VarArgs>
@@ -402,7 +401,7 @@ public:
 		if constexpr (std::is_same_v<typename member_function_traits<M>::return_type, Object *>) {
 			bind->set_return_type_is_raw_object_ptr(true);
 		}
-		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, true, p_method_name, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		return bind_methodfi(METHOD_FLAGS_DEFAULT, bind, true, p_method_name, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	template <typename M>

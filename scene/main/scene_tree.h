@@ -301,12 +301,12 @@ public:
 	template <typename... VarArgs>
 	// `call_group()` is immediate by default since Godot 4.0.
 	void call_group(const StringName &p_group, const StringName &p_function, const VarArgs &...p_args) {
-		call_group_flagsp(GROUP_CALL_DEFAULT, p_group, p_function, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		call_group_flagsp(GROUP_CALL_DEFAULT, p_group, p_function, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	template <typename... VarArgs>
 	void call_group_flags(uint32_t p_flags, const StringName &p_group, const StringName &p_function, const VarArgs &...p_args) {
-		call_group_flagsp(p_flags, p_group, p_function, make_ptr_pack<Variant>(Variant(p_args)...).ptr(), sizeof...(p_args));
+		call_group_flagsp(p_flags, p_group, p_function, PtrPack<Variant, sizeof...(VarArgs)>(p_args...).ptr(), sizeof...(VarArgs));
 	}
 
 	void flush_transform_notifications();
