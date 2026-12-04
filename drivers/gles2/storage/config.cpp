@@ -307,8 +307,7 @@ Config::Config() {
 		(max_vertex_uniform_vectors > 256 || is_desktop)
 	);
 
-	const uint32_t auto_frame_verts = is_low_tier ? 131072U : (is_high_tier ? 0U : 524288U);
-	const uint32_t auto_frame_prims = is_low_tier ? 65536U : (is_high_tier ? 0U : 262144U);
+	// VRAM ceilings auto-scale by hardware tier; frame geometry drop caps are strictly opt-in (0 = unlimited).
 	const int64_t auto_vram_mb = is_low_tier ? ((max_texture_size <= 1024) ? 8 : 16) : (is_high_tier ? 64 : 32);
 	const int64_t auto_canvas_poly_kb = is_low_tier ? 512 : (is_high_tier ? 2048 : 1024);
 
@@ -317,22 +316,9 @@ Config::Config() {
 	const int64_t cfg_vram_mb = GLOBAL_GET("rendering/limits/opengl/max_batcher_vram_mb");
 	const int64_t cfg_canvas_poly_kb = GLOBAL_GET("rendering/limits/opengl/max_canvas_polygon_buffer_kb");
 
-	// 0 = Auto (hardware-derived), -1 = Unlimited, >0 = Explicit user override.
-	if (cfg_frame_verts < 0) {
-		max_frame_vertices = 0U;
-	} else if (cfg_frame_verts == 0) {
-		max_frame_vertices = auto_frame_verts;
-	} else {
-		max_frame_vertices = static_cast<uint32_t>(MIN(cfg_frame_verts, static_cast<int64_t>(UINT32_MAX)));
-	}
-
-	if (cfg_frame_prims < 0) {
-		max_frame_primitives = 0U;
-	} else if (cfg_frame_prims == 0) {
-		max_frame_primitives = auto_frame_prims;
-	} else {
-		max_frame_primitives = static_cast<uint32_t>(MIN(cfg_frame_prims, static_cast<int64_t>(UINT32_MAX)));
-	}
+	// 0 = Unlimited (opt-in), >0 = Explicit per-pass geometry ceiling.
+	max_frame_vertices = (cfg_frame_verts > 0) ? static_cast<uint32_t>(MIN(cfg_frame_verts, static_cast<int64_t>(UINT32_MAX))) : 0U;
+	max_frame_primitives = (cfg_frame_prims > 0) ? static_cast<uint32_t>(MIN(cfg_frame_prims, static_cast<int64_t>(UINT32_MAX))) : 0U;
 
 	const int64_t resolved_vram_mb = (cfg_vram_mb <= 0) ? auto_vram_mb : cfg_vram_mb;
 	const int64_t resolved_canvas_poly_kb = (cfg_canvas_poly_kb <= 0) ? auto_canvas_poly_kb : cfg_canvas_poly_kb;

@@ -3778,8 +3778,8 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_bri_group_vertices", PROPERTY_HINT_RANGE, "2048,65535,1"), 8192);
 
 	// Proactive frame and VRAM budgets (0 = auto hardware-derived, -1 = unlimited for frame counts)
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_frame_vertices", PROPERTY_HINT_RANGE, "-1,2000000,1024,or_greater"), 0);
-	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_frame_primitives", PROPERTY_HINT_RANGE, "-1,1000000,1024,or_greater"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_frame_vertices", PROPERTY_HINT_RANGE, "0,2000000,1024,or_greater"), 0);
+	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_frame_primitives", PROPERTY_HINT_RANGE, "0,1000000,1024,or_greater"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_batcher_vram_mb", PROPERTY_HINT_RANGE, "0,256,4,suffix:MB"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_canvas_polygon_buffer_kb", PROPERTY_HINT_RANGE, "0,16384,128,suffix:KB"), 0);
 
