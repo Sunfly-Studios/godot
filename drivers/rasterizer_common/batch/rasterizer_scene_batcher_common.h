@@ -474,10 +474,10 @@ public:
 
 	// Limits for the 3D batcher
 	struct BatchLimits {
-		uint32_t max_matrix_palette_vectors;
-		uint32_t max_vertices_per_buffer;
-		uint32_t max_indices_per_buffer;
-		uint32_t max_vbo_bytes;
+		uint32_t max_matrix_palette_vectors = 0;
+		uint32_t max_vertices_per_buffer = MAX_VERTICES_32;
+		uint32_t max_indices_per_buffer = 131072U;
+		uint32_t max_vbo_bytes = 2U * 1024U * 1024U;
 	};
 
 	// Struct for static cache batching

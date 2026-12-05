@@ -382,6 +382,26 @@ Config::Config() {
 
 	_flush_gl_errors();
 
+	constexpr int DEFAULT_MAX_ELEMENTS_VERTICES = 65535;
+	constexpr int DEFAULT_MAX_ELEMENTS_INDICIES = 131072;
+
+	if (is_desktop_gl && gl_minor_version >= 2 && support_state_queries) {
+		result = 0;
+		glGetIntegerv(GL_MAX_ELEMENTS_VERTICES, &result);
+		max_elements_vertices = (glGetError() == GL_NO_ERROR && result > 0) ? result : DEFAULT_MAX_ELEMENTS_VERTICES;
+
+		_flush_gl_errors();
+		result = 0;
+		glGetIntegerv(GL_MAX_ELEMENTS_INDICES, &result);
+		max_elements_indices = (glGetError() == GL_NO_ERROR && result > 0) ? result : DEFAULT_MAX_ELEMENTS_INDICIES;
+	} else {
+		// Safe (?) default values we hope...
+		max_elements_vertices = DEFAULT_MAX_ELEMENTS_VERTICES;
+		max_elements_indices = DEFAULT_MAX_ELEMENTS_INDICIES;
+	}
+
+	_flush_gl_errors();
+
 	// GLES1 doesn't support UBOs
 	max_uniform_buffer_size = 0;
 

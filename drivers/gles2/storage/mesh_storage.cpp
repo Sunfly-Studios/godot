@@ -138,6 +138,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 
 	// Store the data how it came in
 	s->original_format = p_surface.format;
+	s->original_vertex_count = p_surface.vertex_count;
 	s->original_vertex_data = p_surface.vertex_data;
 	s->original_attribute_data = p_surface.attribute_data;
 	s->original_blend_shape_data = p_surface.blend_shape_data;
@@ -149,6 +150,10 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 
 	s->format = surface_data.format;
 	s->primitive = surface_data.primitive;
+
+	// Partition oversized static surfaces into hardware-safe contiguous sub-ranges
+	// before uploading the single VBO/ABO/IBO.
+	_mesh_surface_partition_draw_ranges(mesh, s, surface_data);
 
 	// Protect state bindings
 	GLint prev_array_buffer = 0;
@@ -262,6 +267,269 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 	}
 
 	mesh->dependency.changed_notify(Dependency::DEPENDENCY_CHANGED_MESH);
+}
+
+void MeshStorage::_mesh_surface_partition_draw_ranges(const Mesh *p_mesh, Mesh::Surface *s, RS::SurfaceData &r_surface_data) {
+	ERR_FAIL_NULL(s);
+	s->draw_ranges.clear();
+
+	const uint32_t orig_verts = r_surface_data.vertex_count;
+	const uint32_t orig_inds = r_surface_data.index_count;
+	s->index_type = (orig_verts <= 65536U && orig_verts > 0) ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+
+	if (orig_verts == 0) {
+		return;
+	}
+
+	const uint32_t cfg_max_verts = (GLES2_CONFIG->max_elements_vertices > 0) ? static_cast<uint32_t>(GLES2_CONFIG->max_elements_vertices) : 65535U;
+	const uint32_t cfg_max_inds = (GLES2_CONFIG->max_elements_indices > 0) ? static_cast<uint32_t>(GLES2_CONFIG->max_elements_indices) : 131072U;
+
+	// Only trigger partitioning when the surface actually exceeds the driver's reported element limits,
+	// or when 32-bit indices are unsupported and vertex count exceeds 16-bit index range.
+	const bool needs_16bit_split = (orig_inds > 0 && !GLES2_CONFIG->support_32_bits_indices && orig_verts > 65536U);
+	const bool exceeds_hw_limits = (orig_verts > cfg_max_verts) || (orig_inds > cfg_max_inds);
+
+	// When partitioning does run, clamp each indexed chunk to 65535 vertices so chunk-local indices fit in uint16_t.
+	const uint32_t max_verts = (orig_inds > 0) ? MIN(cfg_max_verts, 65535U) : cfg_max_verts;
+	const uint32_t max_inds = cfg_max_inds;
+
+	// Dynamic, skinned, and blend-shape surfaces update their vertex buffers in-place
+	// with 1:1 vertex indices, so they remain a single DrawRange.
+	const bool is_deformable_or_dynamic = (
+		(p_mesh && p_mesh->blend_shape_count > 0) ||
+		((s->format & (RS::ARRAY_FORMAT_BONES | RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE)) != 0)
+	);
+
+	uint32_t prim_step = 0;
+	switch (s->primitive) {
+		case RS::PRIMITIVE_TRIANGLES:
+			prim_step = 3;
+			break;
+		case RS::PRIMITIVE_LINES:
+			prim_step = 2;
+			break;
+		case RS::PRIMITIVE_POINTS:
+			prim_step = 1;
+			break;
+		default:
+			prim_step = 0;
+			break;
+	}
+
+	if (
+		(!exceeds_hw_limits && !needs_16bit_split) ||
+		is_deformable_or_dynamic ||
+		prim_step == 0 ||
+		max_verts < prim_step ||
+		(orig_inds > 0 && max_inds < prim_step)
+	) {
+		Mesh::Surface::DrawRange single_range;
+		single_range.vertex_offset = 0;
+		single_range.index_offset = 0;
+		single_range.index_count = orig_inds;
+		single_range.vertex_count = orig_verts;
+		s->draw_ranges.push_back(single_range);
+		return;
+	}
+
+	// Unindexed surface: split directly into aligned vertex sub-ranges without rewriting buffers.
+	if (orig_inds == 0) {
+		const uint32_t aligned_step = (max_verts / prim_step) * prim_step;
+		uint32_t v_ofs = 0;
+		while (v_ofs < orig_verts) {
+			uint32_t v_cnt = MIN(aligned_step, orig_verts - v_ofs);
+			v_cnt = (v_cnt / prim_step) * prim_step;
+			if (v_cnt == 0) {
+				break;
+			}
+			Mesh::Surface::DrawRange range;
+			range.vertex_offset = v_ofs;
+			range.index_offset = 0;
+			range.index_count = 0;
+			range.vertex_count = v_cnt;
+			s->draw_ranges.push_back(range);
+			v_ofs += v_cnt;
+		}
+		return;
+	}
+
+	// Indexed surface: partition and pack vertices contiguously per chunk into the single
+	// primary VBO/ABO/IBO with 0-based uint16_t indices relative to each range's vertex_offset.
+	const uint32_t v_stride = s->uncompressed_stride;
+	const uint32_t a_stride = (!r_surface_data.attribute_data.is_empty() && orig_verts > 0) ? (static_cast<uint32_t>(r_surface_data.attribute_data.size()) / orig_verts) : 0;
+	if (v_stride == 0 || r_surface_data.vertex_data.is_empty() || r_surface_data.index_data.is_empty()) {
+		Mesh::Surface::DrawRange single_range;
+		single_range.vertex_offset = 0;
+		single_range.index_offset = 0;
+		single_range.index_count = orig_inds;
+		single_range.vertex_count = orig_verts;
+		s->draw_ranges.push_back(single_range);
+		return;
+	}
+
+	// Preserve original unpartitioned index buffer for mesh_get_surface readback.
+	s->original_index_data = r_surface_data.index_data;
+
+	const uint8_t *src_v = r_surface_data.vertex_data.ptr();
+	const uint8_t *src_a = (a_stride > 0) ? r_surface_data.attribute_data.ptr() : nullptr;
+	const uint8_t *src_i = r_surface_data.index_data.ptr();
+	const bool src_use_16 = (orig_verts <= 65536U);
+
+	LocalVector<int32_t> remap;
+	remap.resize(orig_verts);
+	memset(remap.ptr(), -1, remap.size() * sizeof(int32_t));
+
+	LocalVector<uint32_t> used_verts;
+	used_verts.reserve(max_verts);
+
+	LocalVector<uint16_t> chunk_indices;
+	chunk_indices.reserve(max_inds);
+
+	LocalVector<uint8_t> out_v;
+	out_v.reserve(r_surface_data.vertex_data.size());
+
+	LocalVector<uint8_t> out_a;
+	if (src_a) {
+		out_a.reserve(r_surface_data.attribute_data.size());
+	}
+
+	LocalVector<uint16_t> out_i;
+	out_i.reserve(orig_inds);
+
+	uint32_t current_vertex_offset = 0;
+	uint32_t current_index_offset = 0;
+
+	const uint32_t prim_count = orig_inds / prim_step;
+	for (uint32_t p = 0; p < prim_count; p++) {
+		uint32_t p_idx[3] = { 0, 0, 0 };
+		uint32_t new_verts = 0;
+
+		for (uint32_t k = 0; k < prim_step; k++) {
+			const uint32_t ii = (p * prim_step) + k;
+			const uint32_t vi = src_use_16 ? static_cast<uint32_t>(reinterpret_cast<const uint16_t *>(src_i)[ii]) : reinterpret_cast<const uint32_t *>(src_i)[ii];
+			p_idx[k] = (vi < orig_verts) ? vi : 0U;
+
+			if (remap[p_idx[k]] < 0) {
+				bool dup = false;
+				for (uint32_t prev = 0; prev < k; prev++) {
+					if (p_idx[prev] == p_idx[k]) {
+						dup = true;
+						break;
+					}
+				}
+				if (!dup) {
+					new_verts++;
+				}
+			}
+		}
+
+		if (
+			(used_verts.size() + new_verts) > max_verts ||
+			(chunk_indices.size() + prim_step) > max_inds
+		) {
+			// Flush current range into the unified output buffers.
+			const uint32_t c_verts = used_verts.size();
+			const uint32_t c_inds = chunk_indices.size();
+			if (c_verts > 0 && c_inds > 0) {
+				const uint32_t v_write_ofs = out_v.size();
+				out_v.resize(v_write_ofs + (c_verts * v_stride));
+				uint8_t *dst_v = out_v.ptr() + v_write_ofs;
+				for (uint32_t k = 0; k < c_verts; k++) {
+					memcpy(dst_v + (k * v_stride), src_v + (used_verts[k] * v_stride), v_stride);
+				}
+
+				if (src_a) {
+					const uint32_t a_write_ofs = out_a.size();
+					out_a.resize(a_write_ofs + (c_verts * a_stride));
+					uint8_t *dst_a = out_a.ptr() + a_write_ofs;
+					for (uint32_t k = 0; k < c_verts; k++) {
+						memcpy(dst_a + (k * a_stride), src_a + (used_verts[k] * a_stride), a_stride);
+					}
+				}
+
+				const uint32_t i_write_ofs = out_i.size();
+				out_i.resize(i_write_ofs + c_inds);
+				memcpy(out_i.ptr() + i_write_ofs, chunk_indices.ptr(), c_inds * sizeof(uint16_t));
+
+				Mesh::Surface::DrawRange range;
+				range.vertex_offset = current_vertex_offset;
+				range.index_offset = current_index_offset;
+				range.index_count = c_inds;
+				range.vertex_count = c_verts;
+				s->draw_ranges.push_back(range);
+
+				current_vertex_offset += c_verts;
+				current_index_offset += c_inds;
+
+				for (uint32_t k = 0; k < c_verts; k++) {
+					remap[used_verts[k]] = -1;
+				}
+				used_verts.clear();
+				chunk_indices.clear();
+			}
+		}
+
+		for (uint32_t k = 0; k < prim_step; k++) {
+			const uint32_t vi = p_idx[k];
+			if (remap[vi] < 0) {
+				remap[vi] = static_cast<int32_t>(used_verts.size());
+				used_verts.push_back(vi);
+			}
+			chunk_indices.push_back(static_cast<uint16_t>(remap[vi]));
+		}
+	}
+
+	// Flush final range.
+	if (!used_verts.is_empty() && !chunk_indices.is_empty()) {
+		const uint32_t c_verts = used_verts.size();
+		const uint32_t c_inds = chunk_indices.size();
+
+		const uint32_t v_write_ofs = out_v.size();
+		out_v.resize(v_write_ofs + (c_verts * v_stride));
+		uint8_t *dst_v = out_v.ptr() + v_write_ofs;
+		for (uint32_t k = 0; k < c_verts; k++) {
+			memcpy(dst_v + (k * v_stride), src_v + (used_verts[k] * v_stride), v_stride);
+		}
+
+		if (src_a) {
+			const uint32_t a_write_ofs = out_a.size();
+			out_a.resize(a_write_ofs + (c_verts * a_stride));
+			uint8_t *dst_a = out_a.ptr() + a_write_ofs;
+			for (uint32_t k = 0; k < c_verts; k++) {
+				memcpy(dst_a + (k * a_stride), src_a + (used_verts[k] * a_stride), a_stride);
+			}
+		}
+
+		const uint32_t i_write_ofs = out_i.size();
+		out_i.resize(i_write_ofs + c_inds);
+		memcpy(out_i.ptr() + i_write_ofs, chunk_indices.ptr(), c_inds * sizeof(uint16_t));
+
+		Mesh::Surface::DrawRange range;
+		range.vertex_offset = current_vertex_offset;
+		range.index_offset = current_index_offset;
+		range.index_count = c_inds;
+		range.vertex_count = c_verts;
+		s->draw_ranges.push_back(range);
+
+		current_vertex_offset += c_verts;
+		current_index_offset += c_inds;
+	}
+
+	// Replace surface_data payloads with the partitioned single-buffer layout.
+	r_surface_data.vertex_data.resize(out_v.size());
+	memcpy(r_surface_data.vertex_data.ptrw(), out_v.ptr(), out_v.size());
+
+	if (src_a) {
+		r_surface_data.attribute_data.resize(out_a.size());
+		memcpy(r_surface_data.attribute_data.ptrw(), out_a.ptr(), out_a.size());
+	}
+
+	r_surface_data.index_data.resize(out_i.size() * sizeof(uint16_t));
+	memcpy(r_surface_data.index_data.ptrw(), out_i.ptr(), out_i.size() * sizeof(uint16_t));
+
+	r_surface_data.vertex_count = current_vertex_offset;
+	r_surface_data.index_count = current_index_offset;
+	s->index_type = GL_UNSIGNED_SHORT;
 }
 
 void MeshStorage::mesh_clear(RID p_mesh) {
@@ -585,12 +853,17 @@ RS::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int p_surface) const {
 		sd.skin_data = GLES2::Utilities::get_singleton()->buffer_get_data(GL_ARRAY_BUFFER, s.skin_buffer, s.skin_buffer_size);
 	}
 
-	sd.vertex_count = s.vertex_count;
+	// Return original vertex count and index data if the surface was partitioned.
+	sd.vertex_count = (s.original_vertex_count > 0) ? s.original_vertex_count : s.vertex_count;
 	sd.index_count = s.index_count;
 	sd.primitive = s.primitive;
 
 	if (sd.index_count) {
-		sd.index_data = GLES2::Utilities::get_singleton()->buffer_get_data(GL_ELEMENT_ARRAY_BUFFER, s.index_buffer, s.index_buffer_size);
+		if (!s.original_index_data.is_empty()) {
+			sd.index_data = s.original_index_data;
+		} else {
+			sd.index_data = GLES2::Utilities::get_singleton()->buffer_get_data(GL_ELEMENT_ARRAY_BUFFER, s.index_buffer, s.index_buffer_size);
+		}
 	}
 
 	sd.aabb = s.aabb;
@@ -609,7 +882,7 @@ RS::SurfaceData MeshStorage::mesh_get_surface(RID p_mesh, int p_surface) const {
 	return sd;
 }
 
-void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_input_mask) {
+void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_input_mask, uint32_t p_vertex_offset) {
 	Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
 	ERR_FAIL_NULL(s);
 
@@ -645,8 +918,8 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 		GL_CHECK_ERROR("GLES2::MeshStorage::mesh_surface_bind_arrays_gles2: glBindBuffer vertex");
 	}
 
-#define GL_OFFSET_PTR_VERTEX(offset) ((const void *)(size_t)(offset))
-#define GL_OFFSET_PTR_ATTRIB(offset) ((const void *)(size_t)(offset))
+#define GL_OFFSET_PTR_VERTEX(offset, stride) ((const void *)(static_cast<size_t>(offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))))
+#define GL_OFFSET_PTR_ATTRIB(offset, stride) ((const void *)(static_cast<size_t>(offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))))
 
 	// Vertex
 	if (version->attribs[RS::ARRAY_VERTEX].enabled) {
@@ -657,7 +930,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 			version->attribs[RS::ARRAY_VERTEX].type,
 			version->attribs[RS::ARRAY_VERTEX].normalized,
 			version->attribs[RS::ARRAY_VERTEX].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_VERTEX].offset)
+GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_VERTEX].offset, version->attribs[RS::ARRAY_VERTEX].stride)
 		);
 	} else {
 		glDisableVertexAttribArray(RS::ARRAY_VERTEX);
@@ -673,7 +946,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 			version->attribs[RS::ARRAY_NORMAL].type,
 			version->attribs[RS::ARRAY_NORMAL].normalized,
 			version->attribs[RS::ARRAY_NORMAL].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_NORMAL].offset)
+			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_NORMAL].offset, version->attribs[RS::ARRAY_NORMAL].stride)
 		);
 	} else {
 		glDisableVertexAttribArray(RS::ARRAY_NORMAL);
@@ -689,7 +962,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 			version->attribs[RS::ARRAY_TANGENT].type,
 			version->attribs[RS::ARRAY_TANGENT].normalized,
 			version->attribs[RS::ARRAY_TANGENT].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_TANGENT].offset)
+			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_TANGENT].offset, version->attribs[RS::ARRAY_TANGENT].stride)
 		);
 	} else {
 		glDisableVertexAttribArray(RS::ARRAY_TANGENT);
@@ -713,7 +986,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 			version->attribs[RS::ARRAY_COLOR].type,
 			version->attribs[RS::ARRAY_COLOR].normalized,
 			version->attribs[RS::ARRAY_COLOR].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_COLOR].offset)
+			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_COLOR].offset, version->attribs[RS::ARRAY_COLOR].stride)
 		);
 	} else {
 		glDisableVertexAttribArray(RS::ARRAY_COLOR);
@@ -729,7 +1002,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 			version->attribs[RS::ARRAY_TEX_UV].type,
 			version->attribs[RS::ARRAY_TEX_UV].normalized,
 			version->attribs[RS::ARRAY_TEX_UV].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset)
+			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset, version->attribs[RS::ARRAY_TEX_UV].stride)
 		);
 	} else {
 		glDisableVertexAttribArray(RS::ARRAY_TEX_UV);
@@ -745,7 +1018,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 			version->attribs[RS::ARRAY_TEX_UV2].type,
 			version->attribs[RS::ARRAY_TEX_UV2].normalized,
 			version->attribs[RS::ARRAY_TEX_UV2].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV2].offset)
+			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV2].offset, version->attribs[RS::ARRAY_TEX_UV2].stride)
 		);
 	} else {
 		glDisableVertexAttribArray(RS::ARRAY_TEX_UV2);
@@ -762,7 +1035,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 				version->attribs[i].type,
 				version->attribs[i].normalized,
 				version->attribs[i].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[i].offset)
+				GL_OFFSET_PTR_ATTRIB(version->attribs[i].offset, version->attribs[i].stride)
 			);
 		} else {
 			glDisableVertexAttribArray(i);
@@ -783,7 +1056,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 				version->attribs[RS::ARRAY_BONES].type,
 				version->attribs[RS::ARRAY_BONES].normalized,
 				version->attribs[RS::ARRAY_BONES].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_BONES].offset)
+				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_BONES].offset, version->attribs[RS::ARRAY_BONES].stride)
 			);
 		} else {
 			glDisableVertexAttribArray(RS::ARRAY_BONES);
@@ -797,7 +1070,7 @@ void MeshStorage::mesh_surface_bind_arrays_gles2(void *p_surface, uint64_t p_inp
 				version->attribs[RS::ARRAY_WEIGHTS].type,
 				version->attribs[RS::ARRAY_WEIGHTS].normalized,
 				version->attribs[RS::ARRAY_WEIGHTS].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_WEIGHTS].offset)
+				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_WEIGHTS].offset, version->attribs[RS::ARRAY_WEIGHTS].stride)
 			);
 		} else {
 			glDisableVertexAttribArray(RS::ARRAY_WEIGHTS);
@@ -1956,12 +2229,23 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		int32_t *dst = indices.ptrw();
 		const uint8_t *i_data = i_buf.ptr();
 
-		const bool use_16 = (s->vertex_count <= 65536);
-		for (uint32_t i = 0; i < s->index_count; i++) {
-			if (use_16) {
-				dst[i] = ((const uint16_t *)i_data)[i];
-			} else {
-				dst[i] = ((const uint32_t *)i_data)[i];
+		const bool use_16 = (s->index_type == GL_UNSIGNED_SHORT);
+		if (s->draw_ranges.size() > 1) {
+			for (uint32_t r = 0; r < s->draw_ranges.size(); r++) {
+				const Mesh::Surface::DrawRange &range = s->draw_ranges[r];
+				const uint32_t end_i = MIN(range.index_offset + range.index_count, s->index_count);
+				for (uint32_t i = range.index_offset; i < end_i; i++) {
+					const uint32_t local_idx = use_16 ? static_cast<uint32_t>(reinterpret_cast<const uint16_t *>(i_data)[i]) : reinterpret_cast<const uint32_t *>(i_data)[i];
+					dst[i] = static_cast<int32_t>(local_idx + range.vertex_offset);
+				}
+			}
+		} else {
+			for (uint32_t i = 0; i < s->index_count; i++) {
+				if (use_16) {
+					dst[i] = reinterpret_cast<const uint16_t *>(i_data)[i];
+				} else {
+					dst[i] = reinterpret_cast<const uint32_t *>(i_data)[i];
+				}
 			}
 		}
 		s->index_cache = indices;

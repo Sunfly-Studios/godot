@@ -63,6 +63,11 @@ void RasterizerSceneBatcherCommon<T_API>::batch_initialize() {
 
 	get_this()->batch_get_hardware_limits(bdata.hardware_limits);
 
+	// Clamp per-group BRI vertex cap to the driver's maximum vertices per draw call.
+	if (bdata.hardware_limits.max_vertices_per_buffer > 0) {
+		bdata.settings_max_bri_group_verts = MIN(bdata.settings_max_bri_group_verts, bdata.hardware_limits.max_vertices_per_buffer);
+	}
+
 	const uint32_t max_verts = bdata.hardware_limits.max_vertices_per_buffer;
 	const bool ok = (
 		bdata.unit_vertices.create(max_verts, sizeof(BatchVertex3DTier4)) &&

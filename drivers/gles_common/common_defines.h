@@ -103,6 +103,14 @@
 #define GL_MAX_VERTEX_UNITS_OES 0x86A4
 #endif
 
+#ifndef GL_MAX_ELEMENTS_VERTICES
+#define GL_MAX_ELEMENTS_VERTICES 0x80E8
+#endif
+
+#ifndef GL_MAX_ELEMENTS_INDICES
+#define GL_MAX_ELEMENTS_INDICES 0x80E9
+#endif
+
 // Platform specifics
 
 #ifndef EGL_CONTEXT_CLIENT_VERSION

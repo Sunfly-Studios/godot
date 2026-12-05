@@ -2376,10 +2376,19 @@ void RasterizerSceneGLES1::scene_render_items_implementation(GeometryInstanceSur
 }
 
 void RasterizerSceneGLES1::batch_get_hardware_limits(BatchType::BatchLimits &r_limits) {
-	// Each VBO/IBO slab gets 4 MB VBO (65535 * 64B Tier 4) + 512 KB IBO
-	// to reduce internal fragmentation and per-slab spikes.
-	r_limits.max_vertices_per_buffer = 65535;
-	r_limits.max_indices_per_buffer = 131072;
+	// Default values
+	r_limits.max_vertices_per_buffer = BatchType::MAX_VERTICES_32;
+	r_limits.max_indices_per_buffer = 131072U;
+	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
+
+	// Respect the driver's reported element limits so no
+	// draw call triggers driver VBO splitting.
+	if (GLES1_CONFIG->max_elements_vertices > 0) {
+		r_limits.max_vertices_per_buffer = MIN(r_limits.max_vertices_per_buffer, static_cast<uint32_t>(GLES1_CONFIG->max_elements_vertices));
+	}
+	if (GLES1_CONFIG->max_elements_indices > 0) {
+		r_limits.max_indices_per_buffer = MIN(r_limits.max_indices_per_buffer, static_cast<uint32_t>(GLES1_CONFIG->max_elements_indices));
+	}
 	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
 
 	// For GLES1 we do stuff manually via CPU-side transforms,
@@ -3882,8 +3891,6 @@ bool RasterizerSceneGLES1::_batch_render_single_mesh_fallback(RS::PrimitiveType 
 		return false;
 	}
 
-	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
-
 	const bool is_depth_only = _batch_util_is_depth_only_flags(batch.flags);
 	const bool is_depth_alpha = _batch_util_is_depth_alpha_flags(batch.flags);
 
@@ -3904,212 +3911,10 @@ bool RasterizerSceneGLES1::_batch_render_single_mesh_fallback(RS::PrimitiveType 
 		}
 	}
 
-	GLuint dummy_vao = 0;
-	GLES1::Mesh::Surface::Version *version = mesh_storage->mesh_surface_get_vertex_arrays_and_format(surf->surface, input_mask, dummy_vao);
-	ERR_FAIL_NULL_V(version, false);
+	// Dispatch all draw ranges for this surface.
+	_batch_util_draw_surface_ranges(surf, input_mask, p_primitive, false, p_offset, p_count, nullptr, nullptr, 0, nullptr, nullptr);
 
-	const bool support_vbo = GLES1_CONFIG->support_vbo;
-	const GLuint gl_vbo = support_vbo ? mesh_storage->mesh_surface_get_vertex_buffer(surf->surface) : 0;
-	const uint8_t *vbo_fallback_ptr = (gl_vbo == 0) ? mesh_storage->mesh_surface_get_vertex_array(surf->surface) : nullptr;
-	if (gl_vbo == 0 && !vbo_fallback_ptr) {
-		return false;
-	}
-
-	const GLuint gl_abo = support_vbo ? mesh_storage->mesh_surface_get_attribute_buffer(surf->surface) : 0;
-	const uint8_t *abo_fallback_ptr = (gl_abo == 0) ? mesh_storage->mesh_surface_get_attribute_array(surf->surface) : nullptr;
-	const bool has_attrib_source = (gl_abo != 0 || abo_fallback_ptr != nullptr);
-
-	// Synchronise client state flags
-	uint32_t client_flags = GL_CLIENT_STATE_VERTEX;
-	const bool has_norm_attrib = !is_depth_only && !is_depth_alpha && version->attribs[RS::ARRAY_NORMAL].enabled;
-	const bool has_uv_attrib = !is_depth_only && version->attribs[RS::ARRAY_TEX_UV].enabled && has_attrib_source;
-	const bool has_uv2_attrib = !is_depth_only && !is_depth_alpha && version->attribs[RS::ARRAY_TEX_UV2].enabled && has_attrib_source;
-	const bool has_col_attrib = (
-		p_has_color &&
-		!is_depth_only &&
-		(is_depth_alpha || bdata.pass_mode != PASS_MODE_SHADOW) &&
-		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
-		version->attribs[RS::ARRAY_COLOR].enabled &&
-		has_attrib_source
-	);
-
-	if (has_norm_attrib) {
-		client_flags |= GL_CLIENT_STATE_NORMAL;
-	}
-	if (has_uv_attrib) {
-		client_flags |= GL_CLIENT_STATE_TEXCOORD;
-	}
-	if (has_col_attrib) {
-		client_flags |= GL_CLIENT_STATE_COLOR;
-	}
-
-	_gl_set_client_states(client_flags);
-
-	// Provide values when the native mesh omits them.
-	if (!has_norm_attrib && !is_depth_only && !is_depth_alpha) {
-		GLES1::Router::normal3(0.0f, 1.0f, 0.0f);
-	}
-	if (!has_uv_attrib && !is_depth_only) {
-		if (GLES1_CONFIG->max_texture_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-			GLES1::Router::multi_tex_coord4(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
-		}
-	}
-
-	// Bind position & normal stream
-	if (gl_vbo != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, gl_vbo);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: glBindBuffer vertex");
-	} else if (support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-	}
-
-	glVertexPointer(
-		version->attribs[RS::ARRAY_VERTEX].size,
-		version->attribs[RS::ARRAY_VERTEX].type,
-		version->attribs[RS::ARRAY_VERTEX].stride,
-		vbo_fallback_ptr + version->attribs[RS::ARRAY_VERTEX].offset
-	);
-
-	if (has_norm_attrib) {
-		glNormalPointer(
-			version->attribs[RS::ARRAY_NORMAL].type,
-			version->attribs[RS::ARRAY_NORMAL].stride,
-			vbo_fallback_ptr + version->attribs[RS::ARRAY_NORMAL].offset
-		);
-	}
-
-	// During shadow projection passes, bind the vertex position stream directly to
-	// TU1 and TU2 texture coordinates while the vertex buffer is still bound.
-	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
-		if (GLES1_CONFIG->max_texture_units > 1) {
-			glClientActiveTexture(GL_TEXTURE1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(
-				version->attribs[RS::ARRAY_VERTEX].size,
-				version->attribs[RS::ARRAY_VERTEX].type,
-				version->attribs[RS::ARRAY_VERTEX].stride,
-				vbo_fallback_ptr + version->attribs[RS::ARRAY_VERTEX].offset
-			);
-		}
-		if (GLES1_CONFIG->max_texture_units > 2) {
-			glClientActiveTexture(GL_TEXTURE2);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(
-				version->attribs[RS::ARRAY_VERTEX].size,
-				version->attribs[RS::ARRAY_VERTEX].type,
-				version->attribs[RS::ARRAY_VERTEX].stride,
-				vbo_fallback_ptr + version->attribs[RS::ARRAY_VERTEX].offset
-			);
-		}
-		if (GLES1_CONFIG->max_texture_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: shadow projection texcoords");
-	}
-
-	// Bind attribute stream (color, uv, uv2)
-	if (has_col_attrib || has_uv_attrib || has_uv2_attrib) {
-		if (gl_abo != 0) {
-			glBindBuffer(GL_ARRAY_BUFFER, gl_abo);
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: glBindBuffer attribute");
-		} else if (support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-
-		if (has_col_attrib) {
-			glColorPointer(
-				4,
-				GL_UNSIGNED_BYTE,
-				version->attribs[RS::ARRAY_COLOR].stride,
-				abo_fallback_ptr + version->attribs[RS::ARRAY_COLOR].offset
-			);
-		}
-
-		if (has_uv_attrib) {
-			if (GLES1_CONFIG->max_texture_units > 1) {
-				glClientActiveTexture(GL_TEXTURE0);
-			}
-			glTexCoordPointer(
-				version->attribs[RS::ARRAY_TEX_UV].size,
-				version->attribs[RS::ARRAY_TEX_UV].type,
-				version->attribs[RS::ARRAY_TEX_UV].stride,
-				abo_fallback_ptr + version->attribs[RS::ARRAY_TEX_UV].offset
-			);
-		}
-	}
-
-	// Configure secondary texture unit (TU1) for multi-texture materials
-	// when not projecting shadows.
-	if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION && GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE1);
-		if (!is_depth_only && !is_depth_alpha && bdata.pass_mode != PASS_MODE_SHADOW) {
-			if (has_uv2_attrib) {
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(
-					version->attribs[RS::ARRAY_TEX_UV2].size,
-					version->attribs[RS::ARRAY_TEX_UV2].type,
-					version->attribs[RS::ARRAY_TEX_UV2].stride,
-					abo_fallback_ptr + version->attribs[RS::ARRAY_TEX_UV2].offset
-				);
-			} else if (has_uv_attrib) {
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(
-					version->attribs[RS::ARRAY_TEX_UV].size,
-					version->attribs[RS::ARRAY_TEX_UV].type,
-					version->attribs[RS::ARRAY_TEX_UV].stride,
-					abo_fallback_ptr + version->attribs[RS::ARRAY_TEX_UV].offset
-				);
-			} else {
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				GLES1::Router::multi_tex_coord4(GL_TEXTURE1, 0.0f, 0.0f, 0.0f, 1.0f);
-			}
-		} else {
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-
-		if (GLES1_CONFIG->max_texture_units > 2) {
-			glClientActiveTexture(GL_TEXTURE2);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-
-		glClientActiveTexture(GL_TEXTURE0);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: GL_TEXTURE1 setup");
-	}
-
-	// Issue draw call using native index buffer or unindexed arrays
-	const uint32_t index_count = mesh_storage->mesh_surface_get_index_count(surf->surface, surf->lod_index);
-	const GLenum primitive_gl = _gl_get_primitive_type(p_primitive);
-
-	if (index_count > 0) {
-		const GLenum index_type = mesh_storage->mesh_surface_get_index_type(surf->surface);
-		const uint32_t index_size = (index_type == GL_UNSIGNED_INT) ? sizeof(uint32_t) : sizeof(uint16_t);
-		const uint32_t draw_count = (p_count > 0) ? p_count : index_count;
-		const GLuint gl_ibo = support_vbo ? mesh_storage->mesh_surface_get_index_buffer(surf->surface, surf->lod_index) : 0;
-
-		if (gl_ibo != 0) {
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl_ibo);
-			glDrawElements(primitive_gl, draw_count, index_type, (const void *)(uintptr_t)(p_offset * index_size));
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: glDrawElements VBO");
-		} else {
-			if (support_vbo) {
-				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-			}
-			const uint8_t *index_ptr = mesh_storage->mesh_surface_get_index_array(surf->surface, surf->lod_index);
-			if (index_ptr) {
-				glDrawElements(primitive_gl, draw_count, index_type, index_ptr + (p_offset * index_size));
-				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: glDrawElements Client");
-			}
-		}
-	} else {
-		if (support_vbo) {
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-		}
-		const uint32_t draw_count = (p_count > 0) ? p_count : mesh_storage->mesh_surface_get_vertices_drawn_count(surf->surface);
-		glDrawArrays(primitive_gl, p_offset, draw_count);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_single_mesh_fallback: glDrawArrays");
-	}
-	_record_draw_call_info(scene_state.current_render_info);
+	// Clean up
 	_gl_cleanup_batch_draw_state(false);
 	return true;
 }
@@ -4146,53 +3951,14 @@ bool RasterizerSceneGLES1::_batch_render_same_mesh_group(GLES1::SceneMaterialDat
 
 	const uint64_t input_mask = _set_rendering_input_mask<true>(p_material_data, first_surf, &p_batch);
 
-	bool has_indices = false;
-	bool use_index_buffer = false;
-	int drawn_count = 0;
-	GLenum index_type = 0;
-	const uint8_t *index_client_ptr = nullptr;
-	_batch_util_bind_surface_static_arrays_and_ibo(first_surf, input_mask, false, has_indices, use_index_buffer, drawn_count, index_type, index_client_ptr);
-
-	// Restore material color if the call reset glColor4f to white
-	// when GL_COLOR_ARRAY is disabled
-	if (
-		!(input_mask & (1ULL << RS::ARRAY_COLOR)) &&
-		bdata.pass_mode != PASS_MODE_SHADOW &&
-		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
-		!(p_batch.flags & BatcherEnums::BTF_3D_USES_INSTANCING)
-	) {
-		if (
-			p_material_data &&
-			p_material_data->approx_type != GLES1::SceneMaterialData::APPROX_NONE &&
-			p_material_data->approx_data
-		) {
-			const GLES1::StandardMaterialState *st = static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data);
-			GLES1::Router::color4(st->albedo[0], st->albedo[1], st->albedo[2], st->albedo[3]);
-		} else {
-			GLES1::Router::color4(0.6f, 0.6f, 0.6f, 1.0f);
-		}
-	}
-
-	const GLenum primitive_gl = _gl_get_primitive_type(p_primitive);
-
 	// Reconstruct the view matrix
 	Transform3D view_matrix;
 	_gl_reconstruct_view_matrix(view_matrix, scene_state.ubo.view_matrix);
 
-	if (
-		drawn_count > 0 &&
+	// Dispatch all draw ranges across the grouped item references.
+	const bool any_used_index_buffer = _batch_util_draw_surface_ranges(first_surf, input_mask, p_primitive, false, 0, 0, p_material_data, &p_batch, 0, nullptr, &view_matrix);
 
-		// Cannot draw if we don't support 32-bit indices
-		(!has_indices || index_type != GL_UNSIGNED_INT || GLES1_CONFIG->support_32_bits_indices)
-	) {
-		GLMatrixScope mod_scope(GL_MODELVIEW);
-		for (uint32_t r = 0; r < p_batch.num_item_refs; r++) {
-			const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch.first_item_ref + r];
-			_batch_util_draw_item_ref_instances(ref, view_matrix, has_indices, use_index_buffer, primitive_gl, drawn_count, index_type, index_client_ptr);
-		}
-	}
-
-	_batch_util_unbind_surface_static_arrays_and_ibo(first_surf, use_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
+	_batch_util_unbind_surface_static_arrays_and_ibo(first_surf, any_used_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
 	return true;
 }
 
@@ -4454,17 +4220,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 		input_mask |= (1ULL << RS::ARRAY_TEX_UV2);
 	}
 
-	bool has_indices = false;
-	bool use_index_buffer = false;
-	int drawn_count = 0;
-	GLenum index_type = 0;
-	const uint8_t *index_client_ptr = nullptr;
-	_batch_util_bind_surface_static_arrays_and_ibo(p_surface, input_mask, true, has_indices, use_index_buffer, drawn_count, index_type, index_client_ptr);
-	_gl_rsii_apply_modulated_vertex_colors(p_surface, active_mat, input_mask);
-
-	const GLenum primitive_gl = _gl_get_primitive_type(p_surface->primitive);
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
-	const Transform3D owner_transform = p_surface->owner->transform;
 
 	// Reconstruct the camera view matrix so other rendering passes that have
 	// mutated it never depend on whatever modelview matrix was left bound
@@ -4472,12 +4228,10 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 	Transform3D view_matrix;
 	_gl_reconstruct_view_matrix(view_matrix, scene_state.ubo.view_matrix);
 
-	{
-		GLMatrixScope mod_scope(GL_MODELVIEW);
-		_batch_util_draw_surface_instances(p_surface, owner_transform, view_matrix, instances, &mm, has_indices, use_index_buffer, primitive_gl, drawn_count, index_type, index_client_ptr);
-	}
+	// Dispatch all hardware-safe draw ranges for this immediate surface.
+	const bool any_used_index_buffer = _batch_util_draw_surface_ranges(p_surface, input_mask, p_surface->primitive, true, 0, 0, nullptr, nullptr, instances, &mm, &view_matrix);
 
-	_batch_util_unbind_surface_static_arrays_and_ibo(p_surface, use_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
+	_batch_util_unbind_surface_static_arrays_and_ibo(p_surface, any_used_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
 }
 
 /* GENERIC BATCH UTILS API */
@@ -4518,7 +4272,7 @@ void RasterizerSceneGLES1::_batch_util_mpi_push_transform(const Transform3D &p_w
 	}
 }
 
-void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr) {
+void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr) {
 	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
 
 	bool bind_deformed = false;
@@ -4532,12 +4286,24 @@ void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const 
 	if (bind_deformed) {
 		mesh_storage->mesh_instance_surface_bind_arrays_gles1(p_surface->owner->mesh_instance, p_surface->surface_index, p_input_mask);
 	} else {
-		mesh_storage->mesh_surface_bind_arrays_gles1(p_surface->surface, p_input_mask);
+		mesh_storage->mesh_surface_bind_arrays_gles1(p_surface->surface, p_input_mask, p_vertex_offset);
 	}
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo: bind arrays");
 
 	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
-		_gl_rsii_setup_shadow_projection_texcoords(p_surface, p_input_mask, bind_deformed);
+		_gl_rsii_setup_shadow_projection_texcoords(p_surface, p_input_mask, bind_deformed, bind_deformed ? 0U : p_vertex_offset);
+	} else if (GLES1_CONFIG->max_texture_units > 1) {
+		// Enforce the secondary texture unit client states clean-ups
+		if (bdata.pass_mode == PASS_MODE_SHADOW || bdata.pass_mode == PASS_MODE_DEPTH) {
+			glClientActiveTexture(GL_TEXTURE1);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		if (GLES1_CONFIG->max_texture_units > 2) {
+			glClientActiveTexture(GL_TEXTURE2);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		glClientActiveTexture(GL_TEXTURE0);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo: secondary texcoord state");
 	}
 
 	const uint32_t index_count = mesh_storage->mesh_surface_get_index_count(p_surface->surface, p_surface->lod_index);
@@ -4555,6 +4321,89 @@ void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const 
 	r_drawn_count = r_has_indices ? static_cast<int>(index_count) : mesh_storage->mesh_surface_get_vertices_drawn_count(p_surface->surface);
 	r_index_type = r_has_indices ? mesh_storage->mesh_surface_get_index_type(p_surface->surface) : 0;
 	r_index_client_ptr = (r_has_indices && !r_use_index_buffer) ? mesh_storage->mesh_surface_get_index_array(p_surface->surface, p_surface->lod_index) : nullptr;
+}
+
+bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, RS::PrimitiveType p_primitive, bool p_allow_deformed_instance, uint32_t p_offset, uint32_t p_count, const GLES1::SceneMaterialData *p_material_data, const BatchType::Batch3D *p_batch, int p_instances, const MultiMeshInstanceData *p_mm, const Transform3D *p_view_matrix) {
+	if (!p_surface || !p_surface->surface || !p_surface->owner) {
+		return false;
+	}
+
+	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
+	const uint32_t range_count = (p_surface->lod_index == 0) ? mesh_storage->mesh_surface_get_draw_range_count(p_surface->surface) : 0;
+	const bool use_ranges = (range_count > 0 && p_offset == 0);
+	const uint32_t loop_count = use_ranges ? range_count : 1U;
+	const GLenum primitive_gl = _gl_get_primitive_type(p_primitive);
+
+	bool any_used_index_buffer = false;
+
+	for (uint32_t dr = 0; dr < loop_count; dr++) {
+		uint32_t v_offset = 0;
+		uint32_t i_offset = p_offset;
+		int range_draw_count = static_cast<int>(p_count);
+
+		if (use_ranges) {
+			const GLES1::Mesh::Surface::DrawRange *range = mesh_storage->mesh_surface_get_draw_range(p_surface->surface, dr);
+			if (!range) {
+				continue;
+			}
+			v_offset = range->vertex_offset;
+			i_offset = range->index_offset;
+			range_draw_count = (range->index_count > 0) ? static_cast<int>(range->index_count) : static_cast<int>(range->vertex_count);
+		}
+
+		bool has_indices = false;
+		bool use_index_buffer = false;
+		int drawn_count = 0;
+		GLenum index_type = 0;
+		const uint8_t *index_client_ptr = nullptr;
+		_batch_util_bind_surface_static_arrays_and_ibo(p_surface, p_input_mask, p_allow_deformed_instance, v_offset, has_indices, use_index_buffer, drawn_count, index_type, index_client_ptr);
+		any_used_index_buffer = any_used_index_buffer || use_index_buffer;
+
+		const int effective_count = (range_draw_count > 0) ? range_draw_count : drawn_count;
+		if (effective_count <= 0) {
+			continue;
+		}
+
+		if (p_batch != nullptr) {
+			// SMSG lane: draw the item references directly
+			// Cannot draw if we don't support 32-bit indices.
+			if (p_view_matrix && (!has_indices || index_type != GL_UNSIGNED_INT || GLES1_CONFIG->support_32_bits_indices)) {
+				GLMatrixScope mod_scope(GL_MODELVIEW);
+				for (uint32_t r = 0; r < p_batch->num_item_refs; r++) {
+					const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch->first_item_ref + r];
+					_batch_util_draw_item_ref_instances(ref, *p_view_matrix, has_indices, use_index_buffer, primitive_gl, effective_count, index_type, index_client_ptr, i_offset);
+				}
+			}
+		} else if (p_instances > 0 && p_view_matrix != nullptr) {
+			// RSII lane: draw all instances of the immediate surface for this range.
+			GLMatrixScope mod_scope(GL_MODELVIEW);
+			_gl_rsii_apply_modulated_vertex_colors(p_surface, p_surface->material, p_input_mask, v_offset);
+			_batch_util_draw_surface_instances(p_surface, p_surface->owner->transform, *p_view_matrix, p_instances, p_mm, has_indices, use_index_buffer, primitive_gl, effective_count, index_type, index_client_ptr, i_offset);
+		} else {
+			// SMDD lane: single direct draw using the already-loaded MODELVIEW matrix.
+			if (has_indices) {
+				if (index_type == GL_UNSIGNED_INT && !GLES1_CONFIG->support_32_bits_indices) {
+					continue;
+				}
+				const uint32_t index_size = (index_type == GL_UNSIGNED_INT) ? sizeof(uint32_t) : sizeof(uint16_t);
+				if (use_index_buffer) {
+					glDrawElements(primitive_gl, effective_count, index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(i_offset * index_size)));
+					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_ranges: glDrawElements VBO");
+				} else if (index_client_ptr) {
+					glDrawElements(primitive_gl, effective_count, index_type, index_client_ptr + (i_offset * index_size));
+					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_ranges: glDrawElements Client");
+				}
+			} else {
+				// Vertex pointer is already offset by it * stride when using DrawRanges.
+				const GLint first_vertex = use_ranges ? 0 : static_cast<GLint>(p_offset);
+				glDrawArrays(primitive_gl, first_vertex, effective_count);
+				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_ranges: glDrawArrays");
+			}
+			_record_draw_call_info(scene_state.current_render_info);
+		}
+	}
+
+	return any_used_index_buffer;
 }
 
 void RasterizerSceneGLES1::_batch_util_unbind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, bool p_use_index_buffer, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test) {
@@ -4590,13 +4439,15 @@ void RasterizerSceneGLES1::_batch_util_unbind_surface_static_arrays_and_ibo(cons
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_unbind_surface_static_arrays_and_ibo: teardown");
 }
 
-void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, const Transform3D &p_view_matrix, int p_instances, const MultiMeshInstanceData *p_mm, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr) {
+void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, const Transform3D &p_view_matrix, int p_instances, const MultiMeshInstanceData *p_mm, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr, uint32_t p_index_offset) {
 	if (!p_surface || !p_surface->owner || p_instances <= 0 || p_drawn_count <= 0) {
 		return;
 	}
 	if (p_has_indices && p_index_type == GL_UNSIGNED_INT && !GLES1_CONFIG->support_32_bits_indices) {
 		return;
 	}
+	const uint32_t index_size = (p_index_type == GL_UNSIGNED_INT) ? sizeof(uint32_t) : sizeof(uint16_t);
+	const size_t index_byte_offset = static_cast<size_t>(p_index_offset) * static_cast<size_t>(index_size);
 
 	const RS::InstanceType base_type = p_surface->owner->data->base_type;
 	const bool is_multimesh = (base_type == RS::INSTANCE_MULTIMESH);
@@ -4630,9 +4481,9 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 
 		if (p_has_indices) {
 			if (p_use_index_buffer) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, nullptr);
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(index_byte_offset)));
 			} else if (p_index_client_ptr) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr);
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr + index_byte_offset);
 			}
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances: glDrawElements");
 		} else {
@@ -4690,9 +4541,9 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 
 		if (p_has_indices) {
 			if (p_use_index_buffer) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, nullptr);
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(index_byte_offset)));
 			} else if (p_index_client_ptr) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr);
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr + index_byte_offset);
 			}
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances: glDrawElements multimesh");
 		} else {
@@ -4704,7 +4555,7 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 	}
 }
 
-void RasterizerSceneGLES1::_batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, const Transform3D &p_view_matrix, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr) {
+void RasterizerSceneGLES1::_batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, const Transform3D &p_view_matrix, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr, uint32_t p_index_offset) {
 	const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(p_ref.surface);
 	if (!surf || !surf->owner || p_ref.instance_count == 0) {
 		return;
@@ -4722,7 +4573,7 @@ void RasterizerSceneGLES1::_batch_util_draw_item_ref_instances(const BatchType::
 			mm.data += (p_ref.instance_offset * mm.stride);
 		}
 	}
-	_batch_util_draw_surface_instances(surf, p_ref.transform, p_view_matrix, instances, is_multimesh ? &mm : nullptr, p_has_indices, p_use_index_buffer, p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr);
+	_batch_util_draw_surface_instances(surf, p_ref.transform, p_view_matrix, instances, is_multimesh ? &mm : nullptr, p_has_indices, p_use_index_buffer, p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr, p_index_offset);
 }
 
 Transform3D RasterizerSceneGLES1::_batch_util_compute_billboard_modelview(const Transform3D &p_model_matrix, const Transform3D &p_view_matrix, const Transform3D &p_main_cam_inv_view_matrix, const Projection &p_projection, const GLES1::SceneShaderData *p_shader) const {

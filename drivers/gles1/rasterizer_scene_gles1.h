@@ -1071,7 +1071,7 @@ private:
 		}
 	}
 
-	_FORCE_INLINE_ void _gl_rsii_setup_shadow_projection_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance) {
+	_FORCE_INLINE_ void _gl_rsii_setup_shadow_projection_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset = 0) {
 		if (GLES1_CONFIG->max_texture_units <= 1) {
 			return;
 		}
@@ -1116,11 +1116,15 @@ private:
 		}
 
 		const GLES1::Mesh::Surface::Attrib &v_attrib = ver->attribs[RS::ARRAY_VERTEX];
+		const size_t byte_offset = (
+			static_cast<size_t>(v_attrib.offset) +
+			(static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(v_attrib.stride))
+		);
 		const void *v_ofs_ptr = nullptr;
 		if (proj_vbo != 0) {
-			v_ofs_ptr = reinterpret_cast<void *>(static_cast<uintptr_t>(v_attrib.offset));
+			v_ofs_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(byte_offset));
 		} else {
-			v_ofs_ptr = reinterpret_cast<const void *>(proj_ptr + v_attrib.offset);
+			v_ofs_ptr = reinterpret_cast<const void *>(proj_ptr + byte_offset);
 		}
 
 		// Route the 3D vertex positions into TU1 (shadow map silhouette) and TU2 (Z-bound gradient)
@@ -1144,7 +1148,7 @@ private:
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords: bind projective texcoords");
 	}
 
-	_FORCE_INLINE_ void _gl_rsii_apply_modulated_vertex_colors(const GeometryInstanceSurface *p_surface, const GLES1::SceneMaterialData *p_material_data, uint64_t p_input_mask) {
+	_FORCE_INLINE_ void _gl_rsii_apply_modulated_vertex_colors(const GeometryInstanceSurface *p_surface, const GLES1::SceneMaterialData *p_material_data, uint64_t p_input_mask, uint32_t p_vertex_offset = 0) {
 		// Depth, shadow projection, and UV2 material baking passes
 		// do not modulate per-vertex colors by albedo.
 		if (
@@ -1210,8 +1214,9 @@ private:
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors: glBindBuffer 0");
 		}
+		const uint32_t safe_offset = (p_vertex_offset < c_count) ? p_vertex_offset : 0U;
 		glEnableClientState(GL_COLOR_ARRAY);
-		glColorPointer(4, GL_UNSIGNED_BYTE, 0, dst);
+		glColorPointer(4, GL_UNSIGNED_BYTE, 0, dst + (static_cast<size_t>(safe_offset) * 4U));
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors: glColorPointer");
 	}
 
@@ -2097,13 +2102,13 @@ private:
 	void render_single_item_immediate(const GeometryInstanceSurface *p_surface);
 
 	/* GENERIC BATCH UTILS */
-	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr);
+	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr);
+	bool _batch_util_draw_surface_ranges(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, RS::PrimitiveType p_primitive, bool p_allow_deformed_instance, uint32_t p_offset, uint32_t p_count, const GLES1::SceneMaterialData *p_material_data, const BatchType::Batch3D *p_batch, int p_instances, const MultiMeshInstanceData *p_mm, const Transform3D *p_view_matrix);
 	void _batch_util_unbind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, bool p_use_index_buffer, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test);
 	void _batch_util_resolve_surface_transforms(const Transform3D &p_model_matrix, const Transform3D &p_view_matrix, const GLES1::SceneShaderData *p_shader, Transform3D &r_model_view, Transform3D &r_world_matrix) const;
 	Transform3D _batch_util_compute_billboard_modelview(const Transform3D &p_model_matrix, const Transform3D &p_view_matrix, const Transform3D &p_main_cam_inv_view_matrix, const Projection &p_projection, const GLES1::SceneShaderData *p_shader) const;
-	void _batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, const Transform3D &p_view_matrix, int p_instances, const MultiMeshInstanceData *p_mm, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr);
-	void _batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, const Transform3D &p_view_matrix, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr);
-
+	void _batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, const Transform3D &p_view_matrix, int p_instances, const MultiMeshInstanceData *p_mm, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr, uint32_t p_index_offset = 0);
+	void _batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, const Transform3D &p_view_matrix, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr, uint32_t p_index_offset = 0);
 
 	/* BINDING */
 

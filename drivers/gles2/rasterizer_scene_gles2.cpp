@@ -1507,11 +1507,19 @@ void RasterizerSceneGLES2::batch_get_hardware_limits(BatchType::BatchLimits &r_l
 	// So we set the matrix palette to a high value so we don't prematurely flush.
 	r_limits.max_matrix_palette_vectors = 0xFFFFFF;
 
-	// Each VBO/IBO slab gets 4 MB VBO (65535 * 64B Tier 4) + 512 KB IBO
-	// to reduce internal fragmentation and per-slab spikes.
-	r_limits.max_vertices_per_buffer = 65535;
-	r_limits.max_indices_per_buffer = 131072;
+	// Default values
+	r_limits.max_vertices_per_buffer = BatchType::MAX_VERTICES_32;
+	r_limits.max_indices_per_buffer = 131072U;
 	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
+
+	// Respect the driver's reported element limits so no
+	// draw call triggers driver VBO splitting.
+	if (GLES2_CONFIG->max_elements_vertices > 0) {
+		r_limits.max_vertices_per_buffer = MIN(r_limits.max_vertices_per_buffer, static_cast<uint32_t>(GLES2_CONFIG->max_elements_vertices));
+	}
+	if (GLES2_CONFIG->max_elements_indices > 0) {
+		r_limits.max_indices_per_buffer = MIN(r_limits.max_indices_per_buffer, static_cast<uint32_t>(GLES2_CONFIG->max_elements_indices));
+	}
 }
 
 void RasterizerSceneGLES2::batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count) {
@@ -2458,7 +2466,7 @@ bool RasterizerSceneGLES2::_batch_bind_material(GLES2::SceneMaterialData *p_mate
 	return true;
 }
 
-bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state) {
+bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state, uint32_t p_vertex_offset) {
 	r_state = BatchBoundGeometryStateGLES2();
 	if (!_render_item_state.curr_batch) {
 		return false;
@@ -2498,6 +2506,8 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 	scene_state.bind_gl_array_buffer(gl_vbo);
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers: glBindBuffer vertex");
 
+#define GL_SMDD_OFFSET_PTR(offset, stride) (reinterpret_cast<const void *>(static_cast<uintptr_t>(offset) + (static_cast<uintptr_t>(p_vertex_offset) * static_cast<uintptr_t>(stride))))
+
 	if (version->attribs[RS::ARRAY_VERTEX].enabled) {
 		desired_mask |= (1U << RS::ARRAY_VERTEX);
 		glVertexAttribPointer(
@@ -2506,7 +2516,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 			version->attribs[RS::ARRAY_VERTEX].type,
 			version->attribs[RS::ARRAY_VERTEX].normalized,
 			version->attribs[RS::ARRAY_VERTEX].stride,
-			(const void *)(uintptr_t)version->attribs[RS::ARRAY_VERTEX].offset
+			GL_SMDD_OFFSET_PTR(version->attribs[RS::ARRAY_VERTEX].offset, version->attribs[RS::ARRAY_VERTEX].stride)
 		);
 	}
 
@@ -2518,7 +2528,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 			version->attribs[RS::ARRAY_NORMAL].type,
 			version->attribs[RS::ARRAY_NORMAL].normalized,
 			version->attribs[RS::ARRAY_NORMAL].stride,
-			(const void *)(uintptr_t)version->attribs[RS::ARRAY_NORMAL].offset
+			GL_SMDD_OFFSET_PTR(version->attribs[RS::ARRAY_NORMAL].offset, version->attribs[RS::ARRAY_NORMAL].stride)
 		);
 	} else {
 		glVertexAttrib3f(RS::ARRAY_NORMAL, 0.0f, 1.0f, 0.0f);
@@ -2532,7 +2542,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 			version->attribs[RS::ARRAY_TANGENT].type,
 			version->attribs[RS::ARRAY_TANGENT].normalized,
 			version->attribs[RS::ARRAY_TANGENT].stride,
-			(const void *)(uintptr_t)version->attribs[RS::ARRAY_TANGENT].offset
+			GL_SMDD_OFFSET_PTR(version->attribs[RS::ARRAY_TANGENT].offset, version->attribs[RS::ARRAY_TANGENT].stride)
 		);
 	} else {
 		glVertexAttrib4f(RS::ARRAY_TANGENT, 1.0f, 0.0f, 0.0f, 1.0f);
@@ -2558,7 +2568,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 			version->attribs[RS::ARRAY_COLOR].type,
 			version->attribs[RS::ARRAY_COLOR].normalized,
 			version->attribs[RS::ARRAY_COLOR].stride,
-			(const void *)(uintptr_t)version->attribs[RS::ARRAY_COLOR].offset
+			GL_SMDD_OFFSET_PTR(version->attribs[RS::ARRAY_COLOR].offset, version->attribs[RS::ARRAY_COLOR].stride)
 		);
 	} else {
 		glVertexAttrib4f(RS::ARRAY_COLOR, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -2572,7 +2582,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 			version->attribs[RS::ARRAY_TEX_UV].type,
 			version->attribs[RS::ARRAY_TEX_UV].normalized,
 			version->attribs[RS::ARRAY_TEX_UV].stride,
-			(const void *)(uintptr_t)version->attribs[RS::ARRAY_TEX_UV].offset
+			GL_SMDD_OFFSET_PTR(version->attribs[RS::ARRAY_TEX_UV].offset, version->attribs[RS::ARRAY_TEX_UV].stride)
 		);
 	} else {
 		glVertexAttrib2f(RS::ARRAY_TEX_UV, 0.0f, 0.0f);
@@ -2586,7 +2596,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 			version->attribs[RS::ARRAY_TEX_UV2].type,
 			version->attribs[RS::ARRAY_TEX_UV2].normalized,
 			version->attribs[RS::ARRAY_TEX_UV2].stride,
-			(const void *)(uintptr_t)version->attribs[RS::ARRAY_TEX_UV2].offset
+			GL_SMDD_OFFSET_PTR(version->attribs[RS::ARRAY_TEX_UV2].offset, version->attribs[RS::ARRAY_TEX_UV2].stride)
 		);
 	} else {
 		glVertexAttrib2f(RS::ARRAY_TEX_UV2, 0.0f, 0.0f);
@@ -2601,10 +2611,12 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 				version->attribs[i].type,
 				version->attribs[i].normalized,
 				version->attribs[i].stride,
-				(const void *)(uintptr_t)version->attribs[i].offset
+				GL_SMDD_OFFSET_PTR(version->attribs[i].offset, version->attribs[i].stride)
 			);
 		}
 	}
+
+#undef GL_SMDD_OFFSET_PTR
 
 	scene_state.set_gl_vertex_attrib_mask(desired_mask);
 
@@ -2699,6 +2711,7 @@ bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_materi
 	lane_ctx.bound_state = &bound_state;
 	lane_ctx.draw_count = p_batch.num_indices;
 	lane_ctx.promote_to_instancing = _batch_util_promote_to_instancing(bdata.fvf, p_batch.flags);
+	lane_ctx.has_vertex_colors = has_vertex_colors;
 
 	_batch_util_execute_lane_passes<LANE_BRI_SMDD>(lane_ctx, _get_batch_shader_variant(), scene_state.current_spec_constants);
 	return true;
@@ -2764,7 +2777,7 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 	bool use_index_buffer = false;
 	int drawn_count = 0;
 	GLenum index_type = 0;
-	_batch_util_bind_surface_static_arrays_and_ibo(first_surf, input_mask, false, use_index_buffer, drawn_count, index_type);
+	_batch_util_bind_surface_static_arrays_and_ibo(first_surf, input_mask, false, 0, use_index_buffer, drawn_count, index_type);
 
 	// Sterilise instancing attribute slots (12-15)
 	_gl_reset_instancing_attributes();
@@ -2784,6 +2797,7 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 		lane_ctx.primitive_gl = primitive_gl;
 		lane_ctx.drawn_count = drawn_count;
 		lane_ctx.index_type = index_type;
+		lane_ctx.input_mask = input_mask;
 
 		_batch_util_execute_lane_passes<LANE_SMSG>(lane_ctx, variant, spec_constants);
 	}
@@ -2889,7 +2903,7 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 	bool use_index_buffer = false;
 	int drawn_count = 0;
 	GLenum index_type = 0;
-	_batch_util_bind_surface_static_arrays_and_ibo(p_surface, input_mask, true, use_index_buffer, drawn_count, index_type);
+	_batch_util_bind_surface_static_arrays_and_ibo(p_surface, input_mask, true, 0, use_index_buffer, drawn_count, index_type);
 
 	const GLenum primitive_gl = _gl_get_primitive_type(p_surface->primitive);
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
@@ -2908,42 +2922,98 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 	lane_ctx.index_type = index_type;
 	lane_ctx.instances = instances;
 	lane_ctx.mm = &mm;
+	lane_ctx.input_mask = input_mask;
 
 	_batch_util_execute_lane_passes<LANE_RSII>(lane_ctx, variant, spec_constants);
 }
 
 template <RasterizerSceneGLES2::BatchLaneGLES2 p_lane>
-void RasterizerSceneGLES2::_batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc, GLint p_color_palette_loc, const LightData *p_cull_light, AdditiveLightType p_light_type, uint32_t p_light_gl_id) {
+void RasterizerSceneGLES2::_batch_util_draw_surface_ranges(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, const LightData *p_cull_light, AdditiveLightType p_light_type, uint32_t p_light_gl_id) {
 	if constexpr (p_lane == LANE_BRI_SMDD) {
-		if (p_ctx.bound_state && p_ctx.bound_state->valid) {
-			_batch_util_batch_draw_bound_buffers(p_ctx.primitive, 0, p_ctx.draw_count, *p_ctx.bound_state);
+		if (!p_ctx.bound_state || !p_ctx.bound_state->valid) {
+			return;
 		}
-	} else if constexpr (p_lane == LANE_MPI) {
+	} else if constexpr (p_lane == LANE_SMSG) {
+		if (!p_ctx.batch || !p_ctx.shader || !p_ctx.surface) {
+			return;
+		}
+	} else if constexpr (p_lane == LANE_RSII) {
+		if (!p_ctx.surface || !p_ctx.shader) {
+			return;
+		}
+	}
+
+	GLES2::MeshStorage *mesh_storage = GLES2::MeshStorage::get_singleton();
+	uint32_t range_count = 0U;
+	if (p_ctx.surface && p_ctx.surface->surface && p_ctx.surface->lod_index == 0) {
+		range_count = mesh_storage->mesh_surface_get_draw_range_count(p_ctx.surface->surface);
+	}
+	const bool use_ranges = (range_count > 1U) && (p_lane != LANE_BRI_SMDD || p_ctx.bound_state->is_single_mesh_fallback);
+	const uint32_t loop_count = use_ranges ? range_count : 1U;
+
+	for (uint32_t dr = 0; dr < loop_count; dr++) {
+		const GLES2::Mesh::Surface::DrawRange *range = nullptr;
+		if (use_ranges) {
+			range = mesh_storage->mesh_surface_get_draw_range(p_ctx.surface->surface, dr);
+			if (!range) {
+				continue;
+			}
+		}
+
+		if constexpr (p_lane == LANE_BRI_SMDD) {
+			if (use_ranges) {
+				BatchBoundGeometryStateGLES2 range_state = *p_ctx.bound_state;
+				if (!_batch_bind_single_mesh_fallback_buffers(p_ctx.has_vertex_colors, range_state, range->vertex_offset)) {
+					continue;
+				}
+				const uint32_t draw_cnt = (range->index_count > 0) ? range->index_count : range->vertex_count;
+				const uint32_t draw_ofs = range_state.use_index_buffer ? range->index_offset : 0U;
+				_batch_util_batch_draw_bound_buffers(p_ctx.primitive, draw_ofs, draw_cnt, range_state);
+			} else {
+				_batch_util_batch_draw_bound_buffers(p_ctx.primitive, 0, p_ctx.draw_count, *p_ctx.bound_state);
+			}
+		} else {
+			bool use_ibo = p_ctx.use_index_buffer;
+			int draw_cnt = p_ctx.drawn_count;
+			GLenum idx_type = p_ctx.index_type;
+			uint32_t i_offset = 0;
+
+			if (use_ranges) {
+				_batch_util_bind_surface_static_arrays_and_ibo(p_ctx.surface, p_ctx.input_mask, p_lane == LANE_RSII, range->vertex_offset, use_ibo, draw_cnt, idx_type);
+				i_offset = range->index_offset;
+				draw_cnt = (range->index_count > 0) ? static_cast<int>(range->index_count) : static_cast<int>(range->vertex_count);
+			}
+
+			if constexpr (p_lane == LANE_SMSG) {
+				for (uint32_t r = 0; r < p_ctx.batch->num_item_refs; r++) {
+					const BatchType::BItemRef3D &ref = bdata.item_refs[p_ctx.batch->first_item_ref + r];
+					if (p_cull_light) {
+						const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(ref.surface);
+						if (!surf || !surf->owner || ref.instance_count == 0) {
+							continue;
+						}
+						const LocalVector<uint32_t> &light_cache = (p_light_type == ADDITIVE_LIGHT_OMNI) ? surf->owner->omni_light_gl_cache : surf->owner->spot_light_gl_cache;
+						if (!light_cache.has(p_light_gl_id) || _is_aabb_culled_by_positional_light(surf->owner->transformed_aabb, *p_cull_light)) {
+							continue;
+						}
+					}
+					_batch_util_draw_item_ref_instances(ref, p_ctx.shader->version, p_variant, p_spec_constants, p_ctx.promote_to_instancing, use_ibo, p_ctx.primitive_gl, draw_cnt, idx_type, i_offset);
+				}
+			} else if constexpr (p_lane == LANE_RSII) {
+				_batch_util_draw_surface_instances(p_ctx.surface, p_ctx.world_xform, p_ctx.instances, p_ctx.mm, p_ctx.shader->version, p_variant, p_spec_constants, p_ctx.promote_to_instancing, use_ibo, p_ctx.primitive_gl, draw_cnt, idx_type, i_offset);
+			}
+		}
+	}
+}
+
+template <RasterizerSceneGLES2::BatchLaneGLES2 p_lane>
+void RasterizerSceneGLES2::_batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc, GLint p_color_palette_loc, const LightData *p_cull_light, AdditiveLightType p_light_type, uint32_t p_light_gl_id) {
+	if constexpr (p_lane == LANE_MPI) {
 		if (p_ctx.batch && p_ctx.bound_state && p_ctx.bound_state->valid) {
 			_batch_dispatch_mpi_chunks(*p_ctx.batch, p_ctx.primitive, *p_ctx.bound_state, p_palette_loc, p_color_palette_loc, p_cull_light);
 		}
-	} else if constexpr (p_lane == LANE_SMSG) {
-		if (!p_ctx.batch || !p_ctx.shader) {
-			return;
-		}
-		for (uint32_t r = 0; r < p_ctx.batch->num_item_refs; r++) {
-			const BatchType::BItemRef3D &ref = bdata.item_refs[p_ctx.batch->first_item_ref + r];
-			if (p_cull_light) {
-				const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(ref.surface);
-				if (!surf || !surf->owner || ref.instance_count == 0) {
-					continue;
-				}
-				const LocalVector<uint32_t> &light_cache = (p_light_type == ADDITIVE_LIGHT_OMNI) ? surf->owner->omni_light_gl_cache : surf->owner->spot_light_gl_cache;
-				if (!light_cache.has(p_light_gl_id) || _is_aabb_culled_by_positional_light(surf->owner->transformed_aabb, *p_cull_light)) {
-					continue;
-				}
-			}
-			_batch_util_draw_item_ref_instances(ref, p_ctx.shader->version, p_variant, p_spec_constants, p_ctx.promote_to_instancing, p_ctx.use_index_buffer, p_ctx.primitive_gl, p_ctx.drawn_count, p_ctx.index_type);
-		}
-	} else if constexpr (p_lane == LANE_RSII) {
-		if (p_ctx.surface && p_ctx.shader) {
-			_batch_util_draw_surface_instances(p_ctx.surface, p_ctx.world_xform, p_ctx.instances, p_ctx.mm, p_ctx.shader->version, p_variant, p_spec_constants, p_ctx.promote_to_instancing, p_ctx.use_index_buffer, p_ctx.primitive_gl, p_ctx.drawn_count, p_ctx.index_type);
-		}
+	} else {
+		_batch_util_draw_surface_ranges<p_lane>(p_ctx, p_variant, p_spec_constants, p_cull_light, p_light_type, p_light_gl_id);
 	}
 }
 
@@ -3054,7 +3124,7 @@ void RasterizerSceneGLES2::_batch_util_execute_lane_passes(const LaneDrawContext
 
 /* BATCH UTILS API */
 
-void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type) {
+void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type) {
 	GLES2::MeshStorage *mesh_storage = GLES2::MeshStorage::get_singleton();
 
 	bool bind_deformed = false;
@@ -3068,7 +3138,7 @@ void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const 
 	if (bind_deformed) {
 		mesh_storage->mesh_instance_surface_bind_arrays_gles2(p_surface->owner->mesh_instance, p_surface->surface_index, p_input_mask);
 	} else {
-		mesh_storage->mesh_surface_bind_arrays_gles2(p_surface->surface, p_input_mask);
+		mesh_storage->mesh_surface_bind_arrays_gles2(p_surface->surface, p_input_mask, p_vertex_offset);
 	}
 
 	scene_state.current_array_buffer = 0;
@@ -3184,10 +3254,15 @@ bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &
 	return true;
 }
 
-void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, int p_instances, const MultiMeshInstanceData *p_mm, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_set_instancing_color, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type) {
+void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, int p_instances, const MultiMeshInstanceData *p_mm, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_set_instancing_color, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, uint32_t p_index_offset) {
 	if (!p_surface || !p_surface->owner || p_instances <= 0 || p_drawn_count <= 0) {
 		return;
 	}
+	if (p_use_index_buffer && p_index_type == GL_UNSIGNED_INT && !GLES2_CONFIG->support_32_bits_indices) {
+		return;
+	}
+	const uint32_t index_size = (p_index_type == GL_UNSIGNED_INT) ? sizeof(uint32_t) : sizeof(uint16_t);
+	const void *index_byte_offset_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(p_index_offset) * static_cast<uintptr_t>(index_size));
 
 	GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
 	const GLint world_xform_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::WORLD_TRANSFORM, p_shader_version, p_variant, p_spec_constants);
@@ -3243,7 +3318,7 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInst
 			glVertexAttrib4f(color_attrib_slot, pd.color[0], pd.color[1], pd.color[2], pd.color[3]);
 
 			if (p_use_index_buffer) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, 0);
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset_ptr);
 			} else {
 				glDrawArrays(p_primitive_gl, 0, p_drawn_count);
 			}
@@ -3271,7 +3346,7 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInst
 			glVertexAttrib4f(15, 1.0f, 1.0f, 1.0f, 1.0f);
 		}
 		if (p_use_index_buffer) {
-			glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, 0);
+			glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset_ptr);
 		} else {
 			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
 		}
@@ -3309,7 +3384,7 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInst
 		}
 
 		if (p_use_index_buffer) {
-			glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, 0);
+			glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset_ptr);
 		} else {
 			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
 		}
@@ -3317,7 +3392,7 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_instances(const GeometryInst
 	}
 }
 
-void RasterizerSceneGLES2::_batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_promote_to_instancing, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type) {
+void RasterizerSceneGLES2::_batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_promote_to_instancing, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, uint32_t p_index_offset) {
 	const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(p_ref.surface);
 	if (!surf || !surf->owner || p_ref.instance_count == 0) {
 		return;
@@ -3331,7 +3406,7 @@ void RasterizerSceneGLES2::_batch_util_draw_item_ref_instances(const BatchType::
 			mm.data += (p_ref.instance_offset * mm.stride);
 		}
 	}
-	_batch_util_draw_surface_instances(surf, p_ref.transform, instances, is_multimesh ? &mm : nullptr, p_shader_version, p_variant, p_spec_constants, is_multimesh && p_promote_to_instancing, p_use_index_buffer, p_primitive_gl, p_drawn_count, p_index_type);
+	_batch_util_draw_surface_instances(surf, p_ref.transform, instances, is_multimesh ? &mm : nullptr, p_shader_version, p_variant, p_spec_constants, is_multimesh && p_promote_to_instancing, p_use_index_buffer, p_primitive_gl, p_drawn_count, p_index_type, p_index_offset);
 }
 
 void RasterizerSceneGLES2::_batch_util_batch_draw_bound_buffers(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, const BatchBoundGeometryStateGLES2 &p_state) {

@@ -70,10 +70,12 @@ struct Mesh {
 		// For compatibility between Godot's compressed
 		// formats for other renderers (which assume compressed data).
 		uint64_t original_format = 0;
+		uint32_t original_vertex_count = 0;
 		Vector<uint8_t> original_vertex_data;
 		Vector<uint8_t> original_attribute_data;
 		Vector<uint8_t> original_blend_shape_data;
 		Vector<uint8_t> original_skin_data;
+		Vector<uint8_t> original_index_data;
 
 		uint32_t context_generation = 1;
 
@@ -120,6 +122,17 @@ struct Mesh {
 		Vector<uint8_t> index_buffer_fallback;
 		uint32_t index_count = 0;
 		uint32_t index_buffer_size = 0;
+		GLenum index_type = GL_UNSIGNED_SHORT;
+
+		// Contiguous sub-ranges within the single VBO/ABO/IBO so no draw call
+		// exceeds the max elements vertices and/or indicies.
+		struct DrawRange {
+			uint32_t vertex_offset = 0;
+			uint32_t index_offset = 0;
+			uint32_t index_count = 0;
+			uint32_t vertex_count = 0;
+		};
+		LocalVector<DrawRange> draw_ranges;
 
 		struct Wireframe {
 			GLuint index_buffer = 0;
@@ -288,6 +301,7 @@ private:
 	void _mesh_surface_generate_version_for_input_mask(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, MeshInstance::Surface *mis = nullptr);
 	void _mesh_surface_generate_version_for_input_mask_2d(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, MeshInstance::Surface *mis = nullptr);
 	void _mesh_surface_generate_version_for_input_mask_3d(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, MeshInstance::Surface *mis = nullptr);
+	void _mesh_surface_partition_draw_ranges(const Mesh *p_mesh, Mesh::Surface *s, RS::SurfaceData &r_surface_data);
 	void _mesh_surface_clear(Mesh *mesh, int p_surface);
 
 	void _decompress_surface_data(RS::SurfaceData &r_surface, Mesh::Surface *s);
@@ -388,7 +402,7 @@ public:
 	virtual void mesh_clear(RID p_mesh) override;
 	virtual void mesh_surface_remove(RID p_mesh, int p_surface) override;
 
-	void mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_input_mask);
+	void mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_input_mask, uint32_t p_vertex_offset = 0);
 	void mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, uint32_t p_surface_index, uint64_t p_input_mask);
 	void mesh_surface_unbind_arrays_gles1(void *p_surface);
 	Array mesh_surface_get_arrays(RID p_mesh, int p_surface) const;
@@ -512,9 +526,22 @@ public:
 
 	_FORCE_INLINE_ GLenum mesh_surface_get_index_type(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
-		ERR_FAIL_NULL_V(s, -1);
+		ERR_FAIL_NULL_V(s, GL_UNSIGNED_SHORT);
 
-		return (s->vertex_count <= 65536 && s->vertex_count > 0) ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+		return s->index_type;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_draw_range_count(void *p_surface) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		ERR_FAIL_NULL_V(s, 0);
+		return s->draw_ranges.size();
+	}
+
+	_FORCE_INLINE_ const Mesh::Surface::DrawRange *mesh_surface_get_draw_range(void *p_surface, uint32_t p_range_index) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		ERR_FAIL_NULL_V(s, nullptr);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_range_index, s->draw_ranges.size(), nullptr);
+		return &s->draw_ranges[p_range_index];
 	}
 
 	_FORCE_INLINE_ uint64_t mesh_surface_get_format(void *p_surface) const {

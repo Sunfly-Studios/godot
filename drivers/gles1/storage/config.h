@@ -88,6 +88,8 @@ public:
 	GLint max_vertex_units = 0;
 	GLint max_texture_image_units = 0;
 	GLint max_uniform_buffer_size = 0; // Always 0.
+	GLint max_elements_vertices = 0;
+	GLint max_elements_indices = 0;
 
 	// Limits for Godot
 	int64_t max_renderable_elements = 0;

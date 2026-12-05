@@ -230,6 +230,25 @@ Config::Config() {
 	// GLES2 does not support UBO
 	max_uniform_buffer_size = 0;
 
+	constexpr GLint DEFAULT_MAX_ELEMENTS_VERTICES = 65535;
+	constexpr GLint DEFAULT_MAX_ELEMENTS_INDICES = 131072;
+
+	if (RasterizerGLES2::is_gles_over_gl()) {
+		_flush_gl_errors();
+		result = 0;
+		glGetIntegerv(GL_MAX_ELEMENTS_VERTICES, &result);
+		max_elements_vertices = (glGetError() == GL_NO_ERROR && result > 0) ? result : DEFAULT_MAX_ELEMENTS_VERTICES;
+
+		_flush_gl_errors();
+		result = 0;
+		glGetIntegerv(GL_MAX_ELEMENTS_INDICES, &result);
+		max_elements_indices = (glGetError() == GL_NO_ERROR && result > 0) ? result : DEFAULT_MAX_ELEMENTS_INDICES;
+		_flush_gl_errors();
+	} else {
+		max_elements_vertices = DEFAULT_MAX_ELEMENTS_VERTICES;
+		max_elements_indices = DEFAULT_MAX_ELEMENTS_INDICES;
+	}
+
 	GLint max_varyings = 0;
 	if (RasterizerGLES2::is_gles_over_gl()) {
 		glGetIntegerv(GL_MAX_VARYING_FLOATS, &max_varyings);
