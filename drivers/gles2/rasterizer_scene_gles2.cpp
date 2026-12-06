@@ -120,7 +120,6 @@ void RasterizerSceneGLES2::initialize() {
 		global_defines += "\n#define MAX_DIRECTIONAL_LIGHT_DATA_STRUCTS 1\n";
 		global_defines += "\n#define MAX_FORWARD_LIGHTS " + itos(config->max_lights_per_object) + "\n";
 		global_defines += "\n#define MAX_ROUGHNESS_LOD " + itos(sky_globals.roughness_layers - 1) + ".0\n";
-		global_defines += "\n#define MAX_MPI_INSTANCES " + itos(config->max_mpi_instances) + "\n";
 		if (config->force_vertex_shading) {
 			global_defines += "\n#define USE_VERTEX_LIGHTING\n";
 		}
@@ -1507,7 +1506,7 @@ void RasterizerSceneGLES2::scene_render_items_implementation(GeometryInstanceSur
 }
 
 void RasterizerSceneGLES2::batch_get_hardware_limits(BatchType::BatchLimits &r_limits) {
-	// In GLES2, we use vertex attributes for pseudo-instancing.
+	// In GLES2, we use vertex attributes for instancing.
 	// So we set the matrix palette to a high value so we don't prematurely flush.
 	r_limits.max_matrix_palette_vectors = 0xFFFFFF;
 
@@ -1515,20 +1514,7 @@ void RasterizerSceneGLES2::batch_get_hardware_limits(BatchType::BatchLimits &r_l
 	// to reduce internal fragmentation and per-slab spikes.
 	r_limits.max_vertices_per_buffer = 65535;
 	r_limits.max_indices_per_buffer = 131072;
-
-	// Populate proactive frame and VRAM budgets from config.
-	r_limits.max_frame_vertices = GLES2_CONFIG->max_frame_vertices;
-	r_limits.max_frame_primitives = GLES2_CONFIG->max_frame_primitives;
-	r_limits.max_vram_bytes = GLES2_CONFIG->max_batcher_vram_bytes;
-
-	// Scale slab size proportionally under tight VRAM ceilings so multiple ring/persistent slabs fit.
-	if (r_limits.max_vram_bytes <= 8ULL * 1024ULL * 1024ULL) {
-		r_limits.max_vbo_bytes = 512U * 1024U;
-	} else if (r_limits.max_vram_bytes <= 16ULL * 1024ULL * 1024ULL) {
-		r_limits.max_vbo_bytes = 1024U * 1024U;
-	} else {
-		r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
-	}
+	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
 }
 
 void RasterizerSceneGLES2::batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count) {
@@ -2132,11 +2118,6 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		if (use_overflow) {
 			const uint32_t ovf_idx = bdata.transient_ring_advances_in_pass - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
 			if (ovf_idx >= bdata.transient_overflow_pools.size()) {
-				// Refuse unbounded overflow pool growth when at the VRAM ceiling.
-				const uint64_t required_bytes = static_cast<uint64_t>(max_vbo_bytes) + static_cast<uint64_t>(max_ibo_bytes);
-				if (unlikely(!bdata.can_allocate_vram(required_bytes))) {
-					return false;
-				}
 				bdata.transient_overflow_pools.resize(ovf_idx + 1);
 			}
 			ring_ptr = &bdata.transient_overflow_pools[ovf_idx];
@@ -2814,7 +2795,7 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 	if (promote_to_instancing) {
 		glVertexAttrib4f(15, 1.0f, 1.0f, 1.0f, 1.0f);
 	}
-	scene_state.reset_gl_vertex_buffer_state();
+	glVertexAttrib4f(RS::ARRAY_COLOR, 1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_render_same_mesh_group: state cleanup");
 	return true;
 }
@@ -3167,11 +3148,8 @@ bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &
 		p_primitive == RS::PRIMITIVE_TRIANGLE_STRIP ||
 		p_primitive == RS::PRIMITIVE_LINE_STRIP
 	);
-	const uint32_t hw_cap = _batch_get_mpi_palette_capacity();
-	const uint32_t cap = MIN(p_batch.mpi_palette_capacity, hw_cap);
+	const uint32_t cap = MIN(p_batch.mpi_palette_capacity, 32U);
 
-	// Stack buffers sized to the hard maximum (32 instances)
-	// while uploads are strictly bounded by the the limits of cap and hardware cap.
 	float palette_buf[96 * 4] = {};
 	float color_palette_buf[32 * 4] = {};
 	uint32_t chunk_count = 0;
@@ -4801,10 +4779,14 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	_render_post_processing(&render_data);
 
 	// Clean up GL state
-	scene_state.reset_gl_vertex_buffer_state();
 	scene_state.reset_gl_state();
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	if (GLES2_CONFIG->support_vao) {
+		glBindVertexArray(0);
+	}
 	GLES2::TextureStorage::get_singleton()->bind_framebuffer_system();
-	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: reset_gl_state cleanup");
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::RasterizerSceneGLES2::render_scene: reset_gl_state cleanup");
 
 	_batch_util_cleanup_transient_pools();
 	_batch_util_reset_vbo_pools();

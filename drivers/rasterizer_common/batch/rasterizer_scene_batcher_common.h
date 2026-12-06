@@ -129,7 +129,6 @@
 #include "rasterizer_batcher_enum.h"
 #include "drivers/rasterizer_common/rasterizer_array.h"
 #include "drivers/rasterizer_common/rasterizer_asserts.h"
-#include "drivers/rasterizer_common/rasterizer_primitive_utils.h"
 #include "core/config/project_settings.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering/rendering_server_globals.h"
@@ -479,11 +478,6 @@ public:
 		uint32_t max_vertices_per_buffer;
 		uint32_t max_indices_per_buffer;
 		uint32_t max_vbo_bytes;
-
-		// Proactive per-frame and VRAM ceilings (0 = unlimited for frame counts)
-		uint32_t max_frame_vertices;
-		uint32_t max_frame_primitives;
-		uint64_t max_vram_bytes;
 	};
 
 	// Struct for static cache batching
@@ -510,7 +504,6 @@ public:
 		uint32_t gl_vertex_buffer = 0;
 		uint32_t gl_index_buffer = 0;
 		uint64_t last_used_frame = 0;
-		uint64_t allocated_bytes = 0;
 		LocalVector<CachedBatchSlot3D> cached_slots;
 	};
 
@@ -662,70 +655,6 @@ public:
 			prev_frame_cache_candidates.clear();
 			curr_frame_cache_candidates.clear();
 			replay_valid = false;
-		}
-
-		// Proactive per-frame geometry and VRAM budget trackers
-		uint64_t frame_budget_frame_number = UINT64_MAX;
-		uint32_t frame_vertices_submitted = 0;
-		uint32_t frame_primitives_submitted = 0;
-		uint64_t allocated_vram_bytes = 0;
-
-		_FORCE_INLINE_ void reset_frame_budgets_if_new_frame(uint64_t p_frame) {
-			if (frame_budget_frame_number != p_frame) {
-				frame_budget_frame_number = p_frame;
-				frame_vertices_submitted = 0;
-				frame_primitives_submitted = 0;
-			}
-		}
-
-		_FORCE_INLINE_ bool try_consume_frame_budget(uint32_t p_verts, uint32_t p_prims, BatcherEnums::PassMode p_pass_mode = BatcherEnums::PASS_MODE_COLOR, bool p_is_replay = false) {
-			// Reserve the final 25% of the frame budget exclusively for base color/transparent passes.
-			// Secondary shadow passes and additive light replays shed early at 75% utilization
-			// so primary scene geometry remains visible under pressure.
-			const bool is_secondary_pass = (
-				p_is_replay ||
-				p_pass_mode == BatcherEnums::PASS_MODE_SHADOW ||
-				p_pass_mode == BatcherEnums::PASS_MODE_SHADOW_PROJECTION
-			);
-
-			if (hardware_limits.max_frame_vertices > 0) {
-				uint32_t vert_limit = hardware_limits.max_frame_vertices;
-				if (is_secondary_pass) {
-					vert_limit = ((hardware_limits.max_frame_vertices * 3U) / 4U);
-				}
-
-				if (frame_vertices_submitted > vert_limit ||
-						p_verts > (vert_limit - frame_vertices_submitted)) {
-					return false;
-				}
-			}
-			if (hardware_limits.max_frame_primitives > 0) {
-				uint32_t prim_limit = hardware_limits.max_frame_primitives;
-				if (is_secondary_pass) {
-					prim_limit = ((hardware_limits.max_frame_primitives * 3U) / 4U);
-				}
-
-				if (frame_primitives_submitted > prim_limit ||
-						p_prims > (prim_limit - frame_primitives_submitted)) {
-					return false;
-				}
-			}
-			frame_vertices_submitted += p_verts;
-			frame_primitives_submitted += p_prims;
-			return true;
-		}
-
-		_FORCE_INLINE_ bool can_allocate_vram(uint64_t p_bytes) const {
-			if (hardware_limits.max_vram_bytes == 0) {
-				return true;
-			}
-			return (
-				allocated_vram_bytes <= hardware_limits.max_vram_bytes
-			) && (p_bytes <= (hardware_limits.max_vram_bytes - allocated_vram_bytes));
-		}
-		
-		_FORCE_INLINE_ static uint32_t estimate_primitives(RS::PrimitiveType p_primitive, uint32_t p_index_count) {
-			return _raster_util_indices_to_primitives(p_primitive, p_index_count);
 		}
 
 		uint32_t max_vertices;

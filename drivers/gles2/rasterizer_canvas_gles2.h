@@ -375,7 +375,6 @@ private:
 	// RasterizerCanvasBatcherGLES2 Template Hooks
 	void enable_scissor(int p_x, int p_y, int p_width, int p_height) const;
 	void disable_scissor() const;
-	void batch_get_frame_budget_limits(uint32_t &r_max_verts, uint32_t &r_max_prims) const;
 
 public:
 	void initialize();

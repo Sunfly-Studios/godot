@@ -661,8 +661,6 @@ void RasterizerCanvasGLES2::initialize() {
 		uint32_t poly_size = GLOBAL_DEF("rendering/limits/buffers/canvas_polygon_buffer_size_kb", 128);
 		poly_size = MAX(poly_size, (uint32_t)128); // minimum 128k
 		poly_size *= 1024;
-		// Clamp initial allocation to the proactive polygon buffer VRAM ceiling.
-		poly_size = MIN(poly_size, GLES2_CONFIG->max_canvas_polygon_buffer_bytes);
 
 		glGenBuffers(1, &data.polygon_buffer);
 		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::initialize: glGenBuffers poly");
@@ -675,7 +673,6 @@ void RasterizerCanvasGLES2::initialize() {
 		uint32_t index_size = GLOBAL_DEF("rendering/limits/buffers/canvas_polygon_index_buffer_size_kb", 128);
 		index_size = MAX(index_size, (uint32_t)128);
 		index_size *= 1024;
-		index_size = MIN(index_size, GLES2_CONFIG->max_canvas_polygon_buffer_bytes);
 
 		glGenBuffers(1, &data.polygon_index_buffer);
 		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::initialize: glGenBuffers poly index");
@@ -1041,7 +1038,7 @@ void RasterizerCanvasGLES2::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 	// Reset Active Texture to 0 so we don't
 	// accidentally draw geometry to the specular unit
 	glActiveTexture(GL_TEXTURE0);
-	GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_bind_canvas_texture: reset glActiveTexture 0");
+	GL_CHECK_ERROR("GLES1::Canvas::_bind_canvas_texture: reset glActiveTexture 0");
 
 	// Update State Tracker
 	state.current_tex = p_texture;
@@ -1999,11 +1996,6 @@ void RasterizerCanvasGLES2::enable_scissor(int p_x, int p_y, int p_width, int p_
 
 void RasterizerCanvasGLES2::disable_scissor() const {
 	glDisable(GL_SCISSOR_TEST);
-}
-
-void RasterizerCanvasGLES2::batch_get_frame_budget_limits(uint32_t &r_max_verts, uint32_t &r_max_prims) const {
-	r_max_verts = GLES2_CONFIG->max_frame_vertices;
-	r_max_prims = GLES2_CONFIG->max_frame_primitives;
 }
 
 void RasterizerCanvasGLES2::_bind_quad_buffer() const {
@@ -3251,11 +3243,7 @@ void RasterizerCanvasGLES2::_draw_gui_primitive(int p_points, const Vector2 *p_v
 	const void *uv_data = p_uvs;
 #endif
 
-	// Route oversized primitives to client memory if we might overflow VRAM
-	bool use_vbo = (
-		data.polygon_buffer != 0 &&
-		total_size <= GLES2_CONFIG->max_canvas_polygon_buffer_bytes
-	);
+	bool use_vbo = data.polygon_buffer != 0;
 	if (use_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
 
@@ -3263,7 +3251,7 @@ void RasterizerCanvasGLES2::_draw_gui_primitive(int p_points, const Vector2 *p_v
 		// If it fits, we pass the tracked size with
 		// nullptr to perform a zero-cost buffer orphan.
 		if (total_size > data.polygon_buffer_size) {
-			data.polygon_buffer_size = MIN(next_power_of_2(total_size), GLES2_CONFIG->max_canvas_polygon_buffer_bytes);
+			data.polygon_buffer_size = next_power_of_2(total_size);
 		}
 		uint32_t offset = 0;
 
@@ -3457,19 +3445,15 @@ void RasterizerCanvasGLES2::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 		}
 	}
 
-	const uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
-	// Route oversized primitives to client memory if we might overflow VRAM
-	bool use_vbo = (
-		data.polygon_buffer != 0 &&
-		total_size <= GLES2_CONFIG->max_canvas_polygon_buffer_bytes
-	);
+	bool use_vbo = data.polygon_buffer != 0;
 	if (use_vbo) {
 		// Setup vertex attributes
 		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
 
 		// Orphan the buffer and upload new data
+		uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
 		if (total_size > data.polygon_buffer_size) {
-			data.polygon_buffer_size = MIN(next_power_of_2(total_size), GLES2_CONFIG->max_canvas_polygon_buffer_bytes);
+			data.polygon_buffer_size = next_power_of_2(total_size);
 		}
 		uint32_t offset = 0;
 
@@ -3572,17 +3556,14 @@ void RasterizerCanvasGLES2::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 			indices_16[i] = (uint16_t)pd.indices[i];
 		}
 
-		const uint32_t index_size = static_cast<uint32_t>(index_count) * sizeof(uint16_t);
-		bool use_ibo = (
-			use_vbo &&
-			data.polygon_index_buffer != 0 &&
-			index_size <= GLES2_CONFIG->max_canvas_polygon_buffer_bytes
-		);
+		bool use_ibo = use_vbo && data.polygon_index_buffer != 0;
 		if (use_ibo) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.polygon_index_buffer);
 
+			uint32_t index_size = index_count * sizeof(uint16_t);
+
 			if (index_size > data.polygon_index_buffer_size) {
-				data.polygon_index_buffer_size = MIN(next_power_of_2(index_size), GLES2_CONFIG->max_canvas_polygon_buffer_bytes);
+				data.polygon_index_buffer_size = next_power_of_2(index_size);
 			}
 
 			if (unlikely(!_buffer_orphan_and_upload_2d(data.polygon_index_buffer_size, 0, index_size, indices_16, GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false))) {
@@ -3789,22 +3770,19 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES2::request_polygon(const Vec
 	}
 
 	if (p_indices.size()) {
-		// Pack 16-bit indices
 		Vector<uint8_t> index_buffer;
-		index_buffer.resize(p_indices.size() * sizeof(uint16_t));
+		index_buffer.resize(p_indices.size() * sizeof(int32_t));
 		{
 			uint8_t *w = index_buffer.ptrw();
 			const int32_t *indices_ptr = p_indices.ptr();
 			for (int i = 0; i < p_indices.size(); i++) {
-				unaligned_write<uint16_t>(w + i * sizeof(uint16_t), static_cast<uint16_t>(indices_ptr[i]));
+				unaligned_write<int32_t>(w + i * sizeof(int32_t), indices_ptr[i]);
 			}
 		}
 		glGenBuffers(1, &pb.index_buffer);
-		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::request_polygon: glGenBuffers(pb.index_buffer)");
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer);
 		// Multiply size by 2 (sizeof(uint16_t))
-		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * sizeof(uint16_t), index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
-		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::request_polygon: buffer_allocate_data index");
+		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * 2, index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
 		pb.count = p_indices.size();
 	}
 

@@ -526,43 +526,9 @@ Config::Config() {
 	force_vertex_shading = GLOBAL_GET("rendering/shading/overrides/force_vertex_shading");
 	use_nearest_mip_filter = GLOBAL_GET("rendering/textures/default_filters/use_nearest_mipmap_filter");
 
-	// Maximum values
 	max_renderable_elements = GLOBAL_GET("rendering/limits/opengl/max_renderable_elements");
 	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
-
-	// 2D and 3D batcher limits
-	const bool is_low_tier = (
-		is_gles_1_0 ||
-		is_common_lite ||
-		!support_vbo ||
-		(!is_desktop_gl && max_texture_size <= 2048)
-	);
-	const bool is_high_tier = (
-		!is_low_tier &&
-		max_texture_size >= 8192 &&
-		support_vbo &&
-		support_fbo
-	);
-
-	// VRAM ceilings auto-scale by hardware tier; frame geometry drop caps are strictly opt-in (0 = unlimited).
-	const int64_t auto_vram_mb = is_low_tier ? ((max_texture_size <= 1024) ? 8 : 16) : (is_high_tier ? 64 : 32);
-	const int64_t auto_canvas_poly_kb = is_low_tier ? 512 : (is_high_tier ? 2048 : 1024);
-
-	const int64_t cfg_frame_verts = GLOBAL_GET("rendering/limits/opengl/max_frame_vertices");
-	const int64_t cfg_frame_prims = GLOBAL_GET("rendering/limits/opengl/max_frame_primitives");
-	const int64_t cfg_vram_mb = GLOBAL_GET("rendering/limits/opengl/max_batcher_vram_mb");
-	const int64_t cfg_canvas_poly_kb = GLOBAL_GET("rendering/limits/opengl/max_canvas_polygon_buffer_kb");
-
-	// 0 = Unlimited (opt-in), >0 = Explicit per-pass geometry ceiling.
-	max_frame_vertices = (cfg_frame_verts > 0) ? static_cast<uint32_t>(MIN(cfg_frame_verts, static_cast<int64_t>(UINT32_MAX))) : 0U;
-	max_frame_primitives = (cfg_frame_prims > 0) ? static_cast<uint32_t>(MIN(cfg_frame_prims, static_cast<int64_t>(UINT32_MAX))) : 0U;
-
-	const int64_t resolved_vram_mb = (cfg_vram_mb <= 0) ? auto_vram_mb : cfg_vram_mb;
-	const int64_t resolved_canvas_poly_kb = (cfg_canvas_poly_kb <= 0) ? auto_canvas_poly_kb : cfg_canvas_poly_kb;
-
-	max_batcher_vram_bytes = static_cast<uint64_t>(CLAMP(resolved_vram_mb, static_cast<int64_t>(4), static_cast<int64_t>(256))) * 1024ULL * 1024ULL;
-	max_canvas_polygon_buffer_bytes = static_cast<uint32_t>(CLAMP(resolved_canvas_poly_kb, static_cast<int64_t>(128), static_cast<int64_t>(16384))) * 1024U;
 
 	// Workarounds
 	if (rendering_device_name.left(13) == "Adreno (TM) 3") {

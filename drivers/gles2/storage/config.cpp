@@ -237,30 +237,8 @@ Config::Config() {
 	} else {
 		glGetIntegerv(GL_MAX_VARYING_VECTORS, &max_varyings);
 	}
-	GL_CHECK_ERROR("GLES2::Config::Config: glGetIntegerv VARYINGS");
+	GL_CHECK_ERROR("GLES2::Config::setup: glGetIntegerv VARYINGS");
 	max_shader_varyings = (uint32_t)max_varyings;
-
-	GLint max_vs_uniform_vecs = 128;
-	if (RasterizerGLES2::is_gles_over_gl()) {
-		GLint max_vs_uniform_comps = 512;
-		glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS, &max_vs_uniform_comps);
-		GL_CHECK_ERROR("GLES2::Config::Config: glGetIntegerv GL_MAX_VERTEX_UNIFORM_COMPONENTS");
-		max_vs_uniform_vecs = max_vs_uniform_comps / 4;
-	} else {
-		glGetIntegerv(GL_MAX_VERTEX_UNIFORM_VECTORS, &max_vs_uniform_vecs);
-		GL_CHECK_ERROR("GLES2::Config::Config: glGetIntegerv GL_MAX_VERTEX_UNIFORM_VECTORS");
-	}
-	max_vertex_uniform_vectors = MAX(max_vs_uniform_vecs, 128);
-
-	// Reserve 96 vec4 uniforms for camera, shadow, fog, global, and material uniforms.
-	// Each MPI instance consumes 4 vec4s (3x transform rows + 1x color).
-	constexpr int RESERVED_VS_UNIFORM_VECS = 96;
-	const int available_mpi_vecs = MAX(0, max_vertex_uniform_vectors - RESERVED_VS_UNIFORM_VECS);
-	max_mpi_instances = static_cast<uint32_t>(CLAMP(available_mpi_vecs / 4, 8, 32));
-
-	max_renderable_elements = GLOBAL_GET("rendering/limits/opengl/max_renderable_elements");
-	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
-	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
 
 	support_anisotropic_filter = extensions.has("GL_EXT_texture_filter_anisotropic");
 	if (support_anisotropic_filter) {
@@ -295,36 +273,9 @@ Config::Config() {
 	force_vertex_shading = GLOBAL_GET("rendering/shading/overrides/force_vertex_shading");
 	use_nearest_mip_filter = GLOBAL_GET("rendering/textures/default_filters/use_nearest_mipmap_filter");
 
-	// Derive hardware capability
-	const bool is_desktop = RasterizerGLES2::is_gles_over_gl();
-	const bool is_low_tier = (
-		!is_desktop &&
-		(max_texture_size <= 2048 || max_vertex_uniform_vectors <= 128 || !support_32_bits_indices)
-	);
-	const bool is_high_tier = (
-		!is_low_tier &&
-		max_texture_size >= 8192 &&
-		(max_vertex_uniform_vectors > 256 || is_desktop)
-	);
-
-	// VRAM ceilings auto-scale by hardware tier; frame geometry drop caps are strictly opt-in (0 = unlimited).
-	const int64_t auto_vram_mb = is_low_tier ? ((max_texture_size <= 1024) ? 8 : 16) : (is_high_tier ? 64 : 32);
-	const int64_t auto_canvas_poly_kb = is_low_tier ? 512 : (is_high_tier ? 2048 : 1024);
-
-	const int64_t cfg_frame_verts = GLOBAL_GET("rendering/limits/opengl/max_frame_vertices");
-	const int64_t cfg_frame_prims = GLOBAL_GET("rendering/limits/opengl/max_frame_primitives");
-	const int64_t cfg_vram_mb = GLOBAL_GET("rendering/limits/opengl/max_batcher_vram_mb");
-	const int64_t cfg_canvas_poly_kb = GLOBAL_GET("rendering/limits/opengl/max_canvas_polygon_buffer_kb");
-
-	// 0 = Unlimited (opt-in), >0 = Explicit per-pass geometry ceiling.
-	max_frame_vertices = (cfg_frame_verts > 0) ? static_cast<uint32_t>(MIN(cfg_frame_verts, static_cast<int64_t>(UINT32_MAX))) : 0U;
-	max_frame_primitives = (cfg_frame_prims > 0) ? static_cast<uint32_t>(MIN(cfg_frame_prims, static_cast<int64_t>(UINT32_MAX))) : 0U;
-
-	const int64_t resolved_vram_mb = (cfg_vram_mb <= 0) ? auto_vram_mb : cfg_vram_mb;
-	const int64_t resolved_canvas_poly_kb = (cfg_canvas_poly_kb <= 0) ? auto_canvas_poly_kb : cfg_canvas_poly_kb;
-
-	max_batcher_vram_bytes = static_cast<uint64_t>(CLAMP(resolved_vram_mb, static_cast<int64_t>(4), static_cast<int64_t>(256))) * 1024ULL * 1024ULL;
-	max_canvas_polygon_buffer_bytes = static_cast<uint32_t>(CLAMP(resolved_canvas_poly_kb, static_cast<int64_t>(128), static_cast<int64_t>(16384))) * 1024U;
+	max_renderable_elements = GLOBAL_GET("rendering/limits/opengl/max_renderable_elements");
+	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
+	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
 
 	// Adreno 3xx Compatibility / Workarounds
 	_flush_gl_errors();

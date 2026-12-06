@@ -443,39 +443,6 @@ public:
 		// frame stats (just for monitoring and debugging)
 		int stats_items_sorted;
 		int stats_light_items_joined;
-
-		// proactive per-frame geometry budget trackers (0 = unlimited)
-		uint32_t settings_max_frame_vertices = 0;
-		uint32_t settings_max_frame_primitives = 0;
-		uint64_t frame_budget_frame_number = UINT64_MAX;
-		uint32_t frame_vertices_submitted = 0;
-		uint32_t frame_primitives_submitted = 0;
-
-		_FORCE_INLINE_ void reset_frame_budgets_if_new_frame(uint64_t p_frame) {
-			if (frame_budget_frame_number != p_frame) {
-				frame_budget_frame_number = p_frame;
-				frame_vertices_submitted = 0;
-				frame_primitives_submitted = 0;
-			}
-		}
-
-		_FORCE_INLINE_ bool try_consume_frame_budget(uint32_t p_verts, uint32_t p_prims) {
-			if (settings_max_frame_vertices > 0) {
-				if (frame_vertices_submitted > settings_max_frame_vertices ||
-						p_verts > (settings_max_frame_vertices - frame_vertices_submitted)) {
-					return false;
-				}
-			}
-			if (settings_max_frame_primitives > 0) {
-				if (frame_primitives_submitted > settings_max_frame_primitives ||
-						p_prims > (settings_max_frame_primitives - frame_primitives_submitted)) {
-					return false;
-				}
-			}
-			frame_vertices_submitted += p_verts;
-			frame_primitives_submitted += p_prims;
-			return true;
-		}
 	} bdata;
 
 	struct FillState {

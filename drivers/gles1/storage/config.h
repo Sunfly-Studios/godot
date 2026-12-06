@@ -93,10 +93,6 @@ public:
 	int64_t max_renderable_elements = 0;
 	int64_t max_renderable_lights = 0;
 	int64_t max_lights_per_object = 0;
-	uint32_t max_frame_vertices = 0;
-	uint32_t max_frame_primitives = 0;
-	uint64_t max_batcher_vram_bytes = 64ULL * 1024ULL * 1024ULL;
-	uint32_t max_canvas_polygon_buffer_bytes = 2048U * 1024U;
 	uint32_t context_generation = 1;
 	uint32_t gl_minor_version = 0;
 

@@ -44,6 +44,25 @@ _FORCE_INLINE_ constexpr bool _gl_is_npot(T width, T height) {
     );
 }
 
+_FORCE_INLINE_ uint32_t _gl_indices_to_primitives_2d(GLenum p_primitive, uint32_t p_indices) {
+	switch (p_primitive) {
+		case GL_POINTS:
+			return p_indices;
+		case GL_LINES:
+			return p_indices / 2;
+		case GL_LINE_STRIP:
+		case GL_LINE_LOOP:
+			return p_indices > 1 ? p_indices - 1 : 0;
+		case GL_TRIANGLES:
+			return p_indices / 3;
+		case GL_TRIANGLE_STRIP:
+		case GL_TRIANGLE_FAN:
+			return p_indices > 2 ? p_indices - 2 : 0;
+		default:
+			return 0;
+	}
+}
+
 _FORCE_INLINE_ const float *_gl_load_transform(const Transform3D &p_transform) {
 	static float m[16] = {};
 

@@ -49,9 +49,6 @@ void RasterizerCanvasBatcherCommon<T_API>::batch_initialize() {
 	bdata.settings_uv_contract = false;
 	bdata.settings_uv_contract_amount = 0.0f;
 
-	// Query resolved hardware-derived frame budgets from the active driver config.
-	get_this()->batch_get_frame_budget_limits(bdata.settings_max_frame_vertices, bdata.settings_max_frame_primitives);
-
 	const int max_possible_quads = (65536 / 4) - 1;
 	const int min_possible_quads = 8;
 
@@ -110,7 +107,6 @@ void RasterizerCanvasBatcherCommon<T_API>::batch_initialize() {
 template <typename T_API>
 void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_begin() {
 	bdata.frame_string = "";
-	bdata.reset_frame_budgets_if_new_frame(Engine::get_singleton()->get_frames_drawn());
 
 #if defined(TOOLS_ENABLED) && defined(DEBUG_ENABLED)
 	if (bdata.settings_diagnose_frame) {
@@ -929,18 +925,7 @@ bool RasterizerCanvasBatcherCommon<T_API>::flush_render_batches(RendererCanvasRe
 		return false;
 	}
 
-	// Proactively enforce per-frame vertex/primitive budgets before GPU upload and draw.
-	if (bdata.total_verts > 0) {
-		const uint32_t flush_verts = static_cast<uint32_t>(bdata.total_verts);
-		const uint32_t flush_prims = (p_sequence_batch_type_flags & BatcherEnums::BTF_POLY) ? static_cast<uint32_t>(bdata.total_quads) : static_cast<uint32_t>(bdata.total_quads * 2);
-		if (unlikely(!bdata.try_consume_frame_budget(flush_verts, flush_prims))) {
-			WARN_PRINT_ONCE("GLES Canvas Batcher: Per-frame vertex/primitive budget reached. Dropping excess 2D batch geometry for this frame.");
-			bdata.fvf = backup_fvf;
-			return true;
-		}
-	}
-
-	// Send buffers to driver
+	// Send buffers to opengl
 	bdata.use_client_memory_fallback = !get_this()->_batch_upload_buffers_2d();
 
 	// Execute the GL calls

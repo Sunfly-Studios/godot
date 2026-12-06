@@ -175,12 +175,9 @@ uniform highp mat4 directional_shadow_matrix2;
 #endif
 
 #if defined(USE_INSTANCING)
-#ifndef MAX_MPI_INSTANCES
-#define MAX_MPI_INSTANCES 32 // Default value
-#endif
-uniform highp vec4 multimesh_palette[MAX_MPI_INSTANCES * 3];
+uniform highp vec4 multimesh_palette[96];
 #if defined(COLOR_USED)
-uniform mediump vec4 multimesh_color_palette[MAX_MPI_INSTANCES];
+uniform mediump vec4 multimesh_color_palette[32];
 #endif
 #endif
 
