@@ -167,9 +167,6 @@ static GLuint _init_radiance_texture_gles1(int p_size, int p_mipmaps, String p_n
 void RasterizerSceneGLES1::initialize() {
 	GLES1::MaterialStorage *material_storage = GLES1::MaterialStorage::get_singleton();
 	GLES1::Config *config = GLES1::Config::get_singleton();
-
-	batch_initialize();
-
 	cull_argument.set_page_pool(&cull_argument_pool);
 
 	{

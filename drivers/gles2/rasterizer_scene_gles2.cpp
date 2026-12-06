@@ -108,9 +108,6 @@ static constexpr uint64_t PASS_SPEC_FLAGS[4] = {
 void RasterizerSceneGLES2::initialize() {
 	GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
 	GLES2::Config *config = GLES2::Config::get_singleton();
-
-	batch_initialize();
-
 	cull_argument.set_page_pool(&cull_argument_pool);
 
 	{
