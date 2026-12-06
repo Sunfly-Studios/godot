@@ -1144,6 +1144,77 @@ private:
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords: bind projective texcoords");
 	}
 
+	_FORCE_INLINE_ void _gl_rsii_apply_modulated_vertex_colors(const GeometryInstanceSurface *p_surface, const GLES1::SceneMaterialData *p_material_data, uint64_t p_input_mask) {
+		// Depth, shadow projection, and UV2 material baking passes
+		// do not modulate per-vertex colors by albedo.
+		if (
+			bdata.pass_mode == PASS_MODE_SHADOW ||
+			bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION ||
+			bdata.pass_mode == PASS_MODE_MATERIAL
+		) {
+			return;
+		}
+
+		// Only needed when the surface binds a per-vertex color array.
+		// Otherwise the colour functions carries albedo directly.
+		if (
+			!p_surface ||
+			!p_material_data ||
+			!(p_input_mask & (1ULL << RS::ARRAY_COLOR)) ||
+			p_surface->color_cache.is_empty()
+		) {
+			return;
+		}
+
+		if (
+			p_material_data->approx_type == GLES1::SceneMaterialData::APPROX_NONE ||
+			!p_material_data->approx_data
+		) {
+			return;
+		}
+
+		const GLES1::StandardMaterialState *st = static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data);
+		if (
+			// Don't count white
+			st->albedo[0] == 1.0f &&
+			st->albedo[1] == 1.0f &&
+			st->albedo[2] == 1.0f &&
+			st->albedo[3] == 1.0f
+		) {
+			return;
+		}
+
+		// Multiply per-vertex colors by the material albedo into the reusable scratch buffer.
+		// When GL_COLOR_ARRAY is enabled, the bound color array overrides glColor4f, so without CPU
+		// modulation the material's albedo (including alpha) would be ignored.
+		const uint32_t c_count = static_cast<uint32_t>(p_surface->color_cache.size());
+		scene_state.immediate_modulated_colors.resize(c_count * 4U);
+
+		const Color *src = p_surface->color_cache.ptr();
+		uint8_t *dst = scene_state.immediate_modulated_colors.ptr();
+		const float ar = st->albedo[0];
+		const float ag = st->albedo[1];
+		const float ab = st->albedo[2];
+		const float aa = st->albedo[3];
+
+		for (uint32_t i = 0; i < c_count; i++) {
+			const uint32_t ofs = i * 4U;
+			dst[ofs + 0] = static_cast<uint8_t>(CLAMP(src[i].r * ar * 255.0f, 0.0f, 255.0f));
+			dst[ofs + 1] = static_cast<uint8_t>(CLAMP(src[i].g * ag * 255.0f, 0.0f, 255.0f));
+			dst[ofs + 2] = static_cast<uint8_t>(CLAMP(src[i].b * ab * 255.0f, 0.0f, 255.0f));
+			dst[ofs + 3] = static_cast<uint8_t>(CLAMP(src[i].a * aa * 255.0f, 0.0f, 255.0f));
+		}
+
+		// Unbind and apply the raw state
+		if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors: glBindBuffer 0");
+		}
+		glEnableClientState(GL_COLOR_ARRAY);
+		glColorPointer(4, GL_UNSIGNED_BYTE, 0, dst);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors: glColorPointer");
+	}
+
 	_FORCE_INLINE_ void _gl_cleanup_batch_draw_state(bool p_use_palette = false) {
 		_gl_set_client_states(0);
 
@@ -1838,6 +1909,7 @@ private:
 		uint32_t active_chunk_positional_mask = 0;
 		uint32_t active_light_enable_mask = 0;
 		AABB active_chunk_light_bounds[MAX_CHUNK_LIGHTS];
+		LocalVector<uint8_t> immediate_modulated_colors;
 		bool immediate_surface_has_colors = false;
 
 		GLuint current_shadow_texture = 0;

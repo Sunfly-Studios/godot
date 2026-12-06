@@ -4463,6 +4463,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 	GLenum index_type = 0;
 	const uint8_t *index_client_ptr = nullptr;
 	_batch_util_bind_surface_static_arrays_and_ibo(p_surface, input_mask, true, has_indices, use_index_buffer, drawn_count, index_type, index_client_ptr);
+	_gl_rsii_apply_modulated_vertex_colors(p_surface, active_mat, input_mask);
 
 	const GLenum primitive_gl = _gl_get_primitive_type(p_surface->primitive);
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
@@ -5637,7 +5638,7 @@ void RasterizerSceneGLES1::_fill_render_list(const RenderDataGLES1 *p_render_dat
 #ifdef TOOLS_ENABLED
 		// Intercept gizmos and bypass the standard batching queues.
 		// (Node3DEditorViewport::GIZMO_BASE_LAYER == 27).
-		if (inst->layer_mask & ((1 << 27))) {
+		if (inst->layer_mask & (1 << 27)) {
 			while (surf) {
 				if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 					render_list[RENDER_LIST_GIZMOS].add_element(surf);

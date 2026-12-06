@@ -45,7 +45,7 @@ void RasterizerSceneBatcherCommon<T_API>::batch_constructor() {
 
 template <typename T_API>
 void RasterizerSceneBatcherCommon<T_API>::batch_initialize() {
-	bdata.settings_use_batching =  static_cast<bool>(GLOBAL_GET("rendering/batching/use_batching"));
+	bdata.settings_use_batching = static_cast<bool>(GLOBAL_GET("rendering/batching/use_batching"));
 	bdata.settings_dynamic_vertex_limit = static_cast<int>(GLOBAL_GET("rendering/limits/opengl/max_dynamic_vertex_limit"));
 	bdata.settings_bri_spatial_cell_size = static_cast<float>(GLOBAL_GET("rendering/limits/opengl/bri_spatial_cell_size"));
 	bdata.settings_bri_spatial_cell_inv_size = 1.0f / bdata.settings_bri_spatial_cell_size;
