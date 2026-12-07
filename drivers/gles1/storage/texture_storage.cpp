@@ -1882,7 +1882,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	glColorMask(1, 1, 1, 1);
 	glDepthMask(GL_FALSE);
 
-	Texture *texture;
+	Texture *texture = nullptr;
 	GLenum texture_target = GL_TEXTURE_2D;
 
 	// FBO Generation
@@ -1914,26 +1914,45 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	GLenum target_color_internal_format = rt->is_transparent ? GL_RGBA : GL_RGB;
 	GLenum target_color_format = rt->is_transparent ? GL_RGBA : GL_RGB;
 
+	GLenum preferred_depth_format = GL_DEPTH_COMPONENT16_OES;
+	uint32_t preferred_depth_size = 2;
+	if (GLES1_CONFIG->support_depth24 || GLES1_CONFIG->is_desktop_gl) {
+		preferred_depth_format = GL_DEPTH_COMPONENT24_OES;
+		preferred_depth_size = 3;
+	} else if (GLES1_CONFIG->support_packed_depth_stencil) {
+		preferred_depth_format = GL_DEPTH24_STENCIL8_OES;
+		preferred_depth_size = 4;
+	}
+
 	struct FBOFallback {
 		GLenum color_type;
 		bool use_depth;
+		bool use_high_depth;
 		uint32_t color_format_size;
 		Image::Format image_format;
 	};
 
 	// Fallback chain for strict software rasterizers
 	FBOFallback fallbacks[] = {
-		{ GL_UNSIGNED_BYTE, true, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
-		{ GL_UNSIGNED_BYTE, false, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
-		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
-		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, false, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 }
+		{ GL_UNSIGNED_BYTE, true, true, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
+		{ GL_UNSIGNED_BYTE, true, false, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
+		{ GL_UNSIGNED_BYTE, false, false, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
+		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, true, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
+		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, false, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
+		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, false, false, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 }
 	};
 
 	bool fbo_complete = false;
 	GLenum status = GL_FRAMEBUFFER_UNSUPPORTED_OES;
 
-	for (int i = 0; i < 4; i++) {
+	for (int i = 0; i < 6; i++) {
 		FBOFallback fb = fallbacks[i];
+		if (fb.use_high_depth && preferred_depth_format == GL_DEPTH_COMPONENT16_OES) {
+			continue;
+		}
+		const GLenum depth_internal_format = fb.use_high_depth ? preferred_depth_format : GL_DEPTH_COMPONENT16_OES;
+		const uint32_t depth_format_size = fb.use_high_depth ? preferred_depth_size : 2u;
+		const bool attach_stencil = (depth_internal_format == GL_DEPTH24_STENCIL8_OES);
 
 		rt->color_internal_format = target_color_internal_format;
 		rt->color_format = target_color_format;
@@ -1977,6 +1996,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, texture_target, rt->color, 0);
 		GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: glFramebufferTexture2DOES color attach");
 
+		bool depth_alloc_ok = true;
 		if (fb.use_depth) {
 			if (rt->overridden.depth.is_valid()) {
 				Texture *depth_tex = get_texture(rt->overridden.depth);
@@ -1990,22 +2010,35 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 				// Use a Renderbuffer for depth.
 				glGenRenderbuffersOES(1, &rt->depth);
 				glBindRenderbufferOES(GL_RENDERBUFFER_OES, rt->depth);
-				glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, rt->size.x, rt->size.y);
-				GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: glRenderbufferStorageOES depth allocation");
+				glRenderbufferStorageOES(GL_RENDERBUFFER_OES, depth_internal_format, rt->size.x, rt->size.y);
+				if (fb.use_high_depth) {
+					if (glGetError() != GL_NO_ERROR) {
+						depth_alloc_ok = false;
+					}
+				} else {
+					GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: glRenderbufferStorageOES depth allocation");
+				}
 
-				glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, rt->depth);
-				GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: glFramebufferRenderbufferOES depth attach");
+				if (depth_alloc_ok) {
+					glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, rt->depth);
+					GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: glFramebufferRenderbufferOES depth attach");
+					if (attach_stencil) {
+						glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_STENCIL_ATTACHMENT_OES, GL_RENDERBUFFER_OES, rt->depth);
+						GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: glFramebufferRenderbufferOES stencil attach");
+					}
+				}
 			}
 		}
 
-		status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+		status = depth_alloc_ok ? glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) : GL_FRAMEBUFFER_UNSUPPORTED_OES;
 		if (status == GL_FRAMEBUFFER_COMPLETE_OES) {
 			fbo_complete = true;
+			rt->depth_has_stencil = fb.use_depth && attach_stencil;
 			if (rt->overridden.color.is_null() && !GLES1::Utilities::get_singleton()->has_texture_data(rt->color)) {
 				GLES1::Utilities::get_singleton()->texture_allocated_data(rt->color, rt->size.x * rt->size.y * rt->view_count * rt->color_format_size, "Render target color texture");
 			}
 			if (fb.use_depth && rt->overridden.depth.is_null() && !GLES1::Utilities::get_singleton()->has_render_buffer_data(rt->depth)) {
-				GLES1::Utilities::get_singleton()->render_buffer_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * 2, "Render target depth texture");
+				GLES1::Utilities::get_singleton()->render_buffer_allocated_data(rt->depth, rt->size.x * rt->size.y * rt->view_count * depth_format_size, "Render target depth texture");
 			}
 			break;
 		}
@@ -2017,6 +2050,9 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 				glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, 0, 0);
 			} else {
 				glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, 0);
+				if (attach_stencil) {
+					glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_STENCIL_ATTACHMENT_OES, GL_RENDERBUFFER_OES, 0);
+				}
 				if (rt->depth != 0) {
 					glDeleteRenderbuffersOES(1, &rt->depth);
 				}

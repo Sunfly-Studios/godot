@@ -902,7 +902,13 @@ void RasterizerSceneGLES1::_geometry_instance_update(RenderGeometryInstance *p_g
 		}
 	}
 
-	ginstance->store_transform_cache = true;
+	// Particles in world space compute their transforms relative to world origin,
+	// while local-coord particles require the emitter's transform cache.
+	if (ginstance->data->base_type == RS::INSTANCE_PARTICLES) {
+		ginstance->store_transform_cache = particles_storage->particles_is_using_local_coords(ginstance->data->base);
+	} else {
+		ginstance->store_transform_cache = true;
+	}
 
 	if (ginstance->data->dirty_dependencies) {
 		ginstance->data->dependency_tracker.update_end();
@@ -1557,8 +1563,9 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	}
 
 	// Restore state
+	glDepthFunc(GL_GREATER);
 	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glColor4f restore");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: state restore");
 }
 
 void RasterizerSceneGLES1::_update_sky_sun_texture(Sky *p_sky, float p_sun_size) {
@@ -4451,12 +4458,19 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 
 	const RS::InstanceType base_type = p_surface->owner->data->base_type;
 	const bool is_multimesh = (base_type == RS::INSTANCE_MULTIMESH);
+	const bool is_particles = (base_type == RS::INSTANCE_PARTICLES);
 
 	// Select the shadow shader variant during shadow map generation if available.
 	GLES1::SceneShaderData *active_shader = (
 		bdata.pass_mode == PASS_MODE_SHADOW &&
 		p_surface->shader_shadow
 	) ? p_surface->shader_shadow : p_surface->shader;
+
+	// Delegate CPU-simulated 3D particle instances to their dedicated draw helper.
+	if (is_particles) {
+		_batch_util_draw_particle_instances(p_surface, p_base_transform, p_view_matrix, p_instances, active_shader, p_has_indices, p_use_index_buffer, p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr, index_byte_offset);
+		return;
+	}
 
 	// Fast-path for single, non-MultiMesh geometry instances (RSII and SMSG).
 	// The surface's static VBO/IBO (or client arrays) and material are already bound by the caller.
@@ -4552,6 +4566,119 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		}
 		_record_draw_call_info(scene_state.current_render_info);
 		_gl_pop_shadow_projection_matrices();
+	}
+}
+
+void RasterizerSceneGLES1::_batch_util_draw_particle_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, const Transform3D &p_view_matrix, int p_instances, const GLES1::SceneShaderData *p_active_shader, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr, size_t p_index_byte_offset) {
+	LocalVector<GLES1::ParticlesStorage::ParticleInstanceData3D> particle_data;
+	if (!GLES1::ParticlesStorage::get_singleton()->particles_get_instance_data_3d(p_surface->owner->data->base, particle_data) || particle_data.is_empty()) {
+		return;
+	}
+
+	const bool apply_particle_color = (
+		bdata.pass_mode != PASS_MODE_SHADOW &&
+		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_MATERIAL
+	);
+
+	// Preserve GL_COLOR_MATERIAL state when enabling it for vertex colour materials.
+	bool prev_color_material = false;
+	bool toggled_color_material = false;
+	Color mat_albedo(1.0f, 1.0f, 1.0f, 1.0f);
+
+	if (apply_particle_color) {
+		if (
+			p_surface->material &&
+			p_surface->material->approx_type != GLES1::SceneMaterialData::APPROX_NONE &&
+			p_surface->material->approx_data
+		) {
+			const GLES1::StandardMaterialState *st = static_cast<const GLES1::StandardMaterialState *>(p_surface->material->approx_data);
+			mat_albedo = Color(st->albedo[0], st->albedo[1], st->albedo[2], st->albedo[3]);
+		}
+
+		if (p_active_shader && p_active_shader->uses_color) {
+			if (GLES1_CONFIG->support_state_queries) {
+				prev_color_material = glIsEnabled(GL_COLOR_MATERIAL) != GL_FALSE;
+			}
+			if (!prev_color_material) {
+				glEnable(GL_COLOR_MATERIAL);
+				toggled_color_material = true;
+				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: glEnable GL_COLOR_MATERIAL");
+			}
+		}
+	}
+
+	const uint32_t particle_count = MIN(static_cast<uint32_t>(p_instances), particle_data.size());
+	for (uint32_t inst = 0; inst < particle_count; inst++) {
+		const GLES1::ParticlesStorage::ParticleInstanceData3D &pd = particle_data[inst];
+
+		// Decode row-major 3x4 affine transform.
+		Transform3D xform;
+		xform.basis.rows[0] = Vector3(pd.xform[0], pd.xform[1], pd.xform[2]);
+		xform.origin.x = pd.xform[3];
+		xform.basis.rows[1] = Vector3(pd.xform[4], pd.xform[5], pd.xform[6]);
+		xform.origin.y = pd.xform[7];
+		xform.basis.rows[2] = Vector3(pd.xform[8], pd.xform[9], pd.xform[10]);
+		xform.origin.z = pd.xform[11];
+
+		// Skip inactive particles (zeroed basis).
+		if (
+			xform.basis.rows[0].length_squared() == 0.0f &&
+			xform.basis.rows[1].length_squared() == 0.0f &&
+			xform.basis.rows[2].length_squared() == 0.0f
+		) {
+			continue;
+		}
+
+		// Combine emitter base transform with per-particle transform
+		// and resolve billboard/fixed-size.
+		Transform3D final_xform = p_base_transform * xform;
+		Transform3D model_view;
+		Transform3D effective_world = final_xform;
+		GLMatrixScope proj_scope(GL_PROJECTION, bdata.pass_mode == PASS_MODE_MATERIAL);
+
+		if (bdata.pass_mode == PASS_MODE_MATERIAL) {
+			_gl_setup_uv2_projection(scene_state.current_uv_offset);
+		} else {
+			_batch_util_resolve_surface_transforms(final_xform, p_view_matrix, p_active_shader, model_view, effective_world);
+			GLES1::Router::load_matrix(_gl_load_transform(model_view));
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: glLoadMatrixf");
+		}
+
+		_gl_push_shadow_projection_matrices(effective_world);
+
+		if (apply_particle_color) {
+			GLES1::Router::color4(
+				pd.color[0] * mat_albedo.r,
+				pd.color[1] * mat_albedo.g,
+				pd.color[2] * mat_albedo.b,
+				pd.color[3] * mat_albedo.a
+			);
+		}
+
+		if (p_has_indices) {
+			if (p_use_index_buffer && GLES1_CONFIG->support_vbo) {
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(p_index_byte_offset)));
+			} else if (p_index_client_ptr) {
+				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr + p_index_byte_offset);
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: glDrawElements");
+		} else {
+			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: glDrawArrays");
+		}
+
+		_record_draw_call_info(scene_state.current_render_info);
+		_gl_pop_shadow_projection_matrices();
+	}
+
+	// Restore color and GL_COLOR_MATERIAL state
+	if (apply_particle_color) {
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+		if (toggled_color_material) {
+			glDisable(GL_COLOR_MATERIAL);
+		}
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: state restore");
 	}
 }
 
@@ -6511,7 +6638,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	scene_state.enable_gl_depth_draw(true);
 
 	// Near (1.0) is greater than far (0.0)
-	glDepthFunc(GL_GEQUAL);
+	glDepthFunc(GL_GREATER);
 
 	uint64_t spec_constant_base_flags = 0;
 
@@ -6710,7 +6837,7 @@ void RasterizerSceneGLES1::_execute_scene_additive_light_pass(RenderListParamete
 	}
 
 	glDisable(GL_POLYGON_OFFSET_FILL);
-	glDepthFunc(GL_GEQUAL); // Restore depth test for following passes
+	glDepthFunc(GL_GREATER); // Restore depth test for following passes
 	scene_state.enable_gl_blend(false);
 	scene_state.enable_gl_depth_draw(true);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_execute_scene_additive_light_pass: additive pass complete");

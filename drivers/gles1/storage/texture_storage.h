@@ -33,14 +33,15 @@
 
 #ifdef GLES1_ENABLED
 
-#include "platform_gl.h"
-
-#include "config.h"
 #include "core/io/image.h"
 #include "core/os/os.h"
 #include "core/templates/rid_owner.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/storage/texture_storage.h"
+
+#include "platform_gl.h"
+
+#include "config.h"
 
 #include "drivers/gles_common/error_macros.h"
 #include "drivers/gles_common/common_defines.h"

@@ -50,21 +50,37 @@ enum ParticlesUniformLocation {
 };
 
 class ParticlesStorage : public RendererParticlesStorage {
-private:
 	static ParticlesStorage *singleton;
 
 	/* PARTICLES */
-
+public:
 	struct ParticleInstanceData3D {
 		float xform[12];
-		float color[2]; // Color and custom are packed together into one vec4;
-		float custom[2];
+		float color[4];
+		float custom[4];
 	};
 
 	struct ParticleInstanceData2D {
 		float xform[8];
-		float color[2]; // Color and custom are packed together into one vec4;
-		float custom[2];
+		float color[4];
+		float custom[4];
+	};
+
+private:
+	// Per-particle CPU simulation state
+	struct ParticleState {
+		Transform3D xform;
+		Vector3 velocity;
+		Color color = Color(1.0f, 1.0f, 1.0f, 1.0f);
+		Color initial_color = Color(1.0f, 1.0f, 1.0f, 1.0f);
+		float custom[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+		float age = 0.0f;
+		float lifetime = 1.0f;
+		float base_scale = 1.0f;
+		float angular_velocity = 0.0f;
+		float damping = 0.0f;
+		uint32_t seed = 0;
+		bool active = false;
 	};
 
 	struct ParticlesViewSort {
@@ -252,6 +268,10 @@ private:
 		double trail_length = 1.0;
 		bool trails_enabled = false;
 
+		LocalVector<ParticleState> cpu_particles;
+		LocalVector<ParticleInstanceData3D> cpu_instance_data_3d;
+		LocalVector<ParticleInstanceData2D> cpu_instance_data_2d;
+
 		Particles() :
 				update_list(this) {
 			random_seed = Math::rand();
@@ -259,13 +279,19 @@ private:
 	};
 
 	void _particles_process(Particles *p_particles, double p_delta);
+	void _particles_process_2d(Particles *p_particles, double p_delta);
+	void _particles_process_3d(Particles *p_particles, double p_delta);
+	void _particles_process_common(Particles *p_particles, double p_delta, bool p_is_3d);
 	void _particles_free_data(Particles *particles);
 	void _particles_update_buffers(Particles *particles);
 	void _particles_allocate_history_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	void _particles_update_instance_buffer_2d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	void _particles_update_instance_buffer_3d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
+	void _particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis, bool p_is_3d);
 
 	template <typename T>
-	void _particles_reverse_lifetime_sort(Particles *particles);
+	void _particles_reverse_lifetime_sort(LocalVector<T> &r_instance_data);
 
 	struct ParticlesShader {
 		RID default_shader;
@@ -378,29 +404,39 @@ public:
 	virtual void particles_add_collision(RID p_particles, RID p_instance) override;
 	virtual void particles_remove_collision(RID p_particles, RID p_instance) override;
 
-	void particles_set_canvas_sdf_collision(RID p_particles, bool p_enable, const Transform2D &p_xform, const Rect2 &p_to_screen, GLuint p_texture);
+void particles_set_canvas_sdf_collision(RID p_particles, bool p_enable, const Transform2D &p_xform, const Rect2 &p_to_screen, GLuint p_texture);
+	bool particles_get_instance_data_3d(RID p_particles, LocalVector<ParticleInstanceData3D> &r_data) const;
+	bool particles_get_instance_data_2d(RID p_particles, LocalVector<ParticleInstanceData2D> &r_data) const;
 
 	virtual void update_particles() override;
 	virtual bool particles_is_inactive(RID p_particles) const override;
 
 	_FORCE_INLINE_ RS::ParticlesMode particles_get_mode(RID p_particles) {
-        return RS::PARTICLES_MODE_2D;
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, RS::PARTICLES_MODE_2D);
+		return particles->mode;
 	}
 
 	_FORCE_INLINE_ uint32_t particles_get_amount(RID p_particles) {
-        return 0;
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, 0);
+		return particles->amount;
 	}
 
 	_FORCE_INLINE_ GLuint particles_get_gl_buffer(RID p_particles) {
-        return 0;
+		return 0;
 	}
 
 	_FORCE_INLINE_ bool particles_has_collision(RID p_particles) {
-        return false;
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, false);
+		return particles->has_collision_cache;
 	}
 
 	_FORCE_INLINE_ uint32_t particles_is_using_local_coords(RID p_particles) {
-        return 0;
+		Particles *particles = particles_owner.get_or_null(p_particles);
+		ERR_FAIL_NULL_V(particles, false);
+		return particles->use_local_coords;
 	}
 
 	Dependency *particles_get_dependency(RID p_particles) const;
@@ -430,7 +466,7 @@ public:
 	virtual void particles_collision_set_height_field_mask(RID p_particles_collision, uint32_t p_heightfield_mask) override;
 
 	_FORCE_INLINE_ Size2i particles_collision_get_heightfield_size(RID p_particles_collision) const {
-        return Size2i();
+		return Size2i();
 	}
 
 	Dependency *particles_collision_get_dependency(RID p_particles) const;

@@ -45,6 +45,7 @@
 #include "drivers/gles1/storage/materials/2d/directional_sun_material_2d.h"
 #include "drivers/gles1/storage/materials/3d/standard_material_3d.h"
 #include "drivers/gles1/storage/materials/3d/orm_material_3d.h"
+#include "drivers/gles1/storage/materials/particles/particle_process_material_state.h"
 #include "drivers/gles1/shaders/canvas.glsl.gen.h"
 #include "drivers/gles1/shaders/particles.glsl.gen.h"
 #include "drivers/gles1/shaders/scene.glsl.gen.h"
@@ -424,6 +425,11 @@ struct ParticlesShaderData : public ShaderData {
 	bool uses_collision;
 	bool uses_time;
 
+	ParticleProcessMaterialState::EmissionShape emission_shape;
+	bool particle_flag_rotate_y;
+	bool particle_flag_align_y;
+	bool particle_flag_disable_z;
+
 	bool userdatas_used[PARTICLES_MAX_USERDATAS] = {};
 	uint32_t userdata_count;
 
@@ -437,6 +443,10 @@ struct ParticlesShaderData : public ShaderData {
 		ubo_size(0), 
 		uses_collision(false),
 		uses_time(false),
+		emission_shape(ParticleProcessMaterialState::EMISSION_SHAPE_POINT),
+		particle_flag_rotate_y(false),
+		particle_flag_align_y(false),
+		particle_flag_disable_z(false),
 		userdata_count(0) {}
 	virtual ~ParticlesShaderData();
 };
@@ -446,6 +456,9 @@ ShaderData *_create_particles_shader_func();
 struct ParticleProcessMaterialData : public MaterialData {
 	ParticlesShaderData *shader_data = nullptr;
 	RID uniform_set;
+
+	// Intercepted CPU-side particle simulation parameters.
+	ParticleProcessMaterialState *process_state = nullptr;
 
 	virtual void set_render_priority(int p_priority) {}
 	virtual void set_next_pass(RID p_pass) {}

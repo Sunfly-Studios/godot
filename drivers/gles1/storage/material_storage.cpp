@@ -2800,10 +2800,32 @@ void ParticlesShaderData::set_code(const String &p_code) {
 
 	uses_collision = false;
 	uses_time = false;
+	emission_shape = ParticleProcessMaterialState::EMISSION_SHAPE_POINT;
+	particle_flag_rotate_y = false;
+	particle_flag_align_y = false;
+	particle_flag_disable_z = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
 	}
+
+	// Detect compile-time emission shape
+	if (p_code.find("emission_box_extents") != -1) {
+		emission_shape = ParticleProcessMaterialState::EMISSION_SHAPE_BOX;
+	} else if (p_code.find("emission_ring_radius") != -1) {
+		emission_shape = ParticleProcessMaterialState::EMISSION_SHAPE_RING;
+	} else if (p_code.find("emission_sphere_radius") != -1) {
+		if (p_code.find("pow(rand_from_seed") != -1) {
+			emission_shape = ParticleProcessMaterialState::EMISSION_SHAPE_SPHERE;
+		} else {
+			emission_shape = ParticleProcessMaterialState::EMISSION_SHAPE_SPHERE_SURFACE;
+		}
+	}
+
+	// Detect compile-time particle flags
+	particle_flag_rotate_y = (p_code.find("cos_rot, 0.0, -sin_rot") != -1) || (p_code.find("rotate_y") != -1);
+	particle_flag_align_y = (p_code.find("align_up(") != -1);
+	particle_flag_disable_z = (p_code.find("VELOCITY.z = 0.0;") != -1) || (p_code.find("TRANSFORM[3].z = 0.0;") != -1);
 
 	ShaderCompiler::GeneratedCode gen_code;
 
@@ -2871,9 +2893,25 @@ GLES1::ShaderData *GLES1::_create_particles_shader_func() {
 
 void ParticleProcessMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
 	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, true);
+
+	if (!process_state) {
+		process_state = memnew(ParticleProcessMaterialState);
+	}
+	ParticleProcessMaterialProcessor::update_state(*process_state, p_parameters);
+
+	if (shader_data) {
+		process_state->emission_shape = shader_data->emission_shape;
+		process_state->particle_flag_rotate_y = shader_data->particle_flag_rotate_y;
+		process_state->particle_flag_align_y = shader_data->particle_flag_align_y;
+		process_state->particle_flag_disable_z = shader_data->particle_flag_disable_z;
+	}
 }
 
 ParticleProcessMaterialData::~ParticleProcessMaterialData() {
+	if (process_state) {
+		memdelete(process_state);
+		process_state = nullptr;
+	}
 }
 
 GLES1::MaterialData *GLES1::_create_particles_material_func(ShaderData *p_shader) {

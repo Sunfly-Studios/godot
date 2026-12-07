@@ -146,7 +146,6 @@ void RenderSceneBuffersGLES1::_check_render_buffers() {
 	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();
 
 	bool use_internal_buffer = scaling_3d_mode != RS::VIEWPORT_SCALING_3D_MODE_OFF || apply_color_adjustments_in_post;
-	uint32_t depth_format_size = 2; // 16-bit depth component for standard GLES1
 
 	if ((!use_internal_buffer || internal3d.color != 0)) {
 		return;
@@ -168,45 +167,85 @@ void RenderSceneBuffersGLES1::_check_render_buffers() {
 
 		GLES1::Utilities::get_singleton()->texture_allocated_data(internal3d.color, internal_size.x * internal_size.y * color_format_size, "3D color texture");
 
-		// Depth Buffer
-		if (GLES1_CONFIG->support_depth_texture) {
-			glGenTextures(1, &internal3d.depth);
-			glBindTexture(texture_target, internal3d.depth);
-			glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
-			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: depth glTexImage2D");
-
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-			GLES1::Utilities::get_singleton()->texture_allocated_data(internal3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D depth texture");
-		} else {
-			GLint prev_rbo = 0;
-			if (GLES1_CONFIG->support_state_queries) {
-				glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
-			}
-			glGenRenderbuffersOES(1, &internal3d.depth);
-			glBindRenderbufferOES(GL_RENDERBUFFER_OES, internal3d.depth);
-			glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, internal_size.x, internal_size.y);
-			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: depth glRenderbufferStorageOES");
-			glBindRenderbufferOES(GL_RENDERBUFFER_OES, prev_rbo);
-
-			GLES1::Utilities::get_singleton()->render_buffer_allocated_data(internal3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D depth renderbuffer");
-		}
-
 		// Framebuffer
 		glGenFramebuffersOES(1, &internal3d.fbo);
 		GLES1::TextureStorage::get_singleton()->bind_framebuffer(internal3d.fbo);
-
 		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, texture_target, internal3d.color, 0);
-		if (GLES1_CONFIG->support_depth_texture) {
-			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, internal3d.depth, 0);
-		} else {
-			glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, internal3d.depth);
+
+		const bool try_depth24 = GLES1_CONFIG->support_depth24 || GLES1_CONFIG->is_desktop_gl;
+		GLenum status = GL_FRAMEBUFFER_UNSUPPORTED_OES;
+		uint32_t depth_format_size = 2;
+
+		for (int attempt = 0; attempt < 2; attempt++) {
+			const bool use_high_depth = (attempt == 0 && try_depth24);
+			if (attempt == 0 && !try_depth24) {
+				continue;
+			}
+
+			bool alloc_ok = true;
+			if (GLES1_CONFIG->support_depth_texture) {
+				const GLenum depth_internal = (use_high_depth && GLES1_CONFIG->is_desktop_gl) ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT;
+				const GLenum depth_type = use_high_depth ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
+				depth_format_size = use_high_depth ? 4 : 2;
+
+				if (internal3d.depth == 0) {
+					glGenTextures(1, &internal3d.depth);
+				}
+				glBindTexture(texture_target, internal3d.depth);
+				glTexImage2D(texture_target, 0, depth_internal, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, depth_type, nullptr);
+				if (use_high_depth) {
+					if (glGetError() != GL_NO_ERROR) {
+						alloc_ok = false;
+					}
+				} else {
+					GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: depth glTexImage2D");
+				}
+
+				if (alloc_ok) {
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+					glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, internal3d.depth, 0);
+				}
+			} else {
+				const GLenum depth_rbo_format = use_high_depth ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT16_OES;
+				depth_format_size = use_high_depth ? 3 : 2;
+
+				GLint prev_rbo = 0;
+				if (GLES1_CONFIG->support_state_queries) {
+					glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+				}
+				if (internal3d.depth == 0) {
+					glGenRenderbuffersOES(1, &internal3d.depth);
+				}
+				glBindRenderbufferOES(GL_RENDERBUFFER_OES, internal3d.depth);
+				glRenderbufferStorageOES(GL_RENDERBUFFER_OES, depth_rbo_format, internal_size.x, internal_size.y);
+				if (use_high_depth) {
+					if (glGetError() != GL_NO_ERROR) {
+						alloc_ok = false;
+					}
+				} else {
+					GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: depth glRenderbufferStorageOES");
+				}
+				glBindRenderbufferOES(GL_RENDERBUFFER_OES, prev_rbo);
+
+				if (alloc_ok) {
+					glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, internal3d.depth);
+				}
+			}
+
+			status = alloc_ok ? glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) : GL_FRAMEBUFFER_UNSUPPORTED_OES;
+			if (status == GL_FRAMEBUFFER_COMPLETE_OES) {
+				if (GLES1_CONFIG->support_depth_texture) {
+					GLES1::Utilities::get_singleton()->texture_allocated_data(internal3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D depth texture");
+				} else {
+					GLES1::Utilities::get_singleton()->render_buffer_allocated_data(internal3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D depth renderbuffer");
+				}
+				break;
+			}
 		}
 
-		GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
 		if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
 			_clear_intermediate_buffers();
 			WARN_PRINT("Could not create 3D internal buffers, status: " + texture_storage->get_framebuffer_error(status));
@@ -311,35 +350,77 @@ void RenderSceneBuffersGLES1::check_backbuffer(bool p_need_color, bool p_need_de
 	}
 
 	if (backbuffer3d.depth == 0 && p_need_depth) {
-		if (GLES1_CONFIG->support_depth_texture) {
-			glGenTextures(1, &backbuffer3d.depth);
-			glBindTexture(texture_target, backbuffer3d.depth);
+		const bool try_depth24 = GLES1_CONFIG->support_depth24 || GLES1_CONFIG->is_desktop_gl;
+		GLenum status = GL_FRAMEBUFFER_UNSUPPORTED_OES;
 
-			glTexImage2D(texture_target, 0, GL_DEPTH_COMPONENT, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
-			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: depth glTexImage2D");
-
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-			GLES1::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D back buffer depth texture");
-
-			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, backbuffer3d.depth, 0);
-		} else {
-			GLint prev_rbo = 0;
-			if (GLES1_CONFIG->support_state_queries) {
-				glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			const bool use_high_depth = (attempt == 0 && try_depth24);
+			if (attempt == 0 && !try_depth24) {
+				continue;
 			}
-			glGenRenderbuffersOES(1, &backbuffer3d.depth);
-			glBindRenderbufferOES(GL_RENDERBUFFER_OES, backbuffer3d.depth);
-			glRenderbufferStorageOES(GL_RENDERBUFFER_OES, GL_DEPTH_COMPONENT16_OES, internal_size.x, internal_size.y);
-			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: depth glRenderbufferStorageOES");
-			glBindRenderbufferOES(GL_RENDERBUFFER_OES, prev_rbo);
 
-			GLES1::Utilities::get_singleton()->render_buffer_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D back buffer depth renderbuffer");
+			bool alloc_ok = true;
+			if (GLES1_CONFIG->support_depth_texture) {
+				const GLenum depth_internal = (use_high_depth && GLES1_CONFIG->is_desktop_gl) ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT;
+				const GLenum depth_type = use_high_depth ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
+				depth_format_size = use_high_depth ? 4 : 2;
 
-			glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, backbuffer3d.depth);
+				if (backbuffer3d.depth == 0) {
+					glGenTextures(1, &backbuffer3d.depth);
+				}
+				glBindTexture(texture_target, backbuffer3d.depth);
+				glTexImage2D(texture_target, 0, depth_internal, internal_size.x, internal_size.y, 0, GL_DEPTH_COMPONENT, depth_type, nullptr);
+				if (use_high_depth) {
+					if (glGetError() != GL_NO_ERROR) {
+						alloc_ok = false;
+					}
+				} else {
+					GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: depth glTexImage2D");
+				}
+
+				if (alloc_ok) {
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+					GLES1::Router::tex_parameteri(texture_target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+					glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, texture_target, backbuffer3d.depth, 0);
+				}
+			} else {
+				const GLenum depth_rbo_format = use_high_depth ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT16_OES;
+				depth_format_size = use_high_depth ? 3 : 2;
+
+				GLint prev_rbo = 0;
+				if (GLES1_CONFIG->support_state_queries) {
+					glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+				}
+				if (backbuffer3d.depth == 0) {
+					glGenRenderbuffersOES(1, &backbuffer3d.depth);
+				}
+				glBindRenderbufferOES(GL_RENDERBUFFER_OES, backbuffer3d.depth);
+				glRenderbufferStorageOES(GL_RENDERBUFFER_OES, depth_rbo_format, internal_size.x, internal_size.y);
+				if (use_high_depth) {
+					if (glGetError() != GL_NO_ERROR) {
+						alloc_ok = false;
+					}
+				} else {
+					GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: depth glRenderbufferStorageOES");
+				}
+				glBindRenderbufferOES(GL_RENDERBUFFER_OES, prev_rbo);
+
+				if (alloc_ok) {
+					glFramebufferRenderbufferOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_RENDERBUFFER_OES, backbuffer3d.depth);
+				}
+			}
+
+			status = alloc_ok ? glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) : GL_FRAMEBUFFER_UNSUPPORTED_OES;
+			if (status == GL_FRAMEBUFFER_COMPLETE_OES) {
+				if (GLES1_CONFIG->support_depth_texture) {
+					GLES1::Utilities::get_singleton()->texture_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D back buffer depth texture");
+				} else {
+					GLES1::Utilities::get_singleton()->render_buffer_allocated_data(backbuffer3d.depth, internal_size.x * internal_size.y * depth_format_size, "3D back buffer depth renderbuffer");
+				}
+				break;
+			}
 		}
 		needs_init_check = true;
 	}
