@@ -4393,13 +4393,7 @@ bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanc
 					continue;
 				}
 				const uint32_t index_size = (index_type == GL_UNSIGNED_INT) ? sizeof(uint32_t) : sizeof(uint16_t);
-				if (use_index_buffer) {
-					glDrawElements(primitive_gl, effective_count, index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(i_offset * index_size)));
-					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_ranges: glDrawElements VBO");
-				} else if (index_client_ptr) {
-					glDrawElements(primitive_gl, effective_count, index_type, index_client_ptr + (i_offset * index_size));
-					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_ranges: glDrawElements Client");
-				}
+				_batch_util_draw_surface_instances_draw_call(has_indices, use_index_buffer, index_client_ptr, primitive_gl, effective_count, index_type, i_offset * index_size);
 			} else {
 				// Vertex pointer is already offset by it * stride when using DrawRanges.
 				const GLint first_vertex = use_ranges ? 0 : static_cast<GLint>(p_offset);
@@ -4493,17 +4487,8 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		// positions project into light clip-space.
 		_gl_push_shadow_projection_matrices(effective_world);
 
-		if (p_has_indices) {
-			if (p_use_index_buffer) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(index_byte_offset)));
-			} else if (p_index_client_ptr) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr + index_byte_offset);
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances: glDrawElements");
-		} else {
-			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances: glDrawArrays");
-		}
+		// Issue the draw call, record, and pop
+		_batch_util_draw_surface_instances_draw_call(p_has_indices, p_use_index_buffer, p_index_client_ptr, p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset);
 		_record_draw_call_info(scene_state.current_render_info);
 		_gl_pop_shadow_projection_matrices();
 		return;
@@ -4553,17 +4538,7 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 			GLES1::Router::color4(inst_color.r, inst_color.g, inst_color.b, inst_color.a);
 		}
 
-		if (p_has_indices) {
-			if (p_use_index_buffer) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(index_byte_offset)));
-			} else if (p_index_client_ptr) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr + index_byte_offset);
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances: glDrawElements multimesh");
-		} else {
-			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances: glDrawArrays multimesh");
-		}
+		_batch_util_draw_surface_instances_draw_call(p_has_indices, p_use_index_buffer, p_index_client_ptr, p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset);
 		_record_draw_call_info(scene_state.current_render_info);
 		_gl_pop_shadow_projection_matrices();
 	}
@@ -4656,18 +4631,7 @@ void RasterizerSceneGLES1::_batch_util_draw_particle_instances(const GeometryIns
 			);
 		}
 
-		if (p_has_indices) {
-			if (p_use_index_buffer && GLES1_CONFIG->support_vbo) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(p_index_byte_offset)));
-			} else if (p_index_client_ptr) {
-				glDrawElements(p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr + p_index_byte_offset);
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: glDrawElements");
-		} else {
-			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_particle_instances: glDrawArrays");
-		}
-
+		_batch_util_draw_surface_instances_draw_call(p_has_indices, p_use_index_buffer, p_index_client_ptr, p_primitive_gl, p_drawn_count, p_index_type, p_index_byte_offset);
 		_record_draw_call_info(scene_state.current_render_info);
 		_gl_pop_shadow_projection_matrices();
 	}

@@ -1672,6 +1672,20 @@ private:
 		bdata.current_vbo_slot_index = 0;
 	}
 
+	_FORCE_INLINE_ void _batch_util_draw_surface_instances_draw_call(bool &r_has_indices, bool &r_use_index_buffer, const uint8_t *p_index_client_ptr, GLenum p_primitive_gl, int p_drawn_count, GLenum &r_index_type, const size_t &r_index_byte_offset) {
+		if (r_has_indices) {
+			if (r_use_index_buffer && GLES1_CONFIG->support_vbo) {
+				glDrawElements(p_primitive_gl, p_drawn_count, r_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(r_index_byte_offset)));
+			} else if (p_index_client_ptr) {
+				glDrawElements(p_primitive_gl, p_drawn_count, r_index_type, p_index_client_ptr + r_index_byte_offset);
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances_draw_call: glDrawElements");
+		} else {
+			glDrawArrays(p_primitive_gl, 0, p_drawn_count);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances_draw_call: glDrawArrays");
+		}
+	}
+
 	/* REST OF GEOMETRY FUNCTIONS */
 
 	static void _geometry_instance_dependency_changed(Dependency::DependencyChangedNotification p_notification, DependencyTracker *p_tracker);
