@@ -549,6 +549,9 @@ Config::Config() {
 	max_renderable_elements = GLOBAL_GET("rendering/limits/opengl/max_renderable_elements");
 	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
+	vram_budget_mb = GLOBAL_GET("rendering/limits/opengl/vram_budget_mb");
+	max_frame_vertices = GLOBAL_GET("rendering/limits/opengl/max_frame_vertices");
+	max_frame_primitives = GLOBAL_GET("rendering/limits/opengl/max_frame_primitives");
 
 	// Workarounds
 	if (rendering_device_name.left(13) == "Adreno (TM) 3") {

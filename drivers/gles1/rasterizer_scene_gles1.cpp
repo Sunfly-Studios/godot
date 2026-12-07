@@ -3238,7 +3238,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 
 		// Lazily allocate the VBO/IBO pair for this frame's ring slot on first use.
 		if (ring.gl_vertex_buffer == 0 || ring.gl_index_buffer == 0) {
-			if (unlikely(!_batch_util_allocate_vbo_pool(ring, max_vbo_bytes, max_ibo_bytes))) {
+			if (unlikely(!_batch_util_allocate_vbo_pool(ring, max_vbo_bytes, max_ibo_bytes, VRAM_DOMAIN_SCENE_TRANSIENT))) {
 				return false;
 			}
 			ring_created = true;
@@ -3310,10 +3310,32 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		}
 	}
 
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
+	const uint64_t slab_bytes = static_cast<uint64_t>(max_vbo_bytes) + static_cast<uint64_t>(max_ibo_bytes);
 	bool pool_created = false;
-	if (bdata.current_vbo_index >= bdata.vbo_pool.size()) {
-		if (!GLES1_CONFIG->is_android_emulator && bdata.vbo_pool.size() >= BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
+
+	const bool needs_new_slab = (
+		bdata.current_vbo_index >= bdata.vbo_pool.size() ||
+		bdata.vbo_pool[bdata.current_vbo_index].gl_vertex_buffer == 0 ||
+		bdata.vbo_pool[bdata.current_vbo_index].gl_index_buffer == 0
+	);
+
+	if (needs_new_slab && !GLES1_CONFIG->is_android_emulator) {
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, slab_bytes)) {
+			const int lru_idx = bdata.find_lru_vbo_pool_prev_frame(current_frame);
+			if (lru_idx >= 0) {
+				// Recycle an already-allocated persistent slab from a previous frame in-place from offset 0.
+				bdata.current_vbo_index = static_cast<uint32_t>(lru_idx);
+				bdata.current_vbo_byte_offset = 0;
+				bdata.current_ibo_byte_offset = 0;
+				bdata.current_vbo_slot_index = 0;
+				bdata.clear_pool_cached_slots(bdata.current_vbo_index);
+			} else {
+				// Every persistent slab is active in the current frame; demote to SMDD/SMSG.
+				return false;
+			}
+		} else if (bdata.current_vbo_index >= bdata.vbo_pool.size() && bdata.vbo_pool.size() >= BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
 			const int stale_idx = bdata.find_stale_vbo_pool(current_frame);
 			if (stale_idx >= 0) {
 				// Reclaim a stale persistent slab from offset 0.
@@ -3332,7 +3354,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 
 	if (bdata.current_vbo_index >= bdata.vbo_pool.size()) {
 		BatchType::VBOPool new_pool{};
-		if (unlikely(!_batch_util_allocate_vbo_pool(new_pool, max_vbo_bytes, max_ibo_bytes))) {
+		if (unlikely(!_batch_util_allocate_vbo_pool(new_pool, max_vbo_bytes, max_ibo_bytes, VRAM_DOMAIN_SCENE_PERSISTENT))) {
 			return false;
 		}
 		bdata.vbo_pool.push_back(new_pool);
@@ -3346,7 +3368,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 
 	// Lazily reallocate VBO/IBO if this persistent slab was previously shrunk by stale eviction.
 	if (unlikely(pool.gl_vertex_buffer == 0 || pool.gl_index_buffer == 0)) {
-		if (unlikely(!_batch_util_allocate_vbo_pool(pool, max_vbo_bytes, max_ibo_bytes))) {
+		if (unlikely(!_batch_util_allocate_vbo_pool(pool, max_vbo_bytes, max_ibo_bytes, VRAM_DOMAIN_SCENE_PERSISTENT))) {
 			return false;
 		}
 		bdata.current_vbo_byte_offset = 0;
@@ -3436,13 +3458,19 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 
 _FORCE_INLINE_ bool RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const {
 	ERR_FAIL_COND_V((p_offset_bytes + p_data_size_bytes) > p_buffer_size_bytes, false);
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 
 	if (!p_optional_orphan) {
+		const uint64_t slab_headroom = (
+			static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) +
+			static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t))
+		);
 		if (GLES1_CONFIG->is_android_emulator && p_offset_bytes == 0 && p_buffer_size_bytes == p_data_size_bytes) {
 			// Workaround: Buggy emulators crash or race on standard orphaning.
 			// Passing the exact size and data directly to glBufferData forces a safe internal reallocation.
 			glBufferData(p_target, p_buffer_size_bytes, p_data, p_usage);
 			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				utils->vram_gov_report_oom(p_buffer_size_bytes, slab_headroom);
 				return false;
 			}
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d: glBufferData emulator");
@@ -3450,6 +3478,7 @@ _FORCE_INLINE_ bool RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d(uns
 		}
 		glBufferData(p_target, p_buffer_size_bytes, nullptr, p_usage);
 		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			utils->vram_gov_report_oom(p_buffer_size_bytes, slab_headroom);
 			return false;
 		}
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d: glBufferData orphan");
@@ -3458,6 +3487,8 @@ _FORCE_INLINE_ bool RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d(uns
 	if (p_data_size_bytes > 0 && p_data != nullptr) {
 		glBufferSubData(p_target, p_offset_bytes, p_data_size_bytes, p_data);
 		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			const uint64_t slab_headroom = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
+			utils->vram_gov_report_oom(p_data_size_bytes, slab_headroom);
 			return false;
 		}
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d: glBufferSubData");
@@ -3868,6 +3899,10 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	if (gl_ibo != 0) {
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl_ibo);
 		glDrawElements(_gl_get_primitive_type(p_primitive), p_count, GL_UNSIGNED_SHORT, (void *)(uintptr_t)(ibo_byte_ofs + (p_offset * sizeof(uint16_t))));
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			const uint64_t slab_headroom = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
+			GLES1::Utilities::get_singleton()->vram_gov_report_oom(0, slab_headroom);
+		}
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glDrawElements VBO");
 	} else {
 		if (GLES1_CONFIG->support_vbo) {
@@ -3877,6 +3912,7 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 		glDrawElements(_gl_get_primitive_type(p_primitive), p_count, GL_UNSIGNED_SHORT, ibo_client_ptr);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glDrawElements Client");
 	}
+	_budget_record_geometry(p_primitive, p_count);
 	_record_draw_call_info(scene_state.current_render_info);
 
 	// Clean up
@@ -6124,12 +6160,21 @@ void RasterizerSceneGLES1::_render_shadows(const RenderDataGLES1 *p_render_data,
 		RENDER_TIMESTAMP("Render Shadows");
 
 		for (const int &index : cube_shadows) {
+			if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
+				break;
+			}
 			_render_shadow_pass(p_render_data->render_shadows[index].light, p_render_data->shadow_atlas, p_render_data->render_shadows[index].pass, p_render_data->render_shadows[index].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
 		}
 		for (uint32_t i = 0; i < directional_shadows.size(); i++) {
+			if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
+				break;
+			}
 			_render_shadow_pass(p_render_data->render_shadows[directional_shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[directional_shadows[i]].pass, p_render_data->render_shadows[directional_shadows[i]].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
 		}
 		for (uint32_t i = 0; i < shadows.size(); i++) {
+			if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
+				break;
+			}
 			_render_shadow_pass(p_render_data->render_shadows[shadows[i]].light, p_render_data->shadow_atlas, p_render_data->render_shadows[shadows[i]].pass, p_render_data->render_shadows[shadows[i]].instances, lod_distance_multiplier, p_render_data->screen_mesh_lod_threshold, p_render_data->render_info, p_viewport_size, p_render_data->cam_transform);
 		}
 	}
@@ -6343,6 +6388,12 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 }
 
 void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, const RenderSDFGIUpdateData *p_sdfgi_update_data, RenderingMethod::RenderInfo *r_render_info) {
+	// Always reset budgets usage per scene render pass
+	if (unlikely(_budget_is_enabled())) {
+		scene_state.frame_vertices_submitted = 0;
+		scene_state.frame_primitives_submitted = 0;
+	}
+
 	// Execute pending sky initializations cleanly before the rendering pipeline hijacks the GL state.
 	_update_dirty_skys();
 
@@ -6872,6 +6923,9 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 	if (total_lights > 0) {
 		// Process unshadowed lights in chunks
 		for (int chunk_start = 0; chunk_start < total_lights; chunk_start += chunk_capacity) {
+			if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
+				break;
+			}
 			int chunk_count = MIN(chunk_capacity, total_lights - chunk_start);
 
 			// Capture the current chunk mask
@@ -7873,34 +7927,58 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 
 	// 3D batcher VBO pools
 	if (GLES1_CONFIG->support_vbo) {
+		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+		const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
+
 		// Rings
 		for (uint32_t i = 0; i < BatchType::BatchData3D::TRANSIENT_RING_SIZE; i++) {
+			const bool had_buffers = (
+				bdata.transient_vbo_ring[i].gl_vertex_buffer != 0 ||
+				bdata.transient_vbo_ring[i].gl_index_buffer != 0
+			);
 			if (bdata.transient_vbo_ring[i].gl_vertex_buffer != 0) {
 				glDeleteBuffers(1, &bdata.transient_vbo_ring[i].gl_vertex_buffer);
 			}
 			if (bdata.transient_vbo_ring[i].gl_index_buffer != 0) {
 				glDeleteBuffers(1, &bdata.transient_vbo_ring[i].gl_index_buffer);
 			}
+			if (had_buffers) {
+				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
+			}
 		}
 
 		// Overflow pools
 		for (uint32_t i = 0; i < bdata.transient_overflow_pools.size(); i++) {
+			const bool had_buffers = (
+				bdata.transient_overflow_pools[i].gl_vertex_buffer != 0 ||
+				bdata.transient_overflow_pools[i].gl_index_buffer != 0
+			);
 			if (bdata.transient_overflow_pools[i].gl_vertex_buffer != 0) {
 				glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_vertex_buffer);
 			}
 			if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
 				glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
 			}
+			if (had_buffers) {
+				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
+			}
 		}
 		bdata.transient_overflow_pools.clear();
 
 		// Persistent VBO pools
 		for (uint32_t i = 0; i < bdata.vbo_pool.size(); i++) {
+			const bool had_buffers = (
+				bdata.vbo_pool[i].gl_vertex_buffer != 0 ||
+				bdata.vbo_pool[i].gl_index_buffer != 0
+			);
 			if (bdata.vbo_pool[i].gl_vertex_buffer != 0) {
 				glDeleteBuffers(1, &bdata.vbo_pool[i].gl_vertex_buffer);
 			}
 			if (bdata.vbo_pool[i].gl_index_buffer != 0) {
 				glDeleteBuffers(1, &bdata.vbo_pool[i].gl_index_buffer);
+			}
+			if (had_buffers) {
+				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_PERSISTENT, slab_bytes);
 			}
 		}
 		bdata.vbo_pool.clear();

@@ -619,6 +619,23 @@ public:
 			return lru_idx;
 		}
 
+		int find_lru_vbo_pool_prev_frame(uint64_t p_current_frame) const {
+			int lru_idx = -1;
+			uint64_t oldest_frame = UINT64_MAX;
+			for (uint32_t i = 0; i < vbo_pool.size(); i++) {
+				if (
+					vbo_pool[i].gl_vertex_buffer != 0 &&
+					vbo_pool[i].gl_index_buffer != 0 &&
+					vbo_pool[i].last_used_frame < p_current_frame &&
+					vbo_pool[i].last_used_frame < oldest_frame
+				) {
+					oldest_frame = vbo_pool[i].last_used_frame;
+					lru_idx = static_cast<int>(i);
+				}
+			}
+			return lru_idx;
+		}
+
 		void clear_pool_cached_slots(uint32_t p_pool_index, uint32_t p_from_slot = 0) {
 			if (p_pool_index >= vbo_pool.size()) {
 				return;
@@ -848,6 +865,9 @@ protected:
 
 	template <bool p_render_now, class T_SURFACE>
 	void _demote_item_refs_to_bypass(uint32_t p_first_ref, uint32_t p_num_refs, bool p_transparent);
+
+	template <class T_SURFACE>
+	void _demote_batch_to_static_or_bypass(Batch3D &p_batch, typename T_API::MaterialData *p_material_data, RS::PrimitiveType p_primitive, bool p_transparent);
 
 	// Evaluates the 3D transform once per instance to determine whether software vertex
 	// expansion can skip the 3x3 basis multiplication and normal cofactor generation.

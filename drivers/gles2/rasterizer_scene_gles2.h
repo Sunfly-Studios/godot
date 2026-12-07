@@ -38,13 +38,14 @@
 #include "core/templates/rid_owner.h"
 #include "core/templates/self_list.h"
 #include "drivers/rasterizer_common/batch/rasterizer_scene_batcher_common.h"
-#include "drivers/gles_common/common_math.h"
 #include "drivers/gles2/shaders/effects/cubemap_filter.glsl.gen.h"
 #include "drivers/gles2/shaders/sky.glsl.gen.h"
 #include "scene/resources/mesh.h"
 #include "servers/rendering/renderer_compositor.h"
 #include "servers/rendering/renderer_scene_render.h"
 #include "servers/rendering_server.h"
+#include "drivers/gles_common/common_math.h"
+#include "drivers/gles_common/common_functions.h"
 #include "compiler/shader_gles2.h"
 #include "storage/light_storage.h"
 #include "storage/material_storage.h"
@@ -486,6 +487,28 @@ private:
 		return !_compute_positional_light_aabb(p_light).intersects(p_aabb);
 	}
 
+	_FORCE_INLINE_ bool _budget_is_enabled() const {
+		return GLES2_CONFIG->max_frame_vertices > 0 || GLES2_CONFIG->max_frame_primitives > 0;
+	}
+
+	_FORCE_INLINE_ bool _budget_exceeded() const {
+		if (GLES2_CONFIG->max_frame_vertices > 0 && scene_state.frame_vertices_submitted >= static_cast<uint64_t>(GLES2_CONFIG->max_frame_vertices)) {
+			return true;
+		}
+		if (GLES2_CONFIG->max_frame_primitives > 0 && scene_state.frame_primitives_submitted >= static_cast<uint64_t>(GLES2_CONFIG->max_frame_primitives)) {
+			return true;
+		}
+		return false;
+	}
+
+	_FORCE_INLINE_ void _budget_record_geometry(RS::PrimitiveType p_primitive, uint32_t p_element_count) {
+		if (likely(!_budget_is_enabled())) {
+			return;
+		}
+		scene_state.frame_vertices_submitted += p_element_count;
+		scene_state.frame_primitives_submitted += _gl_indices_to_primitives_3d(p_primitive, p_element_count);
+	}
+
 	void _record_draw_call_info(RenderingMethod::RenderInfo *r_rendering_info) {
 		if (!r_rendering_info) {
 			return;
@@ -703,20 +726,32 @@ private:
 
 	_FORCE_INLINE_ void _batch_util_cleanup_transient_pools() {
 		if (!bdata.transient_overflow_pools.is_empty()) {
+			GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+			const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
 			for (uint32_t i = 0; i < bdata.transient_overflow_pools.size(); i++) {
+				const bool had_buffers = (
+					bdata.transient_overflow_pools[i].gl_vertex_buffer != 0 ||
+					bdata.transient_overflow_pools[i].gl_index_buffer != 0
+				);
 				if (bdata.transient_overflow_pools[i].gl_vertex_buffer != 0) {
 					glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_vertex_buffer);
 				}
 				if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
 					glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
 				}
+				if (had_buffers) {
+					utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
+				}
 			}
 			bdata.transient_overflow_pools.clear();
-			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: free transient overflow pools");
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_cleanup_transient_pools: glDeleteBuffers");
 		}
 	}
 
-	_FORCE_INLINE_ bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes) {
+	_FORCE_INLINE_ bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT) {
+		const uint64_t slab_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+
 		// Ensure no half-allocated buffer handles leak before generating a fresh pair.
 		if (r_pool.gl_vertex_buffer != 0) {
 			glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
@@ -731,11 +766,13 @@ private:
 		glGenBuffers(1, &r_pool.gl_index_buffer);
 
 		bool alloc_ok = (r_pool.gl_vertex_buffer != 0 && r_pool.gl_index_buffer != 0);
+		bool hit_oom = false;
 		if (alloc_ok) {
 			scene_state.bind_gl_array_buffer(r_pool.gl_vertex_buffer);
 			glBufferData(GL_ARRAY_BUFFER, p_vbo_bytes, nullptr, GL_DYNAMIC_DRAW);
 			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
 				alloc_ok = false;
+				hit_oom = true;
 			}
 		}
 		if (alloc_ok) {
@@ -743,6 +780,7 @@ private:
 			glBufferData(GL_ELEMENT_ARRAY_BUFFER, p_ibo_bytes, nullptr, GL_DYNAMIC_DRAW);
 			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
 				alloc_ok = false;
+				hit_oom = true;
 			}
 		}
 
@@ -758,10 +796,14 @@ private:
 				glDeleteBuffers(1, &r_pool.gl_index_buffer);
 				r_pool.gl_index_buffer = 0;
 			}
+			if (hit_oom) {
+				utils->vram_gov_report_oom(slab_bytes, slab_bytes);
+			}
 			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: OOM cleanup");
 			return false;
 		}
 
+		utils->vram_gov_record_alloc(p_domain, slab_bytes);
 		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: pool allocation");
 		return true;
 	}
@@ -771,6 +813,8 @@ private:
 		// preserve full-scene VBO caching for our multi-pass lighting replays
 		// while retaining cached_slots for frame N+1.
 		if (bdata.vbo_pool.size() > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
+			GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+			const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
 			const uint64_t current_frame = RSG::rasterizer->get_frame_number();
 			uint32_t live_pools = bdata.vbo_pool.size();
 			for (uint32_t i = 0; i < bdata.vbo_pool.size() && live_pools > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS; i++) {
@@ -787,10 +831,11 @@ private:
 						glDeleteBuffers(1, &pool.gl_index_buffer);
 						pool.gl_index_buffer = 0;
 					}
+					utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_PERSISTENT, slab_bytes);
 					live_pools--;
 				}
 			}
-			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: stale persistent VBO pool shrink");
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_reset_vbo_pools: stale persistent VBO pool shrink");
 		}
 
 		bdata.advance_persistent_admission_frame();
@@ -1146,6 +1191,8 @@ private:
 		Vector2 current_uv_offset = Vector2(0, 0);
 		bool transparent_bg = false;
 		RenderingMethod::RenderInfo *current_render_info = nullptr;
+		uint64_t frame_vertices_submitted = 0;
+		uint64_t frame_primitives_submitted = 0;
 
 		uint32_t camera_pass_generation = 0;
 		LocalVector<ProgramCameraStateKey> program_camera_state_cache;
@@ -1335,9 +1382,7 @@ private:
 		return false;
 	}
 	_FORCE_INLINE_ uint32_t _batch_get_mpi_palette_capacity() const {
-		// Hardcoded to 32 instances to match the uniform palette array size
-		// in the scene shader
-		return 32U;
+		return GLES2_CONFIG ? GLES2_CONFIG->max_mpi_instances : 32U;
 	}
 	bool batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool _batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const;

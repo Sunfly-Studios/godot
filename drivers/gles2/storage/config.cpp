@@ -256,8 +256,29 @@ Config::Config() {
 	} else {
 		glGetIntegerv(GL_MAX_VARYING_VECTORS, &max_varyings);
 	}
-	GL_CHECK_ERROR("GLES2::Config::setup: glGetIntegerv VARYINGS");
+	GL_CHECK_ERROR("GLES2::Config::setup: glGetIntegerv(MAX_VARYING)");
 	max_shader_varyings = (uint32_t)max_varyings;
+
+	GLint max_vert_uniform_vectors = 128;
+	if (RasterizerGLES2::is_gles_over_gl()) {
+		GLint max_vert_uniform_components = 0;
+		glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS, &max_vert_uniform_components);
+		GL_CHECK_ERROR("GLES2::Config::setup: glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS)");
+		if (max_vert_uniform_components >= 512) {
+			max_vert_uniform_vectors = max_vert_uniform_components / 4;
+		}
+	} else {
+		GLint queried_vectors = 0;
+		glGetIntegerv(GL_MAX_VERTEX_UNIFORM_VECTORS, &queried_vectors);
+		GL_CHECK_ERROR("GLES2::Config::setup: glGetIntegerv(GL_MAX_VERTEX_UNIFORM_VECTORS)");
+		if (queried_vectors >= 128) {
+			max_vert_uniform_vectors = queried_vectors;
+		}
+	}
+	// Reserve 64 vec4s for scene/camera/shadow/material uniforms.
+	// Each MPI instance uses 4 vec4s (3 xform + 1 color).
+	const GLint available_mpi_vectors = MAX(max_vert_uniform_vectors - 64, 32);
+	max_mpi_instances = static_cast<uint32_t>(CLAMP(available_mpi_vectors / 4, 8, 32));
 
 	support_anisotropic_filter = extensions.has("GL_EXT_texture_filter_anisotropic");
 	if (support_anisotropic_filter) {
@@ -295,6 +316,9 @@ Config::Config() {
 	max_renderable_elements = GLOBAL_GET("rendering/limits/opengl/max_renderable_elements");
 	max_renderable_lights = GLOBAL_GET("rendering/limits/opengl/max_renderable_lights");
 	max_lights_per_object = GLOBAL_GET("rendering/limits/opengl/max_lights_per_object");
+	vram_budget_mb = GLOBAL_GET("rendering/limits/opengl/vram_budget_mb");
+	max_frame_vertices = GLOBAL_GET("rendering/limits/opengl/max_frame_vertices");
+	max_frame_primitives = GLOBAL_GET("rendering/limits/opengl/max_frame_primitives");
 
 	// Adreno 3xx Compatibility / Workarounds
 	_flush_gl_errors();

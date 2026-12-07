@@ -1265,26 +1265,7 @@ void RasterizerSceneBatcherCommon<T_API>::flush_render_batches(typename T_API::M
 	if (unlikely(!get_this()->_batch_upload_buffers_3d(p_batch, upload_hash))) {
 		bdata.reset_flush();
 		_render_item_state.consumed_uniform_vectors = 0;
-
-		if (p_batch.mpi_palette_capacity >= 2 && p_batch.first_item_ref < (uint32_t)bdata.item_refs.size()) {
-			const BItemRef3D &first_ref = bdata.item_refs[p_batch.first_item_ref];
-			T_SURFACE *first_surface = static_cast<T_SURFACE *>(first_ref.surface);
-			p_batch.mpi_palette_capacity = 0;
-			if (first_surface && bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
-				p_batch.fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
-				p_batch.num_verts = first_ref.base_verts;
-				p_batch.num_indices = first_ref.base_indices;
-				p_batch.vbo_index = 0xFFFFFFFF;
-				bdata.fvf = p_batch.fvf;
-				if (likely(get_this()->batch_render_items(p_material_data, p_primitive, p_batch, p_transparent))) {
-					return;
-				}
-			}
-		}
-
-		p_batch.num_verts = 0;
-		p_batch.num_indices = 0;
-		_demote_item_refs_to_bypass<false, T_SURFACE>(p_batch.first_item_ref, p_batch.num_item_refs, p_transparent);
+		_demote_batch_to_static_or_bypass<T_SURFACE>(p_batch, p_material_data, p_primitive, p_transparent);
 		return;
 	}
 
@@ -1381,6 +1362,72 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_item_refs_to_bypass(uint32_t p
 			_bypass_surface(surf, depth, p_transparent);
 		}
 	}
+}
+
+template <typename T_API>
+template <class T_SURFACE>
+void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batch3D &p_batch, typename T_API::MaterialData *p_material_data, RS::PrimitiveType p_primitive, bool p_transparent) {
+	if (p_batch.first_item_ref >= (uint32_t)bdata.item_refs.size()) {
+		p_batch.num_verts = 0;
+		p_batch.num_indices = 0;
+		return;
+	}
+
+	const BItemRef3D &first_ref = bdata.item_refs[p_batch.first_item_ref];
+	T_SURFACE *first_surface = static_cast<T_SURFACE *>(first_ref.surface);
+
+	if (p_batch.mpi_palette_capacity >= 2) {
+		p_batch.mpi_palette_capacity = 0;
+		if (first_surface && bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
+			p_batch.fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
+			p_batch.num_verts = first_ref.base_verts;
+			p_batch.num_indices = first_ref.base_indices;
+			p_batch.vbo_index = 0xFFFFFFFF;
+			bdata.fvf = p_batch.fvf;
+			_render_item_state.curr_batch = &p_batch;
+			if (likely(get_this()->batch_render_items(p_material_data, p_primitive, p_batch, p_transparent))) {
+				return;
+			}
+		}
+	}
+
+	// Demote individual surfaces to SMDD/SMSG (zero extra VRAM) when eligible.
+	// Reserve RSII strictly for surfaces that cannot use static buffers.
+	const uint32_t end_ref = MIN(p_batch.first_item_ref + p_batch.num_item_refs, (uint32_t)bdata.item_refs.size());
+	Batch3D *saved_curr_batch = _render_item_state.curr_batch;
+	for (uint32_t r = p_batch.first_item_ref; r < end_ref; r++) {
+		const BItemRef3D &ref = bdata.item_refs[r];
+		T_SURFACE *surf = static_cast<T_SURFACE *>(ref.surface);
+		if (!surf || !surf->owner) {
+			continue;
+		}
+		if (bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(surf)) {
+			Batch3D static_batch{};
+			static_batch.first_item_ref = r;
+			static_batch.num_item_refs = 1;
+			static_batch.num_verts = ref.base_verts;
+			static_batch.num_indices = ref.base_indices;
+			static_batch.vbo_index = 0xFFFFFFFF;
+			static_batch.flags = p_batch.flags;
+			static_batch.bounding_aabb = surf->owner->transformed_aabb;
+			if (ref.instance_count > 1 || (p_batch.flags & BatcherEnums::BTF_3D_USES_INSTANCING)) {
+				static_batch.fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
+			} else {
+				static_batch.fvf = BatcherEnums::FVF_UNBATCHED;
+			}
+			bdata.fvf = static_batch.fvf;
+			_render_item_state.curr_batch = &static_batch;
+			typename T_API::MaterialData *surf_mat = get_this()->batch_get_material_data(surf);
+			if (likely(get_this()->batch_render_items(surf_mat, surf->primitive, static_batch, p_transparent))) {
+				continue;
+			}
+		}
+		const float depth = (p_transparent && surf->owner) ? surf->owner->depth : 0.0f;
+		_bypass_surface(surf, depth, p_transparent);
+	}
+	_render_item_state.curr_batch = saved_curr_batch;
+	p_batch.num_verts = 0;
+	p_batch.num_indices = 0;
 }
 
 template <typename T_API>

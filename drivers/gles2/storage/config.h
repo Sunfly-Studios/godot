@@ -70,6 +70,10 @@ public:
 	int64_t max_renderable_elements = 0;
 	int64_t max_renderable_lights = 0;
 	int64_t max_lights_per_object = 0;
+	int64_t vram_budget_mb = 0;
+	int64_t max_frame_vertices = 0;
+	int64_t max_frame_primitives = 0;
+	uint32_t max_mpi_instances = 32;
 
 	bool generate_wireframes = false;
 

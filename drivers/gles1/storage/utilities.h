@@ -33,11 +33,12 @@
 
 #ifdef GLES1_ENABLED
 
-#include "servers/rendering/storage/utilities.h"
 #include "drivers/gles_common/error_macros.h"
+#include "drivers/rasterizer_common/rasterizer_vram_governor_common.h"
+#include "servers/rendering/storage/utilities.h"
 
-#include "platform_gl.h"
 #include "drivers/gles1/polyfill_gles1.h"
+#include "platform_gl.h"
 
 namespace GLES1 {
 
@@ -50,7 +51,7 @@ struct VisibilityNotifier {
 	Dependency dependency;
 };
 
-class Utilities : public RendererUtilities {
+class Utilities : public RendererUtilities, public RasterizerVRAMGovernorCommon<Utilities> {
 private:
 	static Utilities *singleton;
 

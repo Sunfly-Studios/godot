@@ -47,6 +47,7 @@ Utilities *Utilities::singleton = nullptr;
 
 Utilities::Utilities() {
 	singleton = this;
+	vram_gov_init(GLES1_CONFIG ? GLES1_CONFIG->vram_budget_mb : 0);
 	frame = 0;
 	for (int i = 0; i < FRAME_COUNT; i++) {
 		frames[i].index = 0;

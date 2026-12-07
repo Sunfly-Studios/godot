@@ -722,6 +722,7 @@ void RasterizerCanvasGLES2::initialize() {
 		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::initialize: glGenBuffers batcher");
 		glBindBuffer(GL_ARRAY_BUFFER, bdata.gl_vertex_buffer);
 		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, bdata.gl_vertex_buffer, bdata.vertex_buffer_size_bytes, nullptr, GL_DYNAMIC_DRAW, "Canvas Batcher Vertices");
+		GLES2::Utilities::get_singleton()->vram_gov_record_alloc(VRAM_DOMAIN_CANVAS_TRANSIENT, bdata.vertex_buffer_size_bytes);
 		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::initialize: buffer_allocate_data batcher");
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 
@@ -751,6 +752,7 @@ void RasterizerCanvasGLES2::initialize() {
 		}
 
 		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, bdata.gl_index_buffer, bdata.index_buffer_size_bytes, indices.ptr(), GL_STATIC_DRAW, "Canvas Batcher Indices");
+		GLES2::Utilities::get_singleton()->vram_gov_record_alloc(VRAM_DOMAIN_CANVAS_PERSISTENT, bdata.index_buffer_size_bytes);
 		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::initialize: buffer_allocate_data batcher index");
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	}
@@ -2007,6 +2009,8 @@ void RasterizerCanvasGLES2::_bind_quad_buffer() const {
 _FORCE_INLINE_ bool RasterizerCanvasGLES2::_buffer_orphan_and_upload_2d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const {
 	ERR_FAIL_COND_V((p_offset_bytes + p_data_size_bytes) > p_buffer_size_bytes, false);
 
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+
 	if (!p_optional_orphan) {
 		if (GLES2_CONFIG->is_android_emulator && p_offset_bytes == 0 && p_buffer_size_bytes == p_data_size_bytes) {
 			// Workaround: Buggy emulators crash or race on standard orphaning.
@@ -2014,12 +2018,19 @@ _FORCE_INLINE_ bool RasterizerCanvasGLES2::_buffer_orphan_and_upload_2d(unsigned
 			glBufferData(p_target, p_buffer_size_bytes, p_data, p_usage);
 
 			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-				return false; // Fast fail
+				utils->vram_gov_report_oom(p_buffer_size_bytes, p_buffer_size_bytes);
+				return false;
 			}
+			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_buffer_orphan_and_upload_2d: glBufferData emulator");
 			return true;
 		}
 
 		glBufferData(p_target, p_buffer_size_bytes, nullptr, p_usage);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			utils->vram_gov_report_oom(p_buffer_size_bytes, p_buffer_size_bytes);
+			return false;
+		}
+		GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_buffer_orphan_and_upload_2d: glBufferData orphan");
 #ifdef RASTERIZER_EXTRA_CHECKS
 		// fill with garbage off the end of the array
 		if (p_buffer_size_bytes) {
@@ -2038,8 +2049,10 @@ _FORCE_INLINE_ bool RasterizerCanvasGLES2::_buffer_orphan_and_upload_2d(unsigned
 
 	glBufferSubData(p_target, p_offset_bytes, p_data_size_bytes, p_data);
 	if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-		return false; // Fast fail
+		utils->vram_gov_report_oom(p_data_size_bytes, p_buffer_size_bytes);
+		return false;
 	}
+	GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_buffer_orphan_and_upload_2d: glBufferSubData");
 	return true;
 }
 
@@ -2255,6 +2268,9 @@ bool RasterizerCanvasGLES2::_batch_render_generic(const Batch &p_batch, GLES2::C
 			int num_elements = p_batch.num_commands * 6;
 			if (use_vbo) {
 				glDrawElements(GL_TRIANGLES, num_elements, GL_UNSIGNED_SHORT, nullptr);
+				if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+					GLES2::Utilities::get_singleton()->vram_gov_report_oom(0, bdata.vertex_buffer_size_bytes);
+				}
 			} else {
 				if (unlikely(num_elements > bdata.fallback_indices.size() || !bdata.fallback_indices.get_data())) {
 					draw_ok = false;
@@ -2263,7 +2279,7 @@ bool RasterizerCanvasGLES2::_batch_render_generic(const Batch &p_batch, GLES2::C
 				glDrawElements(GL_TRIANGLES, num_elements, GL_UNSIGNED_SHORT, bdata.fallback_indices.get_data());
 			}
 			record_render_info(GL_TRIANGLES, num_elements / 3);
-			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::batch_render_generic: glDrawElements (BT_RECT)");
+			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_batch_render_generic: glDrawArrays (BT_RECT)");
 		} break;
 		case BatcherEnums::BT_POLY: {
 			// Unbind the index buffer before an array draw.
@@ -2272,8 +2288,11 @@ bool RasterizerCanvasGLES2::_batch_render_generic(const Batch &p_batch, GLES2::C
 			// Start at vertex 0.
 			int num_elements = p_batch.num_commands;
 			glDrawArrays(GL_TRIANGLES, 0, num_elements);
+			if (use_vbo && unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				GLES2::Utilities::get_singleton()->vram_gov_report_oom(0, bdata.vertex_buffer_size_bytes);
+			}
 			record_render_info(GL_TRIANGLES, num_elements / 3);
-			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::batch_render_generic: glDrawArrays (BT_POLY)");
+			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_batch_render_generic: glDrawArrays (BT_POLY)");
 		} break;
 		default:
 			break;
@@ -3243,22 +3262,33 @@ void RasterizerCanvasGLES2::_draw_gui_primitive(int p_points, const Vector2 *p_v
 	const void *uv_data = p_uvs;
 #endif
 
-	bool use_vbo = data.polygon_buffer != 0;
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+	bool use_vbo = (data.polygon_buffer != 0);
+	const uint32_t prev_poly_size = data.polygon_buffer_size;
+	uint32_t target_poly_size = prev_poly_size;
+	if (use_vbo && total_size > prev_poly_size) {
+		// Orphan the buffer and upload new data
+		target_poly_size = next_power_of_2(total_size);
+
+		// See if we can allocate it before we commit, if we can't,
+		// then we automatically use the client-side memory as fallback
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_CANVAS_PERSISTENT, target_poly_size - prev_poly_size)) {
+			use_vbo = false;
+		}
+	}
+
 	if (use_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
-
-		// Lower VRAM fragmentation by only growing the buffer.
-		// If it fits, we pass the tracked size with
-		// nullptr to perform a zero-cost buffer orphan.
-		if (total_size > data.polygon_buffer_size) {
-			data.polygon_buffer_size = next_power_of_2(total_size);
-		}
 		uint32_t offset = 0;
 
 		// Vertices
-		if (unlikely(!_buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, vertex_size, vert_data, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false))) {
+		if (unlikely(!_buffer_orphan_and_upload_2d(target_poly_size, offset, vertex_size, vert_data, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false))) {
 			use_vbo = false;
 		} else {
+			if (target_poly_size > prev_poly_size) {
+				data.polygon_buffer_size = target_poly_size;
+				utils->vram_gov_record_alloc(VRAM_DOMAIN_CANVAS_PERSISTENT, target_poly_size - prev_poly_size);
+			}
 			glEnableVertexAttribArray(RS::ARRAY_VERTEX);
 			glVertexAttribPointer(RS::ARRAY_VERTEX, 2, GL_FLOAT, GL_FALSE, 0, (const void *)(uintptr_t)offset);
 			offset += vertex_size;
@@ -3267,7 +3297,7 @@ void RasterizerCanvasGLES2::_draw_gui_primitive(int p_points, const Vector2 *p_v
 		// Colors
 		if (use_vbo) {
 			if (p_colors) {
-				if (unlikely(!_buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, color_size, p_colors, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true))) {
+				if (unlikely(!_buffer_orphan_and_upload_2d(target_poly_size, offset, color_size, p_colors, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true))) {
 					use_vbo = false;
 				} else {
 					glEnableVertexAttribArray(RS::ARRAY_COLOR);
@@ -3283,7 +3313,7 @@ void RasterizerCanvasGLES2::_draw_gui_primitive(int p_points, const Vector2 *p_v
 		// UVs
 		if (use_vbo) {
 			if (p_uvs) {
-				if (unlikely(!_buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uv_size, uv_data, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true))) {
+				if (unlikely(!_buffer_orphan_and_upload_2d(target_poly_size, offset, uv_size, uv_data, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true))) {
 					use_vbo = false;
 				} else {
 					glEnableVertexAttribArray(RS::ARRAY_TEX_UV);
@@ -3296,7 +3326,7 @@ void RasterizerCanvasGLES2::_draw_gui_primitive(int p_points, const Vector2 *p_v
 		}
 
 		if (use_vbo) {
-			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::draw_gui: buffer subdata and pointers");
+			GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::_draw_gui_primitive::buffer_subdata_and_pointers");
 		}
 	}
 
@@ -3856,6 +3886,15 @@ void RasterizerCanvasGLES2::force_context_recovery() {
 	data.ninepatch_vertices = 0;
 	data.ninepatch_elements = 0;
 
+	// Free the vram recording
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+	if (bdata.gl_vertex_buffer != 0) {
+		utils->vram_gov_record_free(VRAM_DOMAIN_CANVAS_TRANSIENT, bdata.vertex_buffer_size_bytes);
+	}
+	if (bdata.gl_index_buffer != 0) {
+		utils->vram_gov_record_free(VRAM_DOMAIN_CANVAS_PERSISTENT, bdata.index_buffer_size_bytes);
+	}
+
 	// Sterilize the batching buffers
 	bdata.gl_vertex_buffer = 0;
 	bdata.gl_index_buffer = 0;
@@ -3937,9 +3976,11 @@ RasterizerCanvasGLES2::~RasterizerCanvasGLES2() {
 
 	// Free batcher buffers
 	if (bdata.gl_vertex_buffer != 0) {
+		utilities->vram_gov_record_free(VRAM_DOMAIN_CANVAS_TRANSIENT, bdata.vertex_buffer_size_bytes);
 		utilities->buffer_free_data(bdata.gl_vertex_buffer);
 	}
 	if (bdata.gl_index_buffer != 0) {
+		utilities->vram_gov_record_free(VRAM_DOMAIN_CANVAS_PERSISTENT, bdata.index_buffer_size_bytes);
 		utilities->buffer_free_data(bdata.gl_index_buffer);
 	}
 }
