@@ -432,7 +432,6 @@ class GDScriptLanguage : public ScriptLanguage {
 		Variant *stack = nullptr;
 		GDScriptFunction *function = nullptr;
 		GDScriptInstance *instance = nullptr;
-		int *ip = nullptr;
 		int *line = nullptr;
 	};
 
@@ -487,7 +486,7 @@ public:
 	bool debug_break(const String &p_error, bool p_allow_continue = true);
 	bool debug_break_parse(const String &p_file, int p_line, const String &p_error);
 
-	_FORCE_INLINE_ void enter_function(GDScriptInstance *p_instance, GDScriptFunction *p_function, Variant *p_stack, int *p_ip, int *p_line) {
+	_FORCE_INLINE_ void enter_function(GDScriptInstance *p_instance, GDScriptFunction *p_function, Variant *p_stack, int *p_line) {
 		if (unlikely(_call_stack.levels == nullptr)) {
 			_call_stack.levels = memnew_arr(CallLevel, _debug_max_call_stack + 1);
 			ERR_FAIL_NULL_MSG(_call_stack.levels, "Out of memory allocating GDScript call stack.");
@@ -507,7 +506,6 @@ public:
 		_call_stack.levels[_call_stack.stack_pos].stack = p_stack;
 		_call_stack.levels[_call_stack.stack_pos].instance = p_instance;
 		_call_stack.levels[_call_stack.stack_pos].function = p_function;
-		_call_stack.levels[_call_stack.stack_pos].ip = p_ip;
 		_call_stack.levels[_call_stack.stack_pos].line = p_line;
 		_call_stack.stack_pos++;
 	}

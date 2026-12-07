@@ -631,7 +631,7 @@ Variant GDScriptFunction::call(GDScriptInstance *p_instance, const Variant **p_a
 #ifdef DEBUG_ENABLED
 
 	if (EngineDebugger::is_active()) {
-		GDScriptLanguage::get_singleton()->enter_function(p_instance, this, stack, &ip, &line);
+		GDScriptLanguage::get_singleton()->enter_function(p_instance, this, stack, &line);
 	}
 
 #define GD_ERR_BREAK(m_cond)                                                                                           \
