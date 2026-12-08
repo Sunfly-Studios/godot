@@ -3854,10 +3854,7 @@ String VisualShaderNodeDerivativeFunc::get_warning(Shader::Mode p_mode, VisualSh
 	// TODO(GLES2): This needs review for GLES2
 	// (though this one may be more correct to also include for the legacy driver)
 	
-	bool is_opengl_renderer = (
-		OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" ||
-		OS::get_singleton()->get_current_rendering_method() == "gl_legacy"
-	);
+	bool is_opengl_renderer = OS::get_singleton()->get_current_rendering_method().contains("gl_");
 	if (precision != PRECISION_NONE && is_opengl_renderer) {
 		String precision_str;
 		switch (precision) {
@@ -3871,7 +3868,7 @@ String VisualShaderNodeDerivativeFunc::get_warning(Shader::Mode p_mode, VisualSh
 			} break;
 		}
 
-		return vformat(RTR("`%s` precision mode is not available for `gl_compatibility`/`gl_legacy` profile.\nReverted to `None` precision."), precision_str);
+		return vformat(RTR("`%s` precision mode is not available for `gl_compatibility`, `gl_legacy`, or `gl_classic` profiles.\nReverted to `None` precision."), precision_str);
 	}
 
 	return String();

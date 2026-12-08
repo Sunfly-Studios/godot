@@ -628,16 +628,13 @@ OmniLight3D::ShadowMode OmniLight3D::get_shadow_mode() const {
 PackedStringArray OmniLight3D::get_configuration_warnings() const {
 	PackedStringArray warnings = Light3D::get_configuration_warnings();
 
-	bool is_opengl_renderer = (
-		OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" ||
-		OS::get_singleton()->get_current_rendering_method() == "gl_legacy"
-	);
+	bool is_opengl_renderer = OS::get_singleton()->get_current_rendering_method().contains("gl_");
 	if (!has_shadow() && get_projector().is_valid()) {
 		warnings.push_back(RTR("Projector texture only works with shadows active."));
 	}
 
 	if (get_projector().is_valid() && is_opengl_renderer) {
-		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility or Legacy renderer yet. Support will be added in a future release."));
+		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility, Legacy, or Classic renderers yet. Support will be added in a future release."));
 	}
 
 	return warnings;
@@ -672,12 +669,9 @@ PackedStringArray SpotLight3D::get_configuration_warnings() const {
 		warnings.push_back(RTR("Projector texture only works with shadows active."));
 	}
 
-	bool is_opengl_renderer = (
-		OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" ||
-		OS::get_singleton()->get_current_rendering_method() == "gl_legacy"
-	);
+	bool is_opengl_renderer = OS::get_singleton()->get_current_rendering_method().contains("gl_");
 	if (get_projector().is_valid() && is_opengl_renderer) {
-		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility or Legacy renderer yet. Support will be added in a future release."));
+		warnings.push_back(RTR("Projector textures are not supported when using the Compatibility, Legacy, or Classic renderers yet. Support will be added in a future release."));
 	}
 
 	return warnings;

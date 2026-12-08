@@ -178,10 +178,7 @@ void Decal::_validate_property(PropertyInfo &p_property) const {
 
 PackedStringArray Decal::get_configuration_warnings() const {
 	PackedStringArray warnings = VisualInstance3D::get_configuration_warnings();
-	bool is_opengl_renderer = (
-		OS::get_singleton()->get_current_rendering_method() == "gl_compatibility" ||
-		OS::get_singleton()->get_current_rendering_method() == "gl_legacy"
-	);
+	bool is_opengl_renderer = OS::get_singleton()->get_current_rendering_method().contains("gl_");
 
 	if (is_opengl_renderer) {
 		warnings.push_back(RTR("Decals are only available when using the Forward+ or Mobile renderers."));
