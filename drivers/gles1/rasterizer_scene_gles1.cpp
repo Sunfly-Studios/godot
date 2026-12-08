@@ -2608,6 +2608,10 @@ uint32_t RasterizerSceneGLES1::batch_get_surface_flags(const GeometryInstanceSur
 		flags |= BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING | BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING;
 	}
 
+	if (p_surface->distance_fade_alpha < 0.999f) {
+		flags |= BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING;
+	}
+
 	if (batch_requires_palette_fvf()) {
 		flags |= BatcherEnums::BTF_3D_USES_SKINNING;
 	}
@@ -2644,10 +2648,13 @@ RasterizerSceneGLES1::BatchType::BatchColor RasterizerSceneGLES1::batch_get_surf
 			p_surface->material->approx_data
 		) {
 			const GLES1::StandardMaterialState *state = static_cast<const GLES1::StandardMaterialState *>(p_surface->material->approx_data);
-			col.set(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3]);
+			col.set(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3] * p_surface->distance_fade_alpha);
 		} else if (p_surface->material != spatial_material_data) {
 			// Promote to white for this tier if our materials are different.
-			col.set_white();
+			col.set(1.0f, 1.0f, 1.0f, p_surface->distance_fade_alpha);
+		} else if (p_surface->distance_fade_alpha < 0.999f) {
+			// Set to our hacky grey if an alpha value != 1 (fully visible)
+			col.set(0.6f, 0.6f, 0.6f, p_surface->distance_fade_alpha);
 		}
 	}
 	return col;
@@ -3556,7 +3563,15 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 			scene_state.enable_gl_depth_test(p_material_data->shader_data->depth_test == GLES1::SceneShaderData::DEPTH_TEST_ENABLED);
 
 			if (bdata.pass_mode != PASS_MODE_SHADOW) {
-				_gl_setup_material_pass(p_material_data, scene_state.is_additive_pass);
+				// Get and apply the alpha fade for this pass
+				float alpha_fade = scene_state.immediate_distance_fade_alpha;
+				if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
+					const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
+					if (first_surf) {
+						alpha_fade = first_surf->distance_fade_alpha;
+					}
+				}
+				_gl_setup_material_pass(p_material_data, scene_state.is_additive_pass, alpha_fade);
 				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_bind_material: _gl_setup_material_pass");
 			} else {
 				if (
@@ -4245,6 +4260,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 	RS::CullMode active_cull = RS::CULL_MODE_BACK;
 	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
 
+	scene_state.immediate_distance_fade_alpha = p_surface->distance_fade_alpha;
 	_batch_bind_material(active_mat, p_surface->owner->transform, is_transparent);
 	if (bdata.pass_mode == PASS_MODE_SHADOW) {
 		scene_state.set_gl_cull_mode(active_cull == RS::CULL_MODE_DISABLED ? RS::CULL_MODE_DISABLED : RS::CULL_MODE_FRONT);
@@ -4252,6 +4268,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 
 	// Immediately reset for the rest of the pipeline
 	scene_state.immediate_surface_has_colors = false;
+	scene_state.immediate_distance_fade_alpha = 1.0f;
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_single_item_immediate: _batch_bind_material");
 
 	// Sync the surface flags with the batcher
@@ -5680,10 +5697,17 @@ void RasterizerSceneGLES1::_fill_render_list(const RenderDataGLES1 *p_render_dat
 			}
 
 			if constexpr (p_pass_mode == PASS_MODE_COLOR) {
+				surf->distance_fade_alpha = _evaluate_distance_fade(surf, p_render_data, center, inst->depth);
+				if (surf->distance_fade_alpha <= 0.001f) {
+					surf = surf->next;
+					continue;
+				}
+				const bool fading_alpha = (surf->distance_fade_alpha < 0.999f);
+
 #ifdef DEBUG_ENABLED
-				bool force_alpha = unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_OVERDRAW);
+				bool force_alpha = unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_OVERDRAW) || fading_alpha;
 #else
-				bool force_alpha = false;
+				bool force_alpha = fading_alpha;
 #endif
 				if (!force_alpha && (surf->flags & (GeometryInstanceSurface::FLAG_PASS_DEPTH | GeometryInstanceSurface::FLAG_PASS_OPAQUE))) {
 					rl->add_element(surf);

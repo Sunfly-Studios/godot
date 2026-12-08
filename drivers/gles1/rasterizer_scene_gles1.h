@@ -311,6 +311,7 @@ private:
 		uint32_t index_count = 0;
 		int32_t light_pass_index = -1;
 		bool finished_base_pass = false;
+		float distance_fade_alpha = 1.0f;
 
 		PackedVector3Array vertex_cache;
 		PackedVector3Array normal_cache;
@@ -771,8 +772,8 @@ private:
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_alpha_scissor");
 	}
 
-	_FORCE_INLINE_ void _gl_setup_material_pass(const GLES1::SceneMaterialData *p_material_data, bool p_is_additive) {
-		constexpr GLfloat mat_default_albedo[] = { 0.6f, 0.6f, 0.6f, 1.0f };
+	_FORCE_INLINE_ void _gl_setup_material_pass(const GLES1::SceneMaterialData *p_material_data, bool p_is_additive, float p_alpha_fade = 1.0f) {
+		const GLfloat mat_default_albedo[] = { 0.6f, 0.6f, 0.6f, CLAMP(p_alpha_fade, 0.0f, 1.0f) };
 		constexpr GLfloat mat_specular[] = { 0.0f, 0.0f, 0.0f, 1.0f };
 		constexpr GLfloat mat_zero[] = { 0.0f, 0.0f, 0.0f, 1.0f };
 
@@ -817,8 +818,9 @@ private:
 			}
 		} else {
 			const GLES1::StandardMaterialState *state = static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data);
-			GLES1::Router::color4(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3]);
-			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_DIFFUSE, state->albedo);
+			const GLfloat faded_albedo[] = { state->albedo[0], state->albedo[1], state->albedo[2], CLAMP(state->albedo[3] * p_alpha_fade, 0.0f, 1.0f) };
+			GLES1::Router::color4(faded_albedo[0], faded_albedo[1], faded_albedo[2], faded_albedo[3]);
+			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_DIFFUSE, faded_albedo);
 			GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_SPECULAR, state->specular);
 			GLES1::Router::material(GL_FRONT_AND_BACK, GL_SHININESS, state->shininess);
 
@@ -826,7 +828,7 @@ private:
 				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, mat_zero);
 				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, mat_zero);
 			} else {
-				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, state->albedo);
+				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_AMBIENT, faded_albedo);
 				GLES1::Router::materialv(GL_FRONT_AND_BACK, GL_EMISSION, state->emission);
 			}
 		}
@@ -985,13 +987,7 @@ private:
 			scene_state.is_additive_pass ? 0.0f : scene_state.ubo.fog_light_color[2],
 			1.0f
 		};
-		if (p_material_data && p_material_data->use_distance_fade) {
-			glEnable(GL_FOG);
-			GLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));
-			GLES1::Router::fog(GL_FOG_START, p_material_data->distance_fade_min);
-			GLES1::Router::fog(GL_FOG_END, p_material_data->distance_fade_max);
-			GLES1::Router::fogv(GL_FOG_COLOR, fog_col);
-		} else if (scene_state.ubo.fog_enabled && !(scene_state.current_spec_constants & SceneShaderGLES1::DISABLE_FOG)) {
+		if (scene_state.ubo.fog_enabled && !(scene_state.current_spec_constants & SceneShaderGLES1::DISABLE_FOG)) {
 			glEnable(GL_FOG);
 			if (scene_state.ubo.fog_mode == uint32_t(RS::ENV_FOG_MODE_DEPTH)) {
 				GLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));
@@ -1170,25 +1166,36 @@ private:
 			return;
 		}
 
+		const float fade_alpha = CLAMP(p_surface->distance_fade_alpha, 0.0f, 1.0f);
+		float ar = 1.0f;
+		float ag = 1.0f;
+		float ab = 1.0f;
+		float aa = fade_alpha;
+
 		if (
-			p_material_data->approx_type == GLES1::SceneMaterialData::APPROX_NONE ||
-			!p_material_data->approx_data
+			p_material_data->approx_type != GLES1::SceneMaterialData::APPROX_NONE &&
+			p_material_data->approx_data
 		) {
-			return;
+			const GLES1::StandardMaterialState *st = static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data);
+
+			// Multiply alpha channel by the fade
+			ar = st->albedo[0];
+			ag = st->albedo[1];
+			ab = st->albedo[2];
+			aa = st->albedo[3] * fade_alpha;
 		}
 
-		const GLES1::StandardMaterialState *st = static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data);
 		if (
 			// Don't count white
-			st->albedo[0] == 1.0f &&
-			st->albedo[1] == 1.0f &&
-			st->albedo[2] == 1.0f &&
-			st->albedo[3] == 1.0f
+			ar == 1.0f &&
+			ag == 1.0f &&
+			ab == 1.0f &&
+			aa == 1.0f
 		) {
 			return;
 		}
 
-		// Multiply per-vertex colors by the material albedo into the reusable scratch buffer.
+		// Multiply per-vertex colors by the material albedo and distance fade into the reusable scratch buffer.
 		// When GL_COLOR_ARRAY is enabled, the bound color array overrides glColor4f, so without CPU
 		// modulation the material's albedo (including alpha) would be ignored.
 		const uint32_t c_count = static_cast<uint32_t>(p_surface->color_cache.size());
@@ -1196,10 +1203,6 @@ private:
 
 		const Color *src = p_surface->color_cache.ptr();
 		uint8_t *dst = scene_state.immediate_modulated_colors.ptr();
-		const float ar = st->albedo[0];
-		const float ag = st->albedo[1];
-		const float ab = st->albedo[2];
-		const float aa = st->albedo[3];
 
 		for (uint32_t i = 0; i < c_count; i++) {
 			const uint32_t ofs = i * 4U;
@@ -1300,6 +1303,20 @@ private:
 	};
 
 	MultiMeshInstanceData _get_multimesh_data(const GeometryInstanceSurface *p_surface);
+
+	_FORCE_INLINE_ float _evaluate_distance_fade(const GeometryInstanceSurface *p_surf, const RenderDataGLES1 *p_render_data, const Vector3 &p_center, float p_depth) const {
+		if (!p_surf->material || !p_surf->material->use_distance_fade) {
+			return 1.0f;
+		}
+		const float dist = p_render_data->cam_orthogonal ? Math::abs(p_depth) : p_render_data->cam_transform.origin.distance_to(p_center);
+		const float min_d = p_surf->material->distance_fade_min;
+		const float max_d = p_surf->material->distance_fade_max;
+		const float denom = max_d - min_d;
+		if (Math::abs(denom) > 0.0001f) {
+			return CLAMP((dist - min_d) / denom, 0.0f, 1.0f);
+		}
+		return (dist >= max_d) ? 1.0f : 0.0f;
+	}
 
 	_FORCE_INLINE_ void _sky_fetch_colour(const RID &sky_material, const StringName &p_name, Color &r_prop) {
 		GLES1::MaterialStorage *material_storage = GLES1::MaterialStorage::get_singleton();
@@ -1974,6 +1991,7 @@ private:
 		AABB active_chunk_light_bounds[MAX_CHUNK_LIGHTS];
 		LocalVector<uint8_t> immediate_modulated_colors;
 		bool immediate_surface_has_colors = false;
+		float immediate_distance_fade_alpha = 1.0f;
 
 		GLuint current_shadow_texture = 0;
 		float current_shadow_matrix[16] = {};
