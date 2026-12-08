@@ -41,6 +41,7 @@ CubemapFilter *CubemapFilter::singleton = nullptr;
 
 CubemapFilter::CubemapFilter() {
 	singleton = this;
+	ggx_samples = MAX(16U, 4U * uint32_t(GLOBAL_GET("rendering/reflections/sky_reflections/ggx_samples")));
 }
 
 CubemapFilter::~CubemapFilter() {
@@ -131,12 +132,25 @@ static Color sample_cubemap(const LocalVector<uint8_t> *faces, int base_size, Ve
 }
 
 void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_mipmap_count, int p_layer) {
-	if (!GLES1_CONFIG->support_fbo) {
+	if (!GLES1_CONFIG->support_fbo || !GLES1_CONFIG->support_cubemap) {
 		return;
 	}
 	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();
 
+	GLint prev_fbo = 0;
+	GLint prev_active_tex = GL_TEXTURE0;
+	if (GLES1_CONFIG->support_state_queries) {
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &prev_fbo);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+		}
+	}
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
+
 	texture_storage->bind_framebuffer(p_dest_framebuffer);
+	GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: bind framebuffer");
 
 	if (p_layer == 0) {
 		// Fast path: Just copy the base level by reading pixels and re-uploading via FBO bounds
@@ -157,11 +171,15 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		}
 
 		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-		texture_storage->bind_framebuffer_system();
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glActiveTexture(prev_active_tex);
+		}
+		texture_storage->bind_framebuffer(prev_fbo);
+		GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: restore state base layer");
 		return;
 	}
 
-	int size = p_source_size >> p_layer;
+	int size = MAX(1, p_source_size >> p_layer);
 
 	// Read base layer for CPU sampling
 	LocalVector<uint8_t> base_cubemap[6];
@@ -237,7 +255,10 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 	}
 
 	glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-	texture_storage->bind_framebuffer_system();
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(prev_active_tex);
+	}
+	texture_storage->bind_framebuffer(prev_fbo);
 	GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: CPU Fallback completed");
 }
 

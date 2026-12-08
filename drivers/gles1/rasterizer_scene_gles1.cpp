@@ -514,10 +514,7 @@ RenderGeometryInstance *RasterizerSceneGLES1::geometry_instance_create(RID p_bas
 }
 
 uint32_t RasterizerSceneGLES1::geometry_instance_get_pair_mask() {
-	// TODO(GLES1): After we get reflection probes working (or if they
-	// are feasable in GLES1), include the reflection probe bit.
-	// ((1 << RS::INSTANCE_LIGHT) | (1 << RS::INSTANCE_REFLECTION_PROBE))
-	return ((1 << RS::INSTANCE_LIGHT));
+	return ((1 << RS::INSTANCE_LIGHT) | (1 << RS::INSTANCE_REFLECTION_PROBE));
 }
 
 void RasterizerSceneGLES1::GeometryInstanceGLES1::pair_light_instances(const RID *p_light_instances, uint32_t p_light_instance_count) {
@@ -6447,7 +6444,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	Color clear_color = texture_storage->get_default_clear_color();
-	if (rb.is_valid()) {
+	if (!is_reflection_probe && rb.is_valid() && rb->render_target.is_valid()) {
 		clear_color = texture_storage->render_target_get_clear_request_color(rb->render_target);
 	}
 	Size2i screen_size(1, 1);
@@ -6613,7 +6610,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	_setup_lights(&render_data, can_render_shadows, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.directional_shadow_count);
-	_setup_environment(&render_data, false, screen_size, flip_y, clear_color, false);
+	_setup_environment(&render_data, is_reflection_probe, screen_size, flip_y, clear_color, false);
 
 	_fill_render_list<RENDER_LIST_OPAQUE, PASS_MODE_COLOR>(&render_data);
 	if (!bdata.settings_use_batching) {
@@ -6625,11 +6622,25 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	scene_state.reset_gl_state();
 
-	if (rb.is_valid()) {
-		GLES1::TextureStorage::get_singleton()->bind_framebuffer(rb->get_render_fbo());
+	GLuint fbo = 0;
+	if (is_reflection_probe) {
+		if (!GLES1_CONFIG->support_fbo || !GLES1_CONFIG->support_cubemap) {
+			return;
+		}
+		fbo = GLES1::LightStorage::get_singleton()->reflection_probe_instance_get_framebuffer(render_data.reflection_probe, render_data.reflection_probe_pass);
+		if (fbo == 0) {
+			return;
+		}
+		texture_storage->bind_framebuffer(fbo);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_scene: bind reflection probe fbo");
+	} else if (rb.is_valid()) {
 		rb->set_apply_color_adjustments_in_post(apply_color_adjustments_in_post);
-		glViewport(0, 0, screen_size.width, screen_size.height);
+		fbo = rb->get_render_fbo();
+		texture_storage->bind_framebuffer(fbo);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_scene: bind render fbo");
 	}
+	glViewport(0, 0, screen_size.width, screen_size.height);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_scene: glViewport");
 
 	scene_state.enable_gl_depth_draw(true);
 
@@ -6645,8 +6656,8 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_scene: glClear");
 	}
 
-	if (rb.is_valid()) {
-		GLES1::TextureStorage::get_singleton()->render_target_disable_clear_request(rb->render_target);
+	if (!is_reflection_probe && rb.is_valid() && rb->render_target.is_valid()) {
+		texture_storage->render_target_disable_clear_request(rb->render_target);
 	}
 
 	scene_state.enable_gl_depth_test(true);
@@ -6692,7 +6703,16 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		scene_state.enable_gl_depth_test(true);
 		scene_state.enable_gl_blend(false);
 		scene_state.set_gl_cull_mode(RS::CULL_MODE_BACK);
-		_draw_sky(render_data.environment, render_data.cam_projection, render_data.cam_transform, sky_energy_multiplier, 1.0, false, flip_y, false);
+
+		Projection sky_projection = render_data.cam_projection;
+		if (is_reflection_probe) {
+			// Apply Y-flip projection
+			Projection correction;
+			correction.columns[1][1] = -1.0;
+			sky_projection = correction * render_data.cam_projection;
+		}
+
+		_draw_sky(render_data.environment, sky_projection, render_data.cam_transform, sky_energy_multiplier, 1.0, false, flip_y, false);
 	}
 
 	// ==================================
@@ -6731,13 +6751,20 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 
 	scene_state.is_additive_pass = false;
 #ifdef TOOLS_ENABLED
-	_draw_editor_lines(&render_data, flip_y);
-	_draw_editor_grid(&render_data, flip_y);
-	_draw_editor_gizmos(&render_data, flip_y);
+	// Don't render when reflection probe is active
+	// so editor overlays are not rendered into reflection
+	// probe cubemaps
+	if (!is_reflection_probe) {
+		_draw_editor_lines(&render_data, flip_y);
+		_draw_editor_grid(&render_data, flip_y);
+		_draw_editor_gizmos(&render_data, flip_y);
+	}
 #endif
 
 	// Rescue the 3D scene from the internal buffer if it was used.
-	_render_post_processing(&render_data);
+	if (!is_reflection_probe) {
+		_render_post_processing(&render_data);
+	}
 
 	// Clean up GL state
 	scene_state.reset_gl_state();

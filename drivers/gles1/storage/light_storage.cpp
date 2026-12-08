@@ -687,10 +687,12 @@ void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_s
 	if (ra->depth != 0) {
 		//clear and invalidate everything
 		for (int i = 0; i < ra->reflections.size(); i++) {
-			for (int j = 0; j < 7; j++) {
-				if (ra->reflections[i].fbos[j] != 0) {
-					glDeleteFramebuffersOES(1, &ra->reflections[i].fbos[j]);
-					ra->reflections.write[i].fbos[j] = 0;
+			if (GLES1_CONFIG->support_fbo) {
+				for (int j = 0; j < 7; j++) {
+					if (ra->reflections[i].fbos[j] != 0) {
+						glDeleteFramebuffersOES(1, &ra->reflections[i].fbos[j]);
+						ra->reflections.write[i].fbos[j] = 0;
+					}
 				}
 			}
 
@@ -709,8 +711,9 @@ void LightStorage::reflection_atlas_set_size(RID p_ref_atlas, int p_reflection_s
 
 		ra->reflections.clear();
 
-		GLES1::Utilities::get_singleton()->texture_free_data(ra->depth);
+		GLES1::Utilities::get_singleton()->render_buffer_free_data(ra->depth);
 		ra->depth = 0;
+		GL_CHECK_ERROR("GLES1::LightStorage::reflection_atlas_set_size: cleanup");
 	}
 
 	if (ra->render_buffers.is_valid()) {
@@ -802,7 +805,7 @@ bool LightStorage::reflection_probe_instance_has_reflection(RID p_instance) {
 }
 
 bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_reflection_atlas) {
-	if (!GLES1_CONFIG->support_fbo) {
+	if (!GLES1_CONFIG->support_fbo || !GLES1_CONFIG->support_cubemap) {
 		return false;
 	}
 
@@ -821,21 +824,27 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	}
 
 	if (atlas->depth == 0) {
-		atlas->mipmap_count = Image::get_image_required_mipmaps(atlas->size, atlas->size, Image::FORMAT_RGBA8) - 1;
-		atlas->mipmap_count = MIN(atlas->mipmap_count, 8); // No more than 8 please..
+		int full_mipmap_count = Image::get_image_required_mipmaps(atlas->size, atlas->size, Image::FORMAT_RGBA8);
+		atlas->mipmap_count = MIN(full_mipmap_count - 1, 8); // No more than 8 please..
 
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glActiveTexture(GL_TEXTURE0);
 		}
 
+		GLint prev_rbo = 0;
+		if (GLES1_CONFIG->support_state_queries) {
+			glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_rbo);
+		}
 		{
 			glGenRenderbuffersOES(1, &atlas->depth);
 			glBindRenderbufferOES(GL_RENDERBUFFER_OES, atlas->depth);
 
-			GLenum depth_format = GLES1_CONFIG->support_depth24 ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT16;
+			GLenum depth_format = GLES1_CONFIG->support_depth24 ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT16_OES;
+			uint32_t depth_bytes = GLES1_CONFIG->support_depth24 ? 3 : 2;
 			glRenderbufferStorageOES(GL_RENDERBUFFER_OES, depth_format, atlas->size, atlas->size);
+			GL_CHECK_ERROR("GLES1::LightStorage::reflection_probe_instance_begin_render: glRenderbufferStorageOES");
 
-			GLES1::Utilities::get_singleton()->render_buffer_allocated_data(atlas->depth, atlas->size * atlas->size * 3, "Reflection probe atlas (depth)");
+			GLES1::Utilities::get_singleton()->render_buffer_allocated_data(atlas->depth, atlas->size * atlas->size * depth_bytes, "Reflection probe atlas (depth)");
 		}
 
 		atlas->reflections.resize(atlas->count);
@@ -848,14 +857,17 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 			int mipmap_size = atlas->size;
 			uint32_t data_size = 0;
-			for (int m = 0; m < atlas->mipmap_count; m++) {
-				atlas->mipmap_size[m] = mipmap_size;
+			for (int m = 0; m < full_mipmap_count; m++) {
+				if (m < atlas->mipmap_count) {
+					atlas->mipmap_size[m] = mipmap_size;
+				}
 				for (int s = 0; s < 6; s++) {
 					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, m, GL_RGBA, mipmap_size, mipmap_size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 				}
 				data_size += mipmap_size * mipmap_size * 6 * 4;
 				mipmap_size = MAX(mipmap_size >> 1, 1);
 			}
+			GL_CHECK_ERROR("GLES1::LightStorage::reflection_probe_instance_begin_render: color cubemap glTexImage2D");
 
 			GLES1::Router::tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 			GLES1::Router::tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -870,12 +882,13 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 			atlas->reflections.write[i].radiance = radiance;
 
 			mipmap_size = atlas->size;
-			for (int m = 0; m < atlas->mipmap_count; m++) {
+			for (int m = 0; m < full_mipmap_count; m++) {
 				for (int s = 0; s < 6; s++) {
 					glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + s, m, GL_RGBA, mipmap_size, mipmap_size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 				}
 				mipmap_size = MAX(mipmap_size >> 1, 1);
 			}
+			GL_CHECK_ERROR("GLES1::LightStorage::reflection_probe_instance_begin_render: radiance cubemap glTexImage2D");
 
 			GLES1::Router::tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 			GLES1::Router::tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
@@ -911,7 +924,8 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 
 		texture_storage->bind_framebuffer_system();
 		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-		glBindRenderbufferOES(GL_RENDERBUFFER_OES, 0);
+		glBindRenderbufferOES(GL_RENDERBUFFER_OES, prev_rbo);
+		GL_CHECK_ERROR("GLES1::LightStorage::reflection_probe_instance_begin_render: restore bindings");
 	}
 
 	if (rpi->atlas_index == -1) {

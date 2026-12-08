@@ -113,9 +113,19 @@ static Vector2 hammersley(uint32_t i, uint32_t N) {
 }
 
 void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubemap, GLuint p_dest_framebuffer, int p_source_size, int p_mipmap_count, int p_layer) {
+	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
+
+	GLint prev_fbo = 0;
+	GLint prev_viewport[4] = {};
+	GLint prev_active_tex = GL_TEXTURE0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
+	glGetIntegerv(GL_VIEWPORT, prev_viewport);
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_CUBE_MAP, p_source_cubemap);
-	glBindFramebuffer(GL_FRAMEBUFFER, p_dest_framebuffer);
+	texture_storage->bind_framebuffer(p_dest_framebuffer);
+	GL_CHECK_ERROR("GLES2::CubemapFilter::filter_radiance: bind framebuffer and source cubemap");
 
 	CubemapFilterShaderGLES2::ShaderVariant mode = CubemapFilterShaderGLES2::MODE_DEFAULT;
 
@@ -126,7 +136,7 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		mode = CubemapFilterShaderGLES2::MODE_COPY;
 	}
 
-	int size = p_source_size >> p_layer;
+	int size = MAX(1, p_source_size >> p_layer);
 	glViewport(0, 0, size, size);
 
 	// Bind standard VBO array buffer instead of relying on VAOs natively for GLES2
@@ -138,6 +148,10 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 	if (!success) {
 		glDisableVertexAttribArray(RS::ARRAY_VERTEX);
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+		glActiveTexture(prev_active_tex);
+		glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+		texture_storage->bind_framebuffer(prev_fbo);
 		return;
 	}
 
@@ -187,25 +201,57 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES2::SAMPLE_COUNT, (int32_t)index, cubemap_filter.shader_version, mode);
 	}
 
+	GLuint scratch_tex = 0;
+	if (p_layer > 0) {
+		// GLES 2.0 core only allows level 0 attachments to FBOs.
+		// Render into a level-0 2D scratch texture and copy into the target cubemap mip.
+		glGenTextures(1, &scratch_tex);
+		glBindTexture(GL_TEXTURE_2D, scratch_tex);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, scratch_tex, 0);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		GL_CHECK_ERROR("GLES2::CubemapFilter::filter_radiance: scratch texture attach");
+	}
+
 	for (int i = 0; i < 6; i++) {
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_dest_cubemap, p_layer);
-#ifdef DEBUG_ENABLED
+		if (p_layer == 0) {
+			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_dest_cubemap, 0);
+		}
 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE) {
-			WARN_PRINT("Could not bind sky radiance face: " + itos(i) + ", status: " + GLES2::TextureStorage::get_singleton()->get_framebuffer_error(status));
+			WARN_PRINT("Could not bind sky radiance face: " + itos(i) + ", status: " + texture_storage->get_framebuffer_error(status));
+			continue;
 		}
-#endif
 		cubemap_filter.shader.version_set_uniform(CubemapFilterShaderGLES2::FACE_ID, i, cubemap_filter.shader_version, mode);
 
 		glDrawArrays(GL_TRIANGLES, 0, 3);
 		GL_CHECK_ERROR("GLES2::CubemapFilter::filter_radiance: glDrawArrays");
+
+		if (p_layer > 0) {
+			glBindTexture(GL_TEXTURE_CUBE_MAP, p_dest_cubemap);
+			glCopyTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_layer, 0, 0, 0, 0, size, size);
+			GL_CHECK_ERROR("GLES2::CubemapFilter::filter_radiance: glCopyTexSubImage2D");
+			glBindTexture(GL_TEXTURE_CUBE_MAP, p_source_cubemap);
+		}
+	}
+
+	if (scratch_tex != 0) {
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+		glDeleteTextures(1, &scratch_tex);
 	}
 
 	glDisableVertexAttribArray(RS::ARRAY_VERTEX);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
-
-	glBindFramebuffer(GL_FRAMEBUFFER, GLES2::TextureStorage::system_fbo);
-	GL_CHECK_ERROR("GLES2::CubemapFilter::filter_radiance: glBindFramebuffer system_fbo");
+	glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+	glUseProgram(0);
+	glActiveTexture(prev_active_tex);
+	glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+	texture_storage->bind_framebuffer(prev_fbo);
+	GL_CHECK_ERROR("GLES2::CubemapFilter::filter_radiance: restore state");
 }
 
 #endif // GLES2_ENABLED
