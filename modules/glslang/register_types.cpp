@@ -31,7 +31,9 @@
 #include "register_types.h"
 
 #include "core/config/engine.h"
+#include "shader_compile.h"
 #include "servers/rendering/rendering_device.h"
+#include "servers/rendering/rendering_device_binds.h"
 
 #include <glslang/Public/ResourceLimits.h>
 #include <glslang/Public/ShaderLang.h>
@@ -193,6 +195,7 @@ void initialize_glslang_module(ModuleInitializationLevel p_level) {
 		return;
 	}
 
+	RDShaderFile::set_compile_glslang_shader_func(compile_glslang_shader);
 	// Initialize in case it's not initialized. This is done once per thread
 	// and it's safe to call multiple times.
 	glslang::InitializeProcess();

@@ -350,6 +350,16 @@ class RDShaderFile : public Resource {
 	String base_error;
 
 public:
+	typedef Vector<uint8_t> (*CompileGlslangShaderFunc)(RenderingDeviceCommons::ShaderStage, const String &, RenderingDeviceCommons::ShaderLanguageVersion, RenderingDeviceCommons::ShaderSpirvVersion, String *);
+
+private:
+	inline static CompileGlslangShaderFunc compile_glslang_shader_func = nullptr;
+
+public:
+	static void set_compile_glslang_shader_func(CompileGlslangShaderFunc p_func) {
+		compile_glslang_shader_func = p_func;
+	}
+
 	void set_bytecode(const Ref<RDShaderSPIRV> &p_bytecode, const StringName &p_version = StringName()) {
 		ERR_FAIL_COND(p_bytecode.is_null());
 		versions[p_version] = p_bytecode;

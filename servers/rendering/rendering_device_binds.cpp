@@ -198,7 +198,8 @@ Error RDShaderFile::parse_versions_from_text(const String &p_text, const String 
 				}
 				code = code.replace("VERSION_DEFINES", E.value);
 				String error;
-				Vector<uint8_t> spirv = compile_glslang_shader(RD::ShaderStage(i), code, RD::SHADER_LANGUAGE_VULKAN_VERSION_1_1, RD::SHADER_SPIRV_VERSION_1_5, &error);
+				ERR_FAIL_NULL_V_MSG(compile_glslang_shader_func, ERR_UNAVAILABLE, "GLSLang shader compiler is not registered.");
+				Vector<uint8_t> spirv = compile_glslang_shader_func(RD::ShaderStage(i), code, RD::SHADER_LANGUAGE_VULKAN_VERSION_1_1, RD::SHADER_SPIRV_VERSION_1_5, &error);
 				bytecode->set_stage_bytecode(RD::ShaderStage(i), spirv);
 				if (!error.is_empty()) {
 					error += String() + "\n\nStage '" + stage_str[i] + "' source code: \n\n";
