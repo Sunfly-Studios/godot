@@ -54,7 +54,12 @@ if env["opengl3"] or env["opengl2"] or env["opengl1"]:
     if env["opengl1"]:
         SConscript("gles1/SCsub")
 
-SConscript("rasterizer_common/SCsub")
+# TODO: These are the drivers that use the systems inside
+# this folder. GLES3 doesn't, which is why it is here.
+# There's probably a more graceful way to handle this
+# but this works for now.
+if env["opengl2"] or env["opengl1"]:
+    SConscript("rasterizer_common/SCsub")
 
 if env["metal"]:
     if "metal" not in supported:
