@@ -3,4 +3,7 @@ from misc.utility.scons_hints import *
 
 Import("env")
 
+SConscript("2d/SCsub")
+SConscript("3d/SCsub")
+
 env.add_source_files(env.drivers_sources, "*.cpp")

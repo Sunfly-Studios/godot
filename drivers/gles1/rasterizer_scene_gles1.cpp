@@ -7056,7 +7056,7 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 	}
 
 	// Minimise merged chunk AABBs first,
-	_gl_cluster_positional_lights(positional_active_lights);
+	_cluster_positional_lights(positional_active_lights);
 
 	// then render,
 	_render_active_light_chunks<p_pass_mode>(directional_active_lights, chunk_capacity, p_params, p_render_data, p_element_count, p_alpha_pass);

@@ -33,7 +33,7 @@
 
 #include "core/os/os.h"
 #include "core/templates/local_vector.h"
-#include "rasterizer_batcher_enum.h"
+#include "drivers/rasterizer_common/batch/rasterizer_batcher_enum.h"
 #include "rasterizer_canvas_batcher_watermark.h"
 #include "drivers/rasterizer_common/rasterizer_array.h"
 #include "drivers/rasterizer_common/rasterizer_asserts.h"

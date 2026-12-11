@@ -1,5 +1,5 @@
 /**************************************************************************/
-/*  batcher_enum.h                                                        */
+/*  rasterizer_batcher_enum.h                                             */
 /**************************************************************************/
 /*                         This file is part of:                          */
 /*                             GODOT ENGINE                               */
@@ -28,8 +28,8 @@
 /* SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.                 */
 /**************************************************************************/
 
-#ifndef RASTERIZER_BATCHER_ENUMS_H
-#define RASTERIZER_BATCHER_ENUMS_H
+#ifndef RASTERIZER_BATCHER_ENUM_H
+#define RASTERIZER_BATCHER_ENUM_H
 
 class BatcherEnums {
 public:
@@ -112,4 +112,4 @@ public:
 	};
 };
 
-#endif // RASTERIZER_BATCHER_ENUMS_H
+#endif // RASTERIZER_BATCHER_ENUM_H

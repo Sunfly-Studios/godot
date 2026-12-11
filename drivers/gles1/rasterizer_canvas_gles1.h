@@ -39,7 +39,7 @@
 #include "storage/material_storage.h"
 #include "storage/texture_storage.h"
 #include "storage/mesh_storage.h"
-#include "drivers/rasterizer_common/batch/rasterizer_canvas_batcher_common.h"
+#include "drivers/rasterizer_common/batch/2d/rasterizer_canvas_batcher_common.h"
 #include "drivers/gles_common/common_math.h"
 #include "drivers/gles_common/common_functions.h"
 

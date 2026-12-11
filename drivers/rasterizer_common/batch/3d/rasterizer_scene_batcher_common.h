@@ -126,7 +126,9 @@
 #include "core/templates/generational_handle.h"
 #include "core/templates/local_vector.h"
 #include "core/templates/sparse_set.h"
-#include "rasterizer_batcher_enum.h"
+#include "drivers/rasterizer_common/batch/rasterizer_batcher_enum.h"
+#include "rasterizer_scene_batcher_math.h"
+#include "rasterizer_scene_batcher_types.h"
 #include "drivers/rasterizer_common/rasterizer_array.h"
 #include "drivers/rasterizer_common/rasterizer_asserts.h"
 #include "core/config/project_settings.h"
@@ -137,387 +139,59 @@
 template <typename T_API>
 class RasterizerSceneBatcherCommon {
 public:
-	// 3D and 2D POD Vector
-	struct BatchVector3 {
-		float x, y, z;
-		void set(float xx, float yy, float zz) {
-			x = xx;
-			y = yy;
-			z = zz;
-		}
-		void set(const Vector3 &p_o) {
-			x = p_o.x;
-			y = p_o.y;
-			z = p_o.z;
-		}
-		void to(Vector3 &r_o) const {
-			r_o.x = x;
-			r_o.y = y;
-			r_o.z = z;
-		}
-	};
+	// Kept the constants here so that nothing else breaks
 
-	struct BatchVector4 {
-		float x, y, z, w;
-		void set(float xx, float yy, float zz, float ww) {
-			x = xx;
-			y = yy;
-			z = zz;
-			w = ww;
-		}
-	};
+	// Batcher data types
+	using BatchVector3 = SceneBatcher3D::BatchVector3;
+	using BatchVector4 = SceneBatcher3D::BatchVector4;
+	using BatchVector2 = SceneBatcher3D::BatchVector2;
+	using BatchColor = SceneBatcher3D::BatchColor;
+	using BatchNormal = SceneBatcher3D::BatchNormal;
+	using BatchTangent = SceneBatcher3D::BatchTangent;
 
-	struct BatchVector2 {
-		float x, y;
-		void set(float xx, float yy) {
-			x = xx;
-			y = yy;
-		}
-		void set(const Vector2 &p_o) {
-			x = p_o.x;
-			y = p_o.y;
-		}
-	};
+	// Constants
+	static constexpr uint64_t MASK_ID = SceneBatcher3D::MASK_ID;
+	static constexpr uint64_t FNV1A_64_OFFSET_BASIS = SceneBatcher3D::FNV1A_64_OFFSET_BASIS;
+	static constexpr uint32_t FNV1A_32_OFFSET_BASIS = SceneBatcher3D::FNV1A_32_OFFSET_BASIS;
+	static constexpr uint64_t FNV1A_64_PRIME = SceneBatcher3D::FNV1A_64_PRIME;
+	static constexpr uint32_t FNV1A_32_PRIME = SceneBatcher3D::FNV1A_32_PRIME;
+	static constexpr uint32_t MAX_VERTICES_32 = SceneBatcher3D::MAX_VERTICES_32;
+	static constexpr uint64_t MAX_VERTICES_64 = SceneBatcher3D::MAX_VERTICES_64;
+	static constexpr float BRI_SPATIAL_CELL_SIZE = SceneBatcher3D::BRI_SPATIAL_CELL_SIZE;
+	static constexpr float BRI_SPATIAL_CELL_INV_SIZE = SceneBatcher3D::BRI_SPATIAL_CELL_INV_SIZE;
+	static constexpr uint32_t MAX_BRI_GROUP_VERTS = SceneBatcher3D::MAX_BRI_GROUP_VERTS;
+	static constexpr uint32_t MAX_BRI_GROUP_ITEMS = SceneBatcher3D::MAX_BRI_GROUP_ITEMS;
 
-	// 32-bit color
-	struct BatchColor {
-		uint8_t r, g, b, a;
+	// Transforms
+	using TransformMode3D = SceneBatcher3D::TransformMode3D;
+	static constexpr TransformMode3D TM_3D_NONE = SceneBatcher3D::TM_3D_NONE;
+	static constexpr TransformMode3D TM_3D_TRANSLATE = SceneBatcher3D::TM_3D_TRANSLATE;
+	static constexpr TransformMode3D TM_3D_ORTHOGONAL = SceneBatcher3D::TM_3D_ORTHOGONAL;
+	static constexpr TransformMode3D TM_3D_UNIFORM_SCALE = SceneBatcher3D::TM_3D_UNIFORM_SCALE;
+	static constexpr TransformMode3D TM_3D_ALL = SceneBatcher3D::TM_3D_ALL;
 
-		void set_white() {
-			r = 255;
-			g = 255;
-			b = 255;
-			a = 255;
-		}
-		void set(const Color &p_c) {
-			r = (uint8_t)CLAMP(p_c.r * 255.0f, 0.0f, 255.0f);
-			g = (uint8_t)CLAMP(p_c.g * 255.0f, 0.0f, 255.0f);
-			b = (uint8_t)CLAMP(p_c.b * 255.0f, 0.0f, 255.0f);
-			a = (uint8_t)CLAMP(p_c.a * 255.0f, 0.0f, 255.0f);
-		}
-		void set(float rr, float gg, float bb, float aa) {
-			r = (uint8_t)CLAMP(rr * 255.0f, 0.0f, 255.0f);
-			g = (uint8_t)CLAMP(gg * 255.0f, 0.0f, 255.0f);
-			b = (uint8_t)CLAMP(bb * 255.0f, 0.0f, 255.0f);
-			a = (uint8_t)CLAMP(aa * 255.0f, 0.0f, 255.0f);
-		}
-		bool operator==(const BatchColor &p_c) const {
-			return (r == p_c.r) && (g == p_c.g) && (b == p_c.b) && (a == p_c.a);
-		}
-		bool operator!=(const BatchColor &p_c) const { return !(*this == p_c); }
-		bool equals(const Color &p_c) const {
-			return (r == (uint8_t)CLAMP(p_c.r * 255.0f, 0.0f, 255.0f)) &&
-					(g == (uint8_t)CLAMP(p_c.g * 255.0f, 0.0f, 255.0f)) &&
-					(b == (uint8_t)CLAMP(p_c.b * 255.0f, 0.0f, 255.0f)) &&
-					(a == (uint8_t)CLAMP(p_c.a * 255.0f, 0.0f, 255.0f));
-		}
-		const uint8_t *get_data() const { return &r; }
+	// Batch tiers
+	using BatchVertex3DTier1 = SceneBatcher3D::BatchVertex3DTier1;
+	using BatchVertex3DTier2 = SceneBatcher3D::BatchVertex3DTier2;
+	using BatchVertex3DTier3 = SceneBatcher3D::BatchVertex3DTier3;
+	using BatchVertex3DTier4 = SceneBatcher3D::BatchVertex3DTier4;
+	using BatchVertex3DDepthMinimal = SceneBatcher3D::BatchVertex3DDepthMinimal;
+	using BatchVertex3DDepthAlphaMinimal = SceneBatcher3D::BatchVertex3DDepthAlphaMinimal;
+	using BatchVertex3D = SceneBatcher3D::BatchVertex3D;
+	using BatchVertex3DInstanced = SceneBatcher3D::BatchVertex3DInstanced;
+	using BatchVertex3DDepth = SceneBatcher3D::BatchVertex3DDepth;
+	using BatchVertex3DDepthAlpha = SceneBatcher3D::BatchVertex3DDepthAlpha;
 
-#if defined(TOOLS_ENABLED) && defined(DEBUG_ENABLED)
-		String to_string() const {
-			return "{" + itos(r) + " " + itos(g) + " " + itos(b) + " " + itos(a) + "}";
-		}
-#endif
-	};
-
-	// Quantised 32-bit signed normalized normal (GL_BYTE)
-	struct BatchNormal {
-		int8_t x, y, z, pad;
-
-		_FORCE_INLINE_ static int8_t _quantize_snorm8(float p_v) {
-			float c = CLAMP(p_v, -1.0f, 1.0f);
-			return static_cast<int8_t>(c >= 0.0f ? (c * 127.0f + 0.5f) : (c * 127.0f - 0.5f));
-		}
-
-		void set(float xx, float yy, float zz) {
-			x = _quantize_snorm8(xx);
-			y = _quantize_snorm8(yy);
-			z = _quantize_snorm8(zz);
-			pad = 0;
-		}
-		void set(const Vector3 &p_o) {
-			set(p_o.x, p_o.y, p_o.z);
-		}
-		void to(Vector3 &r_o) const {
-			r_o.x = static_cast<float>(x) * (1.0f / 127.0f);
-			r_o.y = static_cast<float>(y) * (1.0f / 127.0f);
-			r_o.z = static_cast<float>(z) * (1.0f / 127.0f);
-		}
-	};
-	static_assert(sizeof(BatchNormal) == 4, "BatchNormal must be 4 bytes.");
-
-	// Quantised 32-bit signed normalized tangent (GL_BYTE)
-	struct BatchTangent {
-		int8_t x, y, z, w;
-
-		void set(float xx, float yy, float zz, float ww) {
-			x = BatchNormal::_quantize_snorm8(xx);
-			y = BatchNormal::_quantize_snorm8(yy);
-			z = BatchNormal::_quantize_snorm8(zz);
-			w = BatchNormal::_quantize_snorm8(ww);
-		}
-	};
-	static_assert(sizeof(BatchTangent) == 4, "BatchTangent must be 4 bytes.");
-
-	// CONSTANTS
-
-	// ID magic number that masks out the bits 16-31 (source mesh/surface ID)
-	// so distinct meshes with identical materials can join.
-	static constexpr uint64_t MASK_ID = 0xFFFFFFFF0000FFFFULL;
-	
-	// FNV-1a hash magic numbers
-	static constexpr uint64_t FNV1A_64_OFFSET_BASIS = 14695981039346656037ULL;
-	static constexpr uint32_t FNV1A_32_OFFSET_BASIS = 2166136261U;
-	static constexpr uint64_t FNV1A_64_PRIME = 1099511628211ULL;
-	static constexpr uint32_t FNV1A_32_PRIME = 16777619U;
-
-	// Maximum number of vertices
-	static constexpr uint32_t MAX_VERTICES_32 = 65535U;
-	static constexpr uint64_t MAX_VERTICES_64 = 65535ULL;
-
-	// World-space 2D (XZ) grid size (in metres) used to bucket static BRI groups
-	// so frustum-boundary membership churn stays localised.
-	static constexpr float BRI_SPATIAL_CELL_SIZE = 64.0f;
-	static constexpr float BRI_SPATIAL_CELL_INV_SIZE = 1.0f / BRI_SPATIAL_CELL_SIZE;
-
-	// Per-group vertex and item caps for heterogeneous BRI batches to bound
-	// worst-case CPU repack and GPU upload cost on frustum-edge misses.
-	static constexpr uint32_t MAX_BRI_GROUP_VERTS = 8192U;
-	static constexpr uint32_t MAX_BRI_GROUP_ITEMS = 64U;
-
-	// ENUMS
-
-	// Used to determine whether we use hardware transform (none),
-	// software transform just a translate (no rotate or scale),
-	// or software transform all verts (full 3x3 basis + origin).
-	enum TransformMode3D : uint8_t {
-		TM_3D_NONE = 0,
-		TM_3D_TRANSLATE = 1,
-		TM_3D_ORTHOGONAL = 2,
-		TM_3D_UNIFORM_SCALE = 3,
-		TM_3D_ALL = 4,
-	};
-
-	// FVF
-
-	// Simplest 3D FVF (Tier 1 - 24 bytes):
-	// local or baked position, quantized normal, and primary UV.
-	// This is always written to initially during prefill, and can be promoted
-	// to larger tiered FVFs during flush if secondary attributes are required.
-	struct alignas(4) BatchVertex3DTier1 {
-		BatchVector3 pos;
-		BatchNormal normal;
-		BatchVector2 uv;
-	};
-	static_assert(sizeof(BatchVertex3DTier1) == 24, "BatchVertex3DTier1 must be 24 bytes.");
-
-	// Tier 2 (Colored - 36 bytes):
-	// incorporates baked vertex/albedo color and secondary UV2.
-	struct alignas(4) BatchVertex3DTier2 {
-		BatchVector3 pos;
-		BatchColor color;
-		BatchNormal normal;
-		BatchVector2 uv;
-		BatchVector2 uv2;
-	};
-	static_assert(sizeof(BatchVertex3DTier2) == 36, "BatchVertex3DTier2 must be 36 bytes.");
-
-	// Tier 3 (Tangent - 40 bytes):
-	// adds quantized tangent vectors for normal-mapped surfaces.
-	struct alignas(4) BatchVertex3DTier3 {
-		BatchVector3 pos;
-		BatchColor color;
-		BatchNormal normal;
-		BatchTangent tangent;
-		BatchVector2 uv;
-		BatchVector2 uv2;
-	};
-	static_assert(sizeof(BatchVertex3DTier3) == 40, "BatchVertex3DTier3 must be 40 bytes.");
-
-	// Tier 4 (Skinned/Palette/Instanced - 64 bytes)
-	// Incorporates blend weights and matrix palette indices for hardware palette skinning or instancing.
-	struct alignas(GODOT_MIN_STACK_ALIGN) BatchVertex3DTier4 {
-		BatchVector3 pos;
-		BatchColor color;
-		BatchNormal normal;
-		BatchTangent tangent;
-		uint8_t matrix_index[4];
-		uint32_t pad0;
-		BatchVector2 uv;
-		BatchVector2 uv2;
-		BatchVector4 weights;
-	};
-	static_assert(sizeof(BatchVertex3DTier4) == 64, "BatchVertex3DTier4 must be 64 bytes.");
-	static_assert(sizeof(BatchVertex3DTier4) % GODOT_MIN_STACK_ALIGN == 0, "BatchVertex3DTier4 alignment mismatch.");
-
-	// Minimal depth-only FVF (16 bytes)
-	struct alignas(GODOT_MIN_STACK_ALIGN) BatchVertex3DDepthMinimal {
-		BatchVector3 pos;
-		uint8_t matrix_index[4];
-	};
-	static_assert(sizeof(BatchVertex3DDepthMinimal) == 16, "BatchVertex3DDepthMinimal must be 16 bytes.");
-
-	// Minimal alpha-tested depth FVF (32 bytes)
-	// adds primary UV and weight for alpha scissor passes.
-	struct alignas(GODOT_MIN_STACK_ALIGN) BatchVertex3DDepthAlphaMinimal {
-		BatchVector3 pos;
-		uint8_t matrix_index[4];
-		BatchVector2 uv;
-		float weight;
-		BatchColor color;
-	};
-	static_assert(sizeof(BatchVertex3DDepthAlphaMinimal) == 32, "BatchVertex3DDepthAlphaMinimal must be 32 bytes.");
-
-	// Legacy aliases for driver compatibility
-	using BatchVertex3D = BatchVertex3DTier4;
-	using BatchVertex3DInstanced = BatchVertex3DTier4;
-	using BatchVertex3DDepth = BatchVertex3DDepthMinimal;
-	using BatchVertex3DDepthAlpha = BatchVertex3DDepthAlphaMinimal;
-
-	// Represents a single draw call of aggregated geometry after two-stage packing.
-	struct Batch3D {
-		uint32_t first_joined_index;
-		uint32_t first_item_ref;
-		uint32_t num_item_refs;
-		uint32_t first_vert;
-		uint32_t num_verts;
-		uint32_t first_index;
-		uint32_t num_indices;
-		uint32_t vbo_index;
-		uint32_t vbo_byte_offset;
-		uint32_t ibo_byte_offset;
-		// Maximum instances packed into the cached local-space MPI VBO template.
-		uint32_t mpi_palette_capacity;
-		BatcherEnums::FVF fvf;
-		uint32_t flags;
-		bool use_transient_vbo = false;
-		AABB bounding_aabb;
-	};
-
-	// Items in a list to be sorted prior to joining.
-	// Caches world-space AABB for 3D heuristic look-ahead reordering.
-	struct BSortItem3D {
-		// Have a function to keep as POD, rather than operator
-		void assign(const BSortItem3D &o) {
-			item = o.item;
-			aabb = o.aabb;
-			depth = o.depth;
-			state_hash = o.state_hash;
-			spatial_cell_id = o.spatial_cell_id;
-			mesh_id = o.mesh_id;
-			surface_index = o.surface_index;
-			priority = o.priority;
-			use_static_vbo_loop = o.use_static_vbo_loop;
-			use_mpi = o.use_mpi;
-			is_dynamic = o.is_dynamic;
-		}
-		void *item;
-		AABB aabb;
-		float depth;
-		uint64_t state_hash;
-		uint64_t spatial_cell_id;
-		uint32_t mesh_id;
-		uint32_t surface_index;
-		uint8_t priority;
-		bool use_static_vbo_loop;
-		bool use_mpi;
-		bool is_dynamic;
-	};
-
-	// Batch joined item may represent 1 or more surfaces sharing compatible render state.
-	// Separates logical grouping from physical VBO packing until the final flush.
-	struct BItemJoined3D {
-		uint32_t first_item_ref;
-		uint32_t num_item_refs;
-		AABB bounding_aabb;
-
-		// Bitmask defined in BatcherEnums::BatchFlags3D
-		uint32_t flags;
-		uint64_t state_hash;
-		uint64_t spatial_cell_id;
-		uint64_t batch_content_hash;
-		uint32_t mesh_id;
-		uint32_t surface_index;
-		uint32_t total_verts;
-		uint32_t total_indices;
-		uint32_t total_instances;
-		uint32_t total_color_changes;
-		uint8_t priority;
-		bool use_static_vbo_loop;
-		bool use_mpi;
-		bool is_dynamic;
-
-		// Single non-instanced items (or items that explicitly forbid CPU vertex baking)
-		// use the GPU modelview matrix directly rather than paying CPU software-transform overhead.
-		_FORCE_INLINE_ bool use_hardware_transform() const {
-			return (
-				use_static_vbo_loop ||
-				(num_item_refs == 1) ||
-				((flags & BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING) != 0 && !(flags & BatcherEnums::BTF_3D_USES_INSTANCING))
-			);
-		}
-	};
-
-	// Lightweight middleman holding pre-evaluated transform state and surface capacity
-	// so the downstream software transform knows exactly how much math to skip.
-	struct BItemRef3D {
-		void *surface;
-		Transform3D transform;
-		Basis normal_cofactor;
-		BatchColor modulate;
-		TransformMode3D transform_mode;
-		bool flip_winding;
-		uint32_t base_verts;
-		uint32_t base_indices;
-		uint32_t instance_offset;
-		uint32_t instance_count;
-	};
-
-	// Limits for the 3D batcher
-	struct BatchLimits {
-		uint32_t max_matrix_palette_vectors = 0;
-		uint32_t max_vertices_per_buffer = MAX_VERTICES_32;
-		uint32_t max_indices_per_buffer = 131072U;
-		uint32_t max_vbo_bytes = 2U * 1024U * 1024U;
-	};
-
-	// Struct for static cache batching
-	struct CachedBatchSlot3D {
-		uint64_t content_hash = 0;
-		uint32_t vbo_byte_offset = 0;
-		uint32_t ibo_byte_offset = 0;
-		uint32_t aligned_vbo_bytes = 0;
-		uint32_t aligned_ibo_bytes = 0;
-		uint32_t num_verts = 0;
-		uint32_t num_indices = 0;
-		BatcherEnums::FVF fvf = BatcherEnums::FVF_3D_TIER1_BASE;
-		uint32_t flags = 0;
-	};
-
-	// Compact locator for cache VBO slot lookup
-	struct CachedSlotLocation3D {
-		uint32_t pool_index = 0;
-		uint32_t slot_index = 0;
-	};
-
-	// Tracker for VBOs
-	struct VBOPool {
-		uint32_t gl_vertex_buffer = 0;
-		uint32_t gl_index_buffer = 0;
-		uint64_t last_used_frame = 0;
-		LocalVector<CachedBatchSlot3D> cached_slots;
-	};
-
-	// Precomputed world-space culling volume for omni (sphere) and spot (sphere + cone) positional lights.
-	struct PositionalLightCullData {
-		Vector3 position;
-		Vector3 direction; // Normalised forward emission axis (spot lights only).
-		float radius = 0.0f;
-		float radius_sq = 0.0f;
-		float cos_angle = -1.0f;
-		float sin_angle = 0.0f;
-		bool is_spot = false;
-	};
+	// Batch data
+	using Batch3D = SceneBatcher3D::Batch3D;
+	using BSortItem3D = SceneBatcher3D::BSortItem3D;
+	using BItemJoined3D = SceneBatcher3D::BItemJoined3D;
+	using BItemRef3D = SceneBatcher3D::BItemRef3D;
+	using BatchLimits = SceneBatcher3D::BatchLimits;
+	using CachedBatchSlot3D = SceneBatcher3D::CachedBatchSlot3D;
+	using CachedSlotLocation3D = SceneBatcher3D::CachedSlotLocation3D;
+	using VBOPool = SceneBatcher3D::VBOPool;
+	using PositionalLightCullData = SceneBatcher3D::PositionalLightCullData;
 
 	// Main batcher data
 	struct BatchData3D {
@@ -788,6 +462,7 @@ private:
 	const typename T_API::Scene *get_this() const;
 
 protected:
+	// Batch functions
 	void batch_constructor();
 	void batch_initialize();
 	void batch_scene_begin();
@@ -852,10 +527,12 @@ protected:
 		}
 	};
 
+	// Sort functions
 	void sort_items(bool p_transparent);
 	bool _sort_items_match_3d(const BSortItem3D &p_a, const BSortItem3D &p_b) const;
 	bool sort_items_from_3d(int p_start);
 
+	// Join, prefill and flush functions
 	template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
 	void join_sorted_items(bool p_transparent);
 
@@ -871,6 +548,7 @@ protected:
 	template <class T_SURFACE>
 	void flush_render_batches(typename T_API::MaterialData *p_material_data, RS::PrimitiveType p_primitive, Batch3D &p_batch, bool p_transparent, uint64_t p_content_hash = 0);
 
+	// Render or bypass functions
 	template <class T_SURFACE>
 	void render_bypassed_items(bool p_transparent);
 
@@ -883,93 +561,46 @@ protected:
 	template <class T_SURFACE>
 	void _demote_batch_to_static_or_bypass(Batch3D &p_batch, typename T_API::MaterialData *p_material_data, RS::PrimitiveType p_primitive, bool p_transparent);
 
-	// Evaluates the 3D transform once per instance to determine whether software vertex
-	// expansion can skip the 3x3 basis multiplication and normal cofactor generation.
+	// Software transforms
+	void _software_transform_vertex(BatchVector3 &r_v, const Transform3D &p_tr) const;
+	void _software_transform_normal(BatchNormal &r_n, const Transform3D &p_tr) const;
+	void _software_transform_normal_precomputed(BatchNormal &r_n, const Basis &p_cofactor) const;
+	void _calculate_draw_call_cost_or_flush(Batch3D &p_batch, bool p_was_cached_vbo = false) const;
+
+	// Others
+	uint32_t _get_effective_dynamic_vertex_limit() const;
+	bool _should_use_static_vbo_loop(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, uint32_t p_surf_flags) const;
+	bool _should_use_mpi(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, bool p_is_dynamic, uint32_t p_surf_flags) const;
+	uint32_t _compute_mpi_palette_capacity(uint32_t p_base_verts, uint32_t p_base_indices, bool p_is_strip) const;
+	
+	// Utilities
+
+	// Router through our centralised batcher namespace
 	_FORCE_INLINE_ static TransformMode3D _find_transform_mode_3d(const Transform3D &p_tr, float *r_inv_scale = nullptr) {
-		const Basis &b = p_tr.basis;
-		const bool is_identity_basis = (
-			b.rows[0][0] == 1.0f && b.rows[0][1] == 0.0f && b.rows[0][2] == 0.0f &&
-			b.rows[1][0] == 0.0f && b.rows[1][1] == 1.0f && b.rows[1][2] == 0.0f &&
-			b.rows[2][0] == 0.0f && b.rows[2][1] == 0.0f && b.rows[2][2] == 1.0f
-		);
-		if (is_identity_basis) {
-			if (r_inv_scale) {
-				*r_inv_scale = 1.0f;
-			}
-			if (p_tr.origin.x == 0.0f && p_tr.origin.y == 0.0f && p_tr.origin.z == 0.0f) {
-				return TM_3D_NONE;
-			}
-			return TM_3D_TRANSLATE;
-		}
-
-		const Vector3 c0 = b.get_column(0);
-		const Vector3 c1 = b.get_column(1);
-		const Vector3 c2 = b.get_column(2);
-
-		const float l0_sq = c0.length_squared();
-		const float l1_sq = c1.length_squared();
-		const float l2_sq = c2.length_squared();
-
-		if (
-			l0_sq > 1e-8f &&
-			Math::is_equal_approx(l0_sq, l1_sq) &&
-			Math::is_equal_approx(l0_sq, l2_sq)
-		) {
-			const float tol = l0_sq * 1e-4f;
-			if (
-				Math::abs(c0.dot(c1)) <= tol &&
-				Math::abs(c0.dot(c2)) <= tol &&
-				Math::abs(c1.dot(c2)) <= tol
-			) {
-				if (Math::is_equal_approx(l0_sq, 1.0f)) {
-					if (r_inv_scale) {
-						*r_inv_scale = 1.0f;
-					}
-					return TM_3D_ORTHOGONAL;
-				}
-				if (r_inv_scale) {
-					*r_inv_scale = 1.0f / Math::sqrt(l0_sq);
-				}
-				return TM_3D_UNIFORM_SCALE;
-			}
-		}
-
-		return TM_3D_ALL;
+		return SceneBatcher3D::_find_transform_mode_3d(p_tr, r_inv_scale);
 	}
-
 	_FORCE_INLINE_ static Basis _compute_normal_cofactor(const Basis &p_basis) {
-		Basis cofactor;
-		// Normals must be transformed by the inverse-transpose of the basis matrix
-		// to avoid distortion when the instance has non-uniform scaling.
-		cofactor.set_column(0, p_basis.get_column(1).cross(p_basis.get_column(2)));
-		cofactor.set_column(1, p_basis.get_column(2).cross(p_basis.get_column(0)));
-		cofactor.set_column(2, p_basis.get_column(0).cross(p_basis.get_column(1)));
-		return cofactor;
+		return SceneBatcher3D::_compute_normal_cofactor(p_basis);
 	}
 	_FORCE_INLINE_ static void _batch_apply_owner_winding_flip(uint8_t *RESTRICT r_flip_dst, int p_instances, bool p_use_hardware_transform, bool p_owner_flip_winding, RS::PrimitiveType p_primitive) {
-		if (r_flip_dst && p_use_hardware_transform && p_owner_flip_winding && p_primitive == RS::PRIMITIVE_TRIANGLES) {
-			for (int inst = 0; inst < p_instances; inst++) {
-				r_flip_dst[inst] ^= 1U;
-			}
-		}
+		SceneBatcher3D::_batch_apply_owner_winding_flip(r_flip_dst, p_instances, p_use_hardware_transform, p_owner_flip_winding, p_primitive);
+	}
+	_FORCE_INLINE_ static PositionalLightCullData _make_positional_light_cull_data(const Vector3 &p_position, const Vector3 &p_forward_dir, float p_inv_radius, float p_cos_angle, float p_sin_angle, bool p_is_spot) {
+		return SceneBatcher3D::_make_positional_light_cull_data(p_position, p_forward_dir, p_inv_radius, p_cos_angle, p_sin_angle, p_is_spot);
+	}
+	_FORCE_INLINE_ static bool _sphere_intersects_aabb(const Vector3 &p_center, float p_radius_sq, const AABB &p_aabb) {
+		return SceneBatcher3D::_sphere_intersects_aabb(p_center, p_radius_sq, p_aabb);
+	}
+	_FORCE_INLINE_ static bool _positional_light_intersects_aabb(const PositionalLightCullData &p_light, const AABB &p_aabb) {
+		return SceneBatcher3D::_positional_light_intersects_aabb(p_light, p_aabb);
 	}
 	_FORCE_INLINE_ static uint32_t _hash_transform_3d(const Transform3D &p_tr) {
-		const uint32_t *words = reinterpret_cast<const uint32_t *>(&p_tr);
-		uint32_t h = FNV1A_32_OFFSET_BASIS;
-		for (uint32_t i = 0; i < (sizeof(Transform3D) / sizeof(uint32_t)); i++) {
-			uint32_t w = words[i];
-			if (w == 0x80000000U) {
-				w = 0U; // Normalise -0.0f to +0.0f
-			}
-			h = (h ^ w) * FNV1A_32_PRIME;
-		}
-		return h == 0U ? 1U : h;
+		return SceneBatcher3D::_hash_transform_3d(p_tr);
 	}
 	_FORCE_INLINE_ static uint64_t _fnv1a_64_mix(uint64_t p_hash, uint64_t p_val) {
-		p_hash ^= p_val;
-		p_hash *= FNV1A_64_PRIME;
-		return p_hash;
+		return SceneBatcher3D::_fnv1a_64_mix(p_hash, p_val);
 	}
+
 	_FORCE_INLINE_ uint64_t _compute_spatial_cell_id(const AABB &p_aabb) const {
 		const Vector3 center = p_aabb.position + (p_aabb.size * 0.5f);
 		const int32_t cx = static_cast<int32_t>(Math::floor(center.x * bdata.settings_bri_spatial_cell_inv_size));
@@ -979,6 +610,7 @@ protected:
 		h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cz)));
 		return h;
 	}
+
 	// Evaluates whether appending a non-MultiMesh item to an active BRI group
 	// would exceed the bounded per-group vertex or item count cap.
 	_FORCE_INLINE_ bool _exceeds_bri_group_cap(const BItemJoined3D &p_joined, uint32_t p_incoming_verts, bool p_is_multimesh) const {
@@ -1022,6 +654,7 @@ protected:
 				break;
 		}
 	}
+
 	template <BatcherEnums::PassMode p_pass_mode>
 	_FORCE_INLINE_ uint32_t _get_appropiate_batch_vertex_tier(uint32_t p_surf_flags) {
 		uint32_t appropiate_batch_tier = sizeof(BatchVertex3DTier1);
@@ -1040,72 +673,6 @@ protected:
 		}
 		return appropiate_batch_tier;
 	}
-
-	// Builds a world-space PositionalLightCullData record from cached light fields.
-	_FORCE_INLINE_ static PositionalLightCullData _make_positional_light_cull_data(const Vector3 &p_position, const Vector3 &p_forward_dir, float p_inv_radius, float p_cos_angle, float p_sin_angle, bool p_is_spot) {
-		PositionalLightCullData data;
-		data.position = p_position;
-		data.direction = p_forward_dir;
-		data.radius = (p_inv_radius > 0.0f) ? (1.0f / p_inv_radius) : 0.0f;
-		data.radius_sq = data.radius * data.radius;
-		data.cos_angle = p_cos_angle;
-		data.sin_angle = p_sin_angle;
-		data.is_spot = p_is_spot;
-		return data;
-	}
-
-	// Exact sphere-vs-AABB intersection test using clamped closest-point squared distance.
-	_FORCE_INLINE_ static bool _sphere_intersects_aabb(const Vector3 &p_center, float p_radius_sq, const AABB &p_aabb) {
-		const Vector3 aabb_min = p_aabb.position;
-		const Vector3 aabb_max = p_aabb.position + p_aabb.size;
-		const Vector3 closest(
-				CLAMP(p_center.x, aabb_min.x, aabb_max.x),
-				CLAMP(p_center.y, aabb_min.y, aabb_max.y),
-				CLAMP(p_center.z, aabb_min.z, aabb_max.z));
-		return (closest - p_center).length_squared() <= p_radius_sq;
-	}
-
-	// Tests a world-space AABB against a positional light sphere, adding a cone-vs-bounding-sphere test for narrow spotlights (< 90 deg half-angle).
-	_FORCE_INLINE_ static bool _positional_light_intersects_aabb(const PositionalLightCullData &p_light, const AABB &p_aabb) {
-		if (p_light.radius <= 0.0f) {
-			return false;
-		}
-		if (!_sphere_intersects_aabb(p_light.position, p_light.radius_sq, p_aabb)) {
-			return false;
-		}
-		if (!p_light.is_spot || p_light.cos_angle <= 0.0f) {
-			return true;
-		}
-
-		const Vector3 half_extents = p_aabb.size * 0.5f;
-		const Vector3 sphere_center = p_aabb.position + half_extents;
-		const float sphere_radius = half_extents.length();
-		const Vector3 to_sphere = sphere_center - p_light.position;
-		const float dist_sq = to_sphere.length_squared();
-		if (dist_sq <= (sphere_radius * sphere_radius)) {
-			return true;
-		}
-
-		const float axis_proj = to_sphere.dot(p_light.direction);
-		if (axis_proj < -sphere_radius || axis_proj > (sphere_radius + p_light.radius)) {
-			return false;
-		}
-
-		const float radial_dist = Math::sqrt(MAX(0.0f, dist_sq - (axis_proj * axis_proj)));
-		const float cone_dist = (p_light.cos_angle * radial_dist) - (axis_proj * p_light.sin_angle);
-		return cone_dist <= sphere_radius;
-	}
-
-	uint32_t _get_effective_dynamic_vertex_limit() const;
-	bool _should_use_static_vbo_loop(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, uint32_t p_surf_flags) const;
-	bool _should_use_mpi(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, bool p_is_dynamic, uint32_t p_surf_flags) const;
-	uint32_t _compute_mpi_palette_capacity(uint32_t p_base_verts, uint32_t p_base_indices, bool p_is_strip) const;
-
-	// Software transforms
-	void _software_transform_vertex(BatchVector3 &r_v, const Transform3D &p_tr) const;
-	void _software_transform_normal(BatchNormal &r_n, const Transform3D &p_tr) const;
-	void _software_transform_normal_precomputed(BatchNormal &r_n, const Basis &p_cofactor) const;
-	void _calculate_draw_call_cost_or_flush(Batch3D &p_batch, bool p_was_cached_vbo = false) const;
 
 public:
 	Batch3D *_batch_request_new(bool p_blank = true) {
