@@ -72,6 +72,11 @@ internal enum class StorageScope {
 			fun isExternalStorageManager(): Boolean {
 				return Environment.isExternalStorageManager()
 			}
+
+			@TargetApi(Build.VERSION_CODES.KITKAT)
+			fun getDocumentsDirectory(): String {
+				return Environment.DIRECTORY_DOCUMENTS
+			}
 		}
 
 		private val internalAppDir: String? = context.filesDir.canonicalPath
@@ -79,7 +84,13 @@ internal enum class StorageScope {
 		private val externalAppDir: String? = context.getExternalFilesDir(null)?.canonicalPath
 		private val sharedDir : String? = Environment.getExternalStorageDirectory().canonicalPath
 		private val downloadsSharedDir: String? = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalPath
-		private val documentsSharedDir: String? = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS).canonicalPath
+		private val documentsSharedDir: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+			Environment.getExternalStoragePublicDirectory(
+				CompatibilityStorageMethodsShim.getDocumentsDirectory()
+			).canonicalPath
+		} else {
+			null
+		}
 
 		/**
 		 * Determine if the given path is accessible.

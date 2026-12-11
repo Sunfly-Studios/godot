@@ -116,6 +116,13 @@ public class GodotIO {
 		}
 	}
 
+	private static class CompatibilityStorageMethodsShim {
+		@TargetApi(Build.VERSION_CODES.KITKAT)
+		static String getDocumentsDirectory() {
+			return Environment.DIRECTORY_DOCUMENTS;
+		}
+	}
+
 	GodotIO(Activity p_activity) {
 		activity = p_activity;
 		String androidId = Settings.Secure.getString(activity.getContentResolver(),
@@ -351,7 +358,11 @@ public class GodotIO {
 			} break;
 
 			case SYSTEM_DIR_DOCUMENTS: {
-				what = Environment.DIRECTORY_DOCUMENTS;
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+					what = CompatibilityStorageMethodsShim.getDocumentsDirectory();
+				} else {
+					what = "Documents";
+				}
 			} break;
 
 			case SYSTEM_DIR_DOWNLOADS: {
