@@ -88,6 +88,37 @@ public class GodotInputHandler implements InputManager.InputDeviceListener, Sens
 		static boolean supportsSource(InputDevice device, int source) {
 			return device.supportsSource(source);
 		}
+
+		@TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR2)
+		static boolean isFromSource(MotionEvent event, int source) {
+			return event.isFromSource(source);
+		}
+
+		@TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR2)
+		static boolean isFromSource(InputDevice.MotionRange range, int source) {
+			return range.isFromSource(source);
+		}
+	}
+
+	private static boolean isEventFromSource(MotionEvent event, int source) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+			return CompatibilityInputMethodShim.isFromSource(event, source);
+		}
+		return (event.getSource() & source) == source;
+	}
+
+	private static boolean isRangeFromSource(InputDevice.MotionRange range, int source) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2) {
+			return CompatibilityInputMethodShim.isFromSource(range, source);
+		}
+		return (range.getSource() & source) == source;
+	}
+
+	private static boolean deviceSupportsSource(InputDevice device, int source) {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+			return CompatibilityInputMethodShim.supportsSource(device, source);
+		}
+		return (device.getSources() & source) == source;
 	}
 
 	private static final int ROTARY_INPUT_VERTICAL_AXIS = 1;
@@ -272,7 +303,7 @@ public class GodotInputHandler implements InputManager.InputDeviceListener, Sens
 	public boolean onGenericMotionEvent(MotionEvent event) {
 		lastSeenToolType.set(getEventToolType(event));
 
-		if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+		if (isEventFromSource(event, InputDevice.SOURCE_JOYSTICK) && event.getActionMasked() == MotionEvent.ACTION_MOVE) {
 			// Check if the device exists
 			final int deviceId = event.getDeviceId();
 			if (mJoystickIds.indexOfKey(deviceId) >= 0) {
@@ -370,11 +401,9 @@ public class GodotInputHandler implements InputManager.InputDeviceListener, Sens
 		}
 
 		// Device may not be a joystick or gamepad
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-			if (!CompatibilityInputMethodShim.supportsSource(device, InputDevice.SOURCE_GAMEPAD) &&
-					!CompatibilityInputMethodShim.supportsSource(device, InputDevice.SOURCE_JOYSTICK)) {
-				return;
-			}
+		if (!deviceSupportsSource(device, InputDevice.SOURCE_GAMEPAD) &&
+				!deviceSupportsSource(device, InputDevice.SOURCE_JOYSTICK)) {
+			return;
 		}
 
 		for (String name : JOYPAD_IGNORE_LIST) {
@@ -396,8 +425,8 @@ public class GodotInputHandler implements InputManager.InputDeviceListener, Sens
 
 		Set<Integer> already = new HashSet<>();
 		for (InputDevice.MotionRange range : device.getMotionRanges()) {
-			boolean isJoystick = range.isFromSource(InputDevice.SOURCE_JOYSTICK);
-			boolean isGamepad = range.isFromSource(InputDevice.SOURCE_GAMEPAD);
+			boolean isJoystick = isRangeFromSource(range, InputDevice.SOURCE_JOYSTICK);
+			boolean isGamepad = isRangeFromSource(range, InputDevice.SOURCE_GAMEPAD);
 			if (!isJoystick && !isGamepad) {
 				continue;
 			}
@@ -497,7 +526,7 @@ public class GodotInputHandler implements InputManager.InputDeviceListener, Sens
 						((eventSource & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE) ||
 						((eventSource & (InputDevice.SOURCE_TOUCHSCREEN | InputDevice.SOURCE_STYLUS)) == InputDevice.SOURCE_STYLUS);
 				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && 
-						event.isFromSource(InputDevice.SOURCE_ROTARY_ENCODER)) {
+						isEventFromSource(event, InputDevice.SOURCE_ROTARY_ENCODER)) {
 					mouseSource = mouseSource ||
 							((eventSource & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE);
 				}

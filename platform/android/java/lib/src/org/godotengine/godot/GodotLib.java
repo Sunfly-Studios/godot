@@ -41,6 +41,7 @@ import android.app.Activity;
 import android.content.res.AssetManager;
 import android.hardware.SensorEvent;
 import android.view.Surface;
+import android.os.Build;
 
 import javax.microedition.khronos.opengles.GL10;
 
@@ -49,6 +50,9 @@ import javax.microedition.khronos.opengles.GL10;
  */
 public class GodotLib {
 	static {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR2) {
+			System.loadLibrary("c++_shared");
+		}
 		System.loadLibrary("godot_android");
 	}
 

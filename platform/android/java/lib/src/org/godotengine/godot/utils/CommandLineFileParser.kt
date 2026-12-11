@@ -31,7 +31,6 @@
 package org.godotengine.godot.utils
 
 import java.io.InputStream
-import java.nio.charset.StandardCharsets
 import java.util.ArrayList
 
 /**
@@ -65,7 +64,7 @@ internal class CommandLineFileParser {
 				val arg = ByteArray(strlen)
 				argBytes = inputStream.read(arg)
 				if (argBytes == strlen) {
-					cmdline.add(String(arg, StandardCharsets.UTF_8))
+					cmdline.add(String(arg, Charsets.UTF_8))
 				}
 			}
 			cmdline
