@@ -2763,8 +2763,9 @@ void RasterizerSceneGLES1::_batch_prepare_surface_world_cache(const GeometryInst
 	if (p_need_tangents && p_surface->baked_tangent_cache.size() != v_count) {
 		p_surface->baked_tangent_cache.resize(v_count);
 		BatchType::BatchTangent *RESTRICT cache_tan = p_surface->baked_tangent_cache.ptr();
+		const bool flip_handedness = (p_effective_mode != BatchType::TM_3D_NONE && p_ref.flip_winding);
 		for (uint32_t i = 0; i < v_count; i++) {
-			_batch_transform_tangent(cache_tan[i], tan_ptr, i, p_effective_mode, p_ref.transform, p_ref.normal_cofactor);
+			_batch_transform_tangent(cache_tan[i], tan_ptr, i, p_effective_mode, p_ref.transform, p_ref.normal_cofactor, flip_handedness);
 		}
 	}
 }
@@ -2815,6 +2816,7 @@ void RasterizerSceneGLES1::batch_fill_instance_tiered(const BatchType::BItemRef3
 		return;
 	}
 
+	const bool flip_winding = p_ref.flip_winding && (p_surface->primitive == RS::PRIMITIVE_TRIANGLES);
 	const BatchType::BatchVertex3DTier1 *RESTRICT cache_base = nullptr;
 	const BatchType::BatchTangent *RESTRICT cache_tan = nullptr;
 	if (!p_use_hardware_transform) {
@@ -2825,7 +2827,7 @@ void RasterizerSceneGLES1::batch_fill_instance_tiered(const BatchType::BItemRef3
 		}
 		if (bdata.fvf == BatcherEnums::FVF_3D_TIER1_BASE) {
 			memcpy(r_bvs, cache_base, v_count * sizeof(BatchType::BatchVertex3DTier1));
-			_batch_fill_indices_single(r_inds, indices, v_count, p_start_vert);
+			_batch_fill_indices_single(r_inds, indices, v_count, p_start_vert, flip_winding);
 			return;
 		}
 	}
@@ -2840,7 +2842,7 @@ void RasterizerSceneGLES1::batch_fill_instance_tiered(const BatchType::BItemRef3
 		_batch_fill_tier(reinterpret_cast<BatchType::BatchVertex3DTier4 *>(r_bvs), v_count, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, mat_albedo, cache_base, cache_tan, p_ref, m_idx);
 	}
 
-	_batch_fill_indices_single(r_inds, indices, v_count, p_start_vert);
+	_batch_fill_indices_single(r_inds, indices, v_count, p_start_vert, flip_winding);
 }
 
 void RasterizerSceneGLES1::batch_fill_multimesh_tiered(const BatchType::BItemRef3D &p_ref, uint8_t *r_bvs, uint16_t *r_inds, uint32_t p_start_vert, bool p_use_hardware_transform, uint32_t p_item_index) {
@@ -2879,6 +2881,7 @@ void RasterizerSceneGLES1::batch_fill_multimesh_tiered(const BatchType::BItemRef
 	LocalVector<Basis> &cofactor_stream = bdata.multimesh_xform_soa.get_stream<1>();
 	LocalVector<BatchType::BatchColor> &color_stream = bdata.multimesh_xform_soa.get_stream<2>();
 	LocalVector<BatchType::TransformMode3D> &mode_stream = bdata.multimesh_xform_soa.get_stream<3>();
+	LocalVector<uint8_t> &flip_stream = bdata.multimesh_xform_soa.get_stream<4>();
 
 	xform_stream.resize(instances);
 	if (need_normals) {
@@ -2886,11 +2889,13 @@ void RasterizerSceneGLES1::batch_fill_multimesh_tiered(const BatchType::BItemRef
 	}
 	color_stream.resize(instances);
 	mode_stream.resize(instances);
+	flip_stream.resize(instances);
 
 	Transform3D *RESTRICT xform_dst = xform_stream.ptr();
 	Basis *RESTRICT cofactor_dst = need_normals ? cofactor_stream.ptr() : nullptr;
 	BatchType::BatchColor *RESTRICT color_dst = color_stream.ptr();
 	BatchType::TransformMode3D *RESTRICT mode_dst = mode_stream.ptr();
+	uint8_t *RESTRICT flip_dst = flip_stream.ptr();
 
 	for (int inst = 0; inst < instances; inst++) {
 		Transform3D xform;
@@ -2904,14 +2909,23 @@ void RasterizerSceneGLES1::batch_fill_multimesh_tiered(const BatchType::BItemRef
 		const Transform3D world_xform = p_use_hardware_transform ? xform : (p_ref.transform * xform);
 		float inv_scale = 1.0f;
 		const BatchType::TransformMode3D mode = BatchType::_find_transform_mode_3d(world_xform, &inv_scale);
+		const bool local_flip = (
+			mode != BatchType::TM_3D_NONE &&
+			mode != BatchType::TM_3D_TRANSLATE &&
+			world_xform.basis.determinant() < 0.0f
+		);
 		xform_dst[inst] = world_xform;
 		mode_dst[inst] = mode;
+		flip_dst[inst] = static_cast<uint8_t>(local_flip);
 
 		if (cofactor_dst) {
 			if (mode == BatchType::TM_3D_UNIFORM_SCALE) {
 				cofactor_dst[inst] = world_xform.basis * inv_scale;
 			} else if (mode == BatchType::TM_3D_ALL) {
 				cofactor_dst[inst] = BatchType::_compute_normal_cofactor(world_xform.basis);
+				if (local_flip) {
+					cofactor_dst[inst] = cofactor_dst[inst] * -1.0f;
+				}
 			} else {
 				cofactor_dst[inst] = Basis();
 			}
@@ -2924,16 +2938,17 @@ void RasterizerSceneGLES1::batch_fill_multimesh_tiered(const BatchType::BItemRef
 
 	// Sequential Pass 2: Populate aligned FVF staging buffer from contiguous SoA streams.
 	if (bdata.fvf == BatcherEnums::FVF_3D_TIER1_BASE) {
-		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier1 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, m_idx);
+		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier1 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, flip_dst, m_idx);
 	} else if (bdata.fvf == BatcherEnums::FVF_3D_TIER2_COLOR) {
-		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier2 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, m_idx);
+		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier2 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, flip_dst, m_idx);
 	} else if (bdata.fvf == BatcherEnums::FVF_3D_TIER3_TANGENT) {
-		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier3 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, m_idx);
+		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier3 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, flip_dst, m_idx);
 	} else {
-		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier4 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, m_idx);
+		_batch_fill_multimesh_tier(reinterpret_cast<BatchType::BatchVertex3DTier4 *>(r_bvs), instances, v_count, is_multimesh, mm.uses_colors, mm_chunk_data, mm.stride, mm.color_offset, pos_ptr, norm_ptr, tan_ptr, uv_ptr, uv2_ptr, col_ptr, xform_dst, mode_dst, cofactor_dst, color_dst, flip_dst, m_idx);
 	}
 
-	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive);
+	BatchType::_batch_apply_owner_winding_flip(flip_dst, instances, p_use_hardware_transform, p_ref.flip_winding, p_surface->primitive);
+	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive, flip_dst);
 }
 
 void RasterizerSceneGLES1::batch_fill_instance_depth(const BatchType::BItemRef3D &p_ref, uint8_t *r_bvs, uint16_t *r_inds, uint32_t p_start_vert, bool p_use_hardware_transform, uint32_t p_item_index) {
@@ -2969,7 +2984,8 @@ void RasterizerSceneGLES1::batch_fill_instance_depth(const BatchType::BItemRef3D
 		_batch_fill_depth(reinterpret_cast<BatchType::BatchVertex3DDepthMinimal *>(r_bvs), v_count, pos_ptr, uv_ptr, col_ptr, p_ref.modulate, world_cache, effective_mode, p_ref.transform, m_idx);
 	}
 
-	_batch_fill_indices_single(r_inds, indices, v_count, p_start_vert);
+	const bool flip_winding = p_ref.flip_winding && (p_surface->primitive == RS::PRIMITIVE_TRIANGLES);
+	_batch_fill_indices_single(r_inds, indices, v_count, p_start_vert, flip_winding);
 }
 
 void RasterizerSceneGLES1::batch_fill_multimesh_depth(const BatchType::BItemRef3D &p_ref, uint8_t *r_bvs, uint16_t *r_inds, uint32_t p_start_vert, bool p_use_hardware_transform, uint32_t p_item_index) {
@@ -2985,24 +3001,29 @@ void RasterizerSceneGLES1::batch_fill_multimesh_depth(const BatchType::BItemRef3
 		return;
 	}
 
+	const int instances = p_ref.instance_count;
+	LocalVector<uint8_t> &flip_stream = bdata.multimesh_xform_soa.get_stream<4>();
+	flip_stream.resize(instances);
+
 	const uint32_t v_count = positions.size();
 	const Vector3 *pos_ptr = positions.ptr();
 	const Vector2 *uv_ptr = p_surface->uv_cache.size() > 0 ? p_surface->uv_cache.ptr() : nullptr;
 	const Color *col_ptr = (p_surface->shader && p_surface->shader->uses_color && p_surface->color_cache.size() > 0) ? p_surface->color_cache.ptr() : nullptr;
 	const PackedInt32Array &indices = p_surface->index_cache;
-	const int instances = p_ref.instance_count;
 	MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
 	const bool is_multimesh = (p_surface->owner->data->base_type == RS::INSTANCE_MULTIMESH && mm.data != nullptr);
 	const float *mm_chunk_data = is_multimesh ? (mm.data + (p_ref.instance_offset * mm.stride)) : nullptr;
 	const uint8_t m_idx = static_cast<uint8_t>(p_item_index);
+	uint8_t *RESTRICT flip_dst = flip_stream.ptr();
 
 	if (_batch_util_is_depth_alpha_fvf(bdata.fvf)) {
-		_batch_fill_multimesh_depth_vertices(reinterpret_cast<BatchType::BatchVertex3DDepthAlphaMinimal *>(r_bvs), instances, v_count, is_multimesh, mm_chunk_data, mm.stride, mm.format, p_use_hardware_transform, p_ref.transform, pos_ptr, uv_ptr, col_ptr, p_ref.modulate, m_idx);
+		_batch_fill_multimesh_depth_vertices(reinterpret_cast<BatchType::BatchVertex3DDepthAlphaMinimal *>(r_bvs), instances, v_count, is_multimesh, mm_chunk_data, mm.stride, mm.format, p_use_hardware_transform, p_ref.transform, pos_ptr, uv_ptr, col_ptr, p_ref.modulate, flip_dst, m_idx);
 	} else {
-		_batch_fill_multimesh_depth_vertices(reinterpret_cast<BatchType::BatchVertex3DDepthMinimal *>(r_bvs), instances, v_count, is_multimesh, mm_chunk_data, mm.stride, mm.format, p_use_hardware_transform, p_ref.transform, pos_ptr, uv_ptr, col_ptr, p_ref.modulate, m_idx);
+		_batch_fill_multimesh_depth_vertices(reinterpret_cast<BatchType::BatchVertex3DDepthMinimal *>(r_bvs), instances, v_count, is_multimesh, mm_chunk_data, mm.stride, mm.format, p_use_hardware_transform, p_ref.transform, pos_ptr, uv_ptr, col_ptr, p_ref.modulate, flip_dst, m_idx);
 	}
 
-	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive);
+	BatchType::_batch_apply_owner_winding_flip(flip_dst, instances, p_use_hardware_transform, p_ref.flip_winding, p_surface->primitive);
+	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive, flip_dst);
 }
 
 void RasterizerSceneGLES1::batch_fill_mpi_template(const BatchType::BItemRef3D &p_ref, uint32_t p_palette_count, uint8_t *r_bvs, uint16_t *r_inds) {

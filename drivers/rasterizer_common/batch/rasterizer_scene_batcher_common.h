@@ -466,6 +466,7 @@ public:
 		Basis normal_cofactor;
 		BatchColor modulate;
 		TransformMode3D transform_mode;
+		bool flip_winding;
 		uint32_t base_verts;
 		uint32_t base_indices;
 		uint32_t instance_offset;
@@ -737,7 +738,8 @@ public:
 		// Stream 1: Cofactor (inverse-transpose) Basis for normal/tangent transformation
 		// Stream 2: Pre-quantized BatchColor
 		// Stream 3: TransformMode3D fast-path tag
-		ObjectSOAPool<Transform3D, Basis, BatchColor, TransformMode3D> multimesh_xform_soa;
+		// Stream 4: Negative-determinant winding flip flag (0 or 1)
+		ObjectSOAPool<Transform3D, Basis, BatchColor, TransformMode3D, uint8_t> multimesh_xform_soa;
 
 		uint32_t total_verts;
 		uint32_t total_indices;
@@ -931,6 +933,13 @@ protected:
 		cofactor.set_column(1, p_basis.get_column(2).cross(p_basis.get_column(0)));
 		cofactor.set_column(2, p_basis.get_column(0).cross(p_basis.get_column(1)));
 		return cofactor;
+	}
+	_FORCE_INLINE_ static void _batch_apply_owner_winding_flip(uint8_t *RESTRICT r_flip_dst, int p_instances, bool p_use_hardware_transform, bool p_owner_flip_winding, RS::PrimitiveType p_primitive) {
+		if (r_flip_dst && p_use_hardware_transform && p_owner_flip_winding && p_primitive == RS::PRIMITIVE_TRIANGLES) {
+			for (int inst = 0; inst < p_instances; inst++) {
+				r_flip_dst[inst] ^= 1U;
+			}
+		}
 	}
 	_FORCE_INLINE_ static uint32_t _hash_transform_3d(const Transform3D &p_tr) {
 		const uint32_t *words = reinterpret_cast<const uint32_t *>(&p_tr);

@@ -495,15 +495,23 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 			surface->primitive == RS::PRIMITIVE_LINE_STRIP
 		);
 
-		// Pre-evaluate owner transform mode and cofactor once per item
+		// Pre-evaluate owner transform mode, handedness, and cofactor once per item
 		const Transform3D owner_xform = surface->owner->transform;
 		float inv_scale = 1.0f;
 		const TransformMode3D owner_xform_mode = _find_transform_mode_3d(owner_xform, &inv_scale);
+		const bool owner_flip_winding = (
+			owner_xform_mode != TM_3D_NONE &&
+			owner_xform_mode != TM_3D_TRANSLATE &&
+			owner_xform.basis.determinant() < 0.0f
+		);
 		Basis owner_cofactor;
 		if (owner_xform_mode == TM_3D_UNIFORM_SCALE) {
 			owner_cofactor = owner_xform.basis * inv_scale;
 		} else if (owner_xform_mode == TM_3D_ALL) {
 			owner_cofactor = _compute_normal_cofactor(owner_xform.basis);
+			if (owner_flip_winding) {
+				owner_cofactor = owner_cofactor * -1.0f;
+			}
 		}
 
 		uint64_t mm_buffer_version = 0;
@@ -675,6 +683,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 			ref->surface = (void *)surface;
 			ref->transform = owner_xform;
 			ref->transform_mode = owner_xform_mode;
+			ref->flip_winding = owner_flip_winding;
 			ref->normal_cofactor = owner_cofactor;
 			ref->modulate = surf_modulate;
 			ref->base_verts = base_verts;
@@ -696,7 +705,14 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 					curr_joined->batch_content_hash = _fnv1a_64_mix(curr_joined->batch_content_hash, _hash_transform_3d(first_ref.transform));
 				}
 
-				const uint32_t xform_hash = (curr_joined->num_item_refs == 1) ? 0U : _hash_transform_3d(ref->transform);
+				uint32_t xform_hash = 0U;
+				// Separate mirrored from non-mirrored owner transforms
+				// in the batch content hash for one item refs
+				if (curr_joined->num_item_refs == 1) {
+					xform_hash = (owner_flip_winding ? 1U : 0U);
+				} else {
+					xform_hash = _hash_transform_3d(ref->transform);
+				}
 				const uint32_t mod_packed = (
 					static_cast<uint32_t>(surf_modulate.r) |
 					(static_cast<uint32_t>(surf_modulate.g) << 8) |

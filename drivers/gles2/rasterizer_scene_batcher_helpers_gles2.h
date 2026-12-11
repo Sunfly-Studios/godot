@@ -75,7 +75,7 @@ _FORCE_INLINE_ void _batch_transform_pos_norm(RasterizerSceneGLES2::BatchType::B
 	}
 }
 
-_FORCE_INLINE_ void _batch_transform_tangent(RasterizerSceneGLES2::BatchType::BatchTangent &r_tan, const float *p_src_tan, uint32_t p_idx, RasterizerSceneGLES2::BatchType::TransformMode3D p_mode, const Transform3D &p_xform, const Basis &p_cofactor) {
+_FORCE_INLINE_ void _batch_transform_tangent(RasterizerSceneGLES2::BatchType::BatchTangent &r_tan, const float *p_src_tan, uint32_t p_idx, RasterizerSceneGLES2::BatchType::TransformMode3D p_mode, const Transform3D &p_xform, const Basis &p_cofactor, bool p_flip_handedness = false) {
 	if (!p_src_tan) {
 		r_tan.set(1.0f, 0.0f, 0.0f, 1.0f);
 		return;
@@ -91,7 +91,8 @@ _FORCE_INLINE_ void _batch_transform_tangent(RasterizerSceneGLES2::BatchType::Ba
 		const float len_sq = t.length_squared();
 		t = len_sq > 0.0f ? t * (1.0f / Math::sqrt(len_sq)) : Vector3(1.0f, 0.0f, 0.0f);
 	}
-	r_tan.set(t.x, t.y, t.z, p_src_tan[p_idx * 4 + 3]);
+	const float w = p_flip_handedness ? -p_src_tan[p_idx * 4 + 3] : p_src_tan[p_idx * 4 + 3];
+	r_tan.set(t.x, t.y, t.z, w);
 }
 
 template <typename T_VERTEX>
@@ -109,7 +110,8 @@ _FORCE_INLINE_ void _batch_write_tier_secondary_attribs(
 	RasterizerSceneGLES2::BatchType::TransformMode3D p_mode,
 	const Transform3D &p_xform,
 	const Basis &p_cofactor,
-	uint8_t p_matrix_idx
+	uint8_t p_matrix_idx,
+	bool p_flip_handedness = false
 ) {
 	if (p_uv_ptr) {
 		r_dst.uv.set(p_uv_ptr[p_idx]);
@@ -141,7 +143,7 @@ _FORCE_INLINE_ void _batch_write_tier_secondary_attribs(
 		if (p_cached_tan) {
 			r_dst.tangent = p_cached_tan[p_idx];
 		} else {
-			_batch_transform_tangent(r_dst.tangent, p_tan_ptr, p_idx, p_mode, p_xform, p_cofactor);
+			_batch_transform_tangent(r_dst.tangent, p_tan_ptr, p_idx, p_mode, p_xform, p_cofactor, p_flip_handedness);
 		}
 	}
 
@@ -195,25 +197,50 @@ _FORCE_INLINE_ void _batch_write_depth_vertex(
 	}
 }
 
-_FORCE_INLINE_ void _batch_fill_indices_single(uint16_t *r_inds, const PackedInt32Array &p_indices, uint32_t p_v_count, uint32_t p_start_vert) {
+_FORCE_INLINE_ void _batch_fill_indices_single(uint16_t *r_inds, const PackedInt32Array &p_indices, uint32_t p_v_count, uint32_t p_start_vert, bool p_flip_winding = false) {
 	if (!r_inds) {
 		return;
 	}
 	if (p_indices.size() > 0) {
 		const uint32_t i_count = p_indices.size();
 		const int32_t *idx_ptr = p_indices.ptr();
-		for (uint32_t i = 0; i < i_count; i++) {
-			r_inds[i] = static_cast<uint16_t>(idx_ptr[i] + p_start_vert);
+		if (p_flip_winding) {
+			// Account for inverted windings.
+			uint32_t i = 0;
+			for (; i + 2 < i_count; i += 3) {
+				r_inds[i + 0] = static_cast<uint16_t>(idx_ptr[i + 0] + p_start_vert);
+				r_inds[i + 1] = static_cast<uint16_t>(idx_ptr[i + 2] + p_start_vert);
+				r_inds[i + 2] = static_cast<uint16_t>(idx_ptr[i + 1] + p_start_vert);
+			}
+			for (; i < i_count; i++) {
+				r_inds[i] = static_cast<uint16_t>(idx_ptr[i] + p_start_vert);
+			}
+		} else {
+			for (uint32_t i = 0; i < i_count; i++) {
+				r_inds[i] = static_cast<uint16_t>(idx_ptr[i] + p_start_vert);
+			}
 		}
 	} else {
 		// Auto-generate sequential indices for unindexed meshes.
-		for (uint32_t i = 0; i < p_v_count; i++) {
-			r_inds[i] = static_cast<uint16_t>(i + p_start_vert);
+		if (p_flip_winding) {
+			uint32_t i = 0;
+			for (; i + 2 < p_v_count; i += 3) {
+				r_inds[i + 0] = static_cast<uint16_t>(i + 0 + p_start_vert);
+				r_inds[i + 1] = static_cast<uint16_t>(i + 2 + p_start_vert);
+				r_inds[i + 2] = static_cast<uint16_t>(i + 1 + p_start_vert);
+			}
+			for (; i < p_v_count; i++) {
+				r_inds[i] = static_cast<uint16_t>(i + p_start_vert);
+			}
+		} else {
+			for (uint32_t i = 0; i < p_v_count; i++) {
+				r_inds[i] = static_cast<uint16_t>(i + p_start_vert);
+			}
 		}
 	}
 }
 
-_FORCE_INLINE_ void _batch_fill_indices_multimesh(uint16_t *r_inds, const PackedInt32Array &p_indices, uint32_t p_v_count, int p_instances, uint32_t p_start_vert, RS::PrimitiveType p_primitive) {
+_FORCE_INLINE_ void _batch_fill_indices_multimesh(uint16_t *r_inds, const PackedInt32Array &p_indices, uint32_t p_v_count, int p_instances, uint32_t p_start_vert, RS::PrimitiveType p_primitive, const uint8_t *p_flip_winding = nullptr) {
 	if (!r_inds) {
 		return;
 	}
@@ -221,6 +248,7 @@ _FORCE_INLINE_ void _batch_fill_indices_multimesh(uint16_t *r_inds, const Packed
 		p_primitive == RS::PRIMITIVE_TRIANGLE_STRIP ||
 		p_primitive == RS::PRIMITIVE_LINE_STRIP
 	);
+	const bool can_flip = (p_flip_winding != nullptr && p_primitive == RS::PRIMITIVE_TRIANGLES);
 	uint32_t inds_idx = 0;
 	if (p_indices.size() > 0) {
 		const uint32_t i_count = p_indices.size();
@@ -232,8 +260,20 @@ _FORCE_INLINE_ void _batch_fill_indices_multimesh(uint16_t *r_inds, const Packed
 				r_inds[inds_idx + 1] = static_cast<uint16_t>(idx_ptr[0] + base_v);
 				inds_idx += 2;
 			}
-			for (uint32_t i = 0; i < i_count; i++) {
-				r_inds[inds_idx++] = static_cast<uint16_t>(idx_ptr[i] + base_v);
+			if (can_flip && p_flip_winding[inst] != 0) {
+				uint32_t i = 0;
+				for (; i + 2 < i_count; i += 3) {
+					r_inds[inds_idx++] = static_cast<uint16_t>(idx_ptr[i + 0] + base_v);
+					r_inds[inds_idx++] = static_cast<uint16_t>(idx_ptr[i + 2] + base_v);
+					r_inds[inds_idx++] = static_cast<uint16_t>(idx_ptr[i + 1] + base_v);
+				}
+				for (; i < i_count; i++) {
+					r_inds[inds_idx++] = static_cast<uint16_t>(idx_ptr[i] + base_v);
+				}
+			} else {
+				for (uint32_t i = 0; i < i_count; i++) {
+					r_inds[inds_idx++] = static_cast<uint16_t>(idx_ptr[i] + base_v);
+				}
 			}
 		}
 	} else {
@@ -244,8 +284,20 @@ _FORCE_INLINE_ void _batch_fill_indices_multimesh(uint16_t *r_inds, const Packed
 				r_inds[inds_idx + 1] = static_cast<uint16_t>(base_v);
 				inds_idx += 2;
 			}
-			for (uint32_t i = 0; i < p_v_count; i++) {
-				r_inds[inds_idx++] = static_cast<uint16_t>(i + base_v);
+			if (can_flip && p_flip_winding[inst] != 0) {
+				uint32_t i = 0;
+				for (; i + 2 < p_v_count; i += 3) {
+					r_inds[inds_idx++] = static_cast<uint16_t>(i + 0 + base_v);
+					r_inds[inds_idx++] = static_cast<uint16_t>(i + 2 + base_v);
+					r_inds[inds_idx++] = static_cast<uint16_t>(i + 1 + base_v);
+				}
+				for (; i < p_v_count; i++) {
+					r_inds[inds_idx++] = static_cast<uint16_t>(i + base_v);
+				}
+			} else {
+				for (uint32_t i = 0; i < p_v_count; i++) {
+					r_inds[inds_idx++] = static_cast<uint16_t>(i + base_v);
+				}
 			}
 		}
 	}
@@ -314,6 +366,7 @@ _FORCE_INLINE_ void _batch_fill_multimesh_tier(
 	const RasterizerSceneGLES2::BatchType::TransformMode3D *RESTRICT p_mode_dst,
 	const Basis *RESTRICT p_cofactor_dst,
 	const RasterizerSceneGLES2::BatchType::BatchColor *RESTRICT p_color_dst,
+	const uint8_t *RESTRICT p_flip_dst,
 	uint8_t p_m_idx
 ) {
 	const Basis identity_basis;
@@ -348,7 +401,8 @@ _FORCE_INLINE_ void _batch_fill_multimesh_tier(
 				mode,
 				world_xform,
 				cofactor,
-				inst_m_idx
+				inst_m_idx,
+				p_flip_dst != nullptr && p_flip_dst[inst] != 0
 			);
 			bvs_idx++;
 		}
@@ -388,6 +442,7 @@ _FORCE_INLINE_ void _batch_fill_multimesh_depth_vertices(
 	const Vector2 *p_uv_ptr,
 	const Color *p_col_ptr,
 	const RasterizerSceneGLES2::BatchType::BatchColor &p_fallback_color,
+	uint8_t *RESTRICT r_flip_dst,
 	uint8_t p_m_idx
 ) {
 	uint32_t bvs_idx = 0;
@@ -411,6 +466,13 @@ _FORCE_INLINE_ void _batch_fill_multimesh_depth_vertices(
 		}
 		const Transform3D world_xform = p_use_local_xform ? xform : (p_ref_xform * xform);
 		const RasterizerSceneGLES2::BatchType::TransformMode3D mode = RasterizerSceneGLES2::_batch_find_transform_mode_3d(world_xform);
+		if (r_flip_dst) {
+			r_flip_dst[inst] = static_cast<uint8_t>(
+				mode != RasterizerSceneGLES2::BatchType::TM_3D_NONE &&
+				mode != RasterizerSceneGLES2::BatchType::TM_3D_TRANSLATE &&
+				world_xform.basis.determinant() < 0.0f
+			);
+		}
 
 		const uint8_t inst_m_idx = static_cast<uint8_t>(inst & 0xFF);
 		for (uint32_t i = 0; i < p_v_count; i++) {
