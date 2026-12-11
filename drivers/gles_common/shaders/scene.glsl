@@ -159,6 +159,7 @@ uniform float time;
 uniform float shadow_bias;
 
 #if defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
+uniform bool positional_shadow_enabled;
 uniform highp mat4 positional_shadow_matrix;
 uniform highp vec3 positional_light_position;
 uniform highp float positional_shadow_normal_bias;
@@ -166,6 +167,7 @@ uniform highp float positional_shadow_atlas_pixel_size;
 #endif
 
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) && (defined(BASE_PASS) || (defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_DIRECTIONAL)))
+uniform bool directional_shadow_enabled;
 uniform highp vec3 directional_shadow_direction;
 uniform highp float directional_shadow_atlas_pixel_size;
 uniform highp vec4 directional_shadow_normal_bias;
@@ -404,38 +406,49 @@ void main() {
 #endif
 
 #if defined(USE_ADDITIVE_LIGHTING) && (defined(ADDITIVE_OMNI) || defined(ADDITIVE_SPOT))
-	vec3 light_rel_vec = positional_light_position - vertex_interp;
-	float light_length = length(light_rel_vec);
+	if (positional_shadow_enabled) {
+		vec3 light_rel_vec = positional_light_position - vertex_interp;
+		float light_length = length(light_rel_vec);
 #ifdef NORMAL_USED
-	float aNdotL = abs(dot(normalize(normal), normalize(light_rel_vec)));
-	vec3 normal_offset = (1.0 - aNdotL) * positional_shadow_normal_bias * light_length * normal;
+		float aNdotL = abs(dot(normalize(normal), normalize(light_rel_vec)));
+		vec3 normal_offset = (1.0 - aNdotL) * positional_shadow_normal_bias * light_length * normal;
 #else
-	vec3 normal_offset = vec3(0.0);
+		vec3 normal_offset = vec3(0.0);
 #endif
 
 #ifdef ADDITIVE_SPOT
-	shadow_coord = positional_shadow_matrix * vec4(vertex_interp + normal_offset, 1.0);
+		shadow_coord = positional_shadow_matrix * vec4(vertex_interp + normal_offset, 1.0);
 #endif
 #ifdef ADDITIVE_OMNI
-	shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
+		shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
 #endif
+	} else {
+		shadow_coord = vec4(0.0);
+	}
 #endif
 
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) && (defined(BASE_PASS) || (defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_DIRECTIONAL)))
+	if (directional_shadow_enabled) {
 #ifdef NORMAL_USED
-	vec3 base_normal_bias = normalize(normal) * (1.0 - max(0.0, dot(directional_shadow_direction, -normalize(normal))));
-	vec3 normal_offset = base_normal_bias * directional_shadow_normal_bias.x;
+		vec3 base_normal_bias = normalize(normal) * (1.0 - max(0.0, dot(directional_shadow_direction, -normalize(normal))));
+		vec3 normal_offset = base_normal_bias * directional_shadow_normal_bias.x;
 #else
-	vec3 base_normal_bias = vec3(0.0);
-	vec3 normal_offset = vec3(0.0);
+		vec3 base_normal_bias = vec3(0.0);
+		vec3 normal_offset = vec3(0.0);
 #endif
 
-	shadow_coord = directional_shadow_matrix1 * vec4(vertex_interp + normal_offset, 1.0);
+		shadow_coord = directional_shadow_matrix1 * vec4(vertex_interp + normal_offset, 1.0);
 
 #if defined(LIGHT_USE_PSSM2)
-	normal_offset = base_normal_bias * directional_shadow_normal_bias.y;
-	shadow_coord2 = directional_shadow_matrix2 * vec4(vertex_interp + normal_offset, 1.0);
+		normal_offset = base_normal_bias * directional_shadow_normal_bias.y;
+		shadow_coord2 = directional_shadow_matrix2 * vec4(vertex_interp + normal_offset, 1.0);
 #endif
+	} else {
+		shadow_coord = vec4(0.0);
+#if defined(LIGHT_USE_PSSM2)
+		shadow_coord2 = vec4(0.0);
+#endif
+	}
 #endif
 
 #if defined(RENDER_SHADOWS)
@@ -635,6 +648,14 @@ uniform int camera_visible_layers;
 uniform float exposure;
 uniform float white;
 uniform int tonemapper;
+
+#if !defined(MAX_ADDITIVE_BATCH_LIGHTS)
+#if MAX_FORWARD_LIGHTS < 4
+#define MAX_ADDITIVE_BATCH_LIGHTS MAX_FORWARD_LIGHTS
+#else
+#define MAX_ADDITIVE_BATCH_LIGHTS 4
+#endif
+#endif
 
 /* clang-format off */
 
@@ -887,10 +908,6 @@ void main() {
 #ifdef BASE_PASS
 	/////////////////////// LIGHTING //////////////////////////////
 
-	// IBL precalculations
-	float ndotv = clamp(dot(normal, view), 0.0, 1.0);
-	vec3 F = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
-
 #ifdef USE_RADIANCE_MAP
 	if (use_reflection_cubemap) {
 #ifdef LIGHT_ANISOTROPY_USED
@@ -960,9 +977,16 @@ void main() {
 		// scales the specular reflections, needs to be be computed before lighting happens,
 		// but after environment, GI, and reflection probes are added
 		// BRDF Fallback simplified for GLES2
-		float ndotv = clamp(dot(normal, view), 0.0, 1.0);
-		vec3 env_F = f0 + (max(vec3(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 5.0);
-		specular_light *= env_F;
+#if defined(USE_RADIANCE_MAP) || defined(CUSTOM_RADIANCE_USED)
+#if !defined(CUSTOM_RADIANCE_USED)
+		if (use_reflection_cubemap)
+#endif
+		{
+			float ndotv = clamp(dot(normal, view), 0.0, 1.0);
+			vec3 env_F = f0 + (max(vec3(1.0 - roughness), f0) - f0) * schlick_fresnel(ndotv);
+			specular_light *= env_F;
+		}
+#endif
 #endif
 	}
 
@@ -985,32 +1009,45 @@ void main() {
 			directional_shadow = mix(1.0, directional_shadow, directional_lights.data[0].extended_data.z);
 		}
 
-		light_compute(normal, normalize(directional_lights.data[0].direction_energy.xyz), normalize(view), directional_lights.data[0].color_size.w, directional_lights.data[0].color_size.xyz * directional_lights.data[0].direction_energy.w * directional_shadow, 1.0, f0, roughness, metallic, 1.0, albedo, backlight, alpha, diffuse_light, specular_light);
+		light_compute(normal, directional_lights.data[0].direction_energy.xyz, view, directional_lights.data[0].color_size.w, directional_lights.data[0].color_size.xyz * directional_lights.data[0].direction_energy.w * directional_shadow, 1.0, f0, roughness, metallic, 1.0, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif // BASE_PASS || (USE_ADDITIVE_LIGHTING && ADDITIVE_DIRECTIONAL)
 #endif // !DISABLE_LIGHT_DIRECTIONAL
 
 #ifndef DISABLE_LIGHT_OMNI
 #if defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_OMNI)
-	if (omni_light_count > 0) {
+	for (int i = 0; i < MAX_ADDITIVE_BATCH_LIGHTS; i++) {
+		if (i >= omni_light_count) {
+			break;
+		}
 		float omni_shadow = 1.0;
-		vec3 light_ray = shadow_coord.xyz - omni_lights.data[0].position_inv_radius.xyz;
-		float sm = textureCube(omni_shadow_texture, light_ray).r;
-		float depth = (length(light_ray) - 0.01) * omni_lights.data[0].position_inv_radius.w;
-		omni_shadow = mix(1.0, step(sm, depth), omni_lights.data[0].cone_attenuation_angle_specular_shadow.w);
+		// Skip cubemap shadow fetch and depth test when the omni light is unshadowed (shadow_coord is only valid for slot 0).
+		if (i == 0 && omni_lights.data[0].cone_attenuation_angle_specular_shadow.w > 0.001) {
+			vec3 light_ray = shadow_coord.xyz - omni_lights.data[0].position_inv_radius.xyz;
+			float sm = textureCube(omni_shadow_texture, light_ray).r;
+			float depth = (length(light_ray) - 0.01) * omni_lights.data[0].position_inv_radius.w;
+			omni_shadow = mix(1.0, step(sm, depth), omni_lights.data[0].cone_attenuation_angle_specular_shadow.w);
+		}
 
-		light_process_omni(omni_lights.data[0], vertex, view, normal, f0, roughness, metallic, omni_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
+		light_process_omni(omni_lights.data[i], vertex, view, normal, f0, roughness, metallic, omni_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif
 #endif // !DISABLE_LIGHT_OMNI
 
 #ifndef DISABLE_LIGHT_SPOT
 #if defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_SPOT)
-	if (spot_light_count > 0) {
-		float spot_shadow = sample_shadow(spot_shadow_texture, positional_shadow_atlas_pixel_size, shadow_coord);
-		spot_shadow = mix(1.0, spot_shadow, spot_lights.data[0].cone_attenuation_angle_specular_shadow.w);
+	for (int i = 0; i < MAX_ADDITIVE_BATCH_LIGHTS; i++) {
+		if (i >= spot_light_count) {
+			break;
+		}
+		float spot_shadow = 1.0;
+		// Skip shadow map fetch (and PCF taps) when the spot light is unshadowed (shadow_coord is only valid for slot 0).
+		if (i == 0 && spot_lights.data[0].cone_attenuation_angle_specular_shadow.w > 0.001) {
+			spot_shadow = sample_shadow(spot_shadow_texture, positional_shadow_atlas_pixel_size, shadow_coord);
+			spot_shadow = mix(1.0, spot_shadow, spot_lights.data[0].cone_attenuation_angle_specular_shadow.w);
+		}
 
-		light_process_spot(spot_lights.data[0], vertex, view, normal, f0, roughness, metallic, spot_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
+		light_process_spot(spot_lights.data[i], vertex, view, normal, f0, roughness, metallic, spot_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif
 #endif // !DISABLE_LIGHT_SPOT

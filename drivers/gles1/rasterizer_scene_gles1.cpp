@@ -6881,10 +6881,27 @@ void RasterizerSceneGLES1::_setup_base_lighting_pass(const RenderDataGLES1 *p_re
 	glMatrixMode(GL_MODELVIEW);
 	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
 
-	// Disable all standard light slots (0 to max_lights - 2) for the base pass.
-	_gl_set_light_chunk_state(0);
+	// Fold the first chunk of unshadowed directional lights directly into the base pass
+	// to avoid a full additive replay when directional lighting fits in available slots.
+	scene_state.base_pass_directional_light_mask = 0;
+	scene_state.active_chunk_light_count = 0;
+	scene_state.active_chunk_directional_mask = 0;
+	scene_state.active_chunk_positional_mask = 0;
+
+	const int chunk_capacity = _get_light_chunk_capacity();
+	int folded_count = 0;
+	for (uint32_t i = 0; i < scene_state.ubo.directional_light_count && i < SceneState::MAX_CHUNK_LIGHTS && folded_count < chunk_capacity; i++) {
+		if (scene_state.directional_lights[i].shadow_opacity <= 0.0f) {
+			_gl_setup_directional_light(scene_state.directional_lights[i], folded_count);
+			scene_state.base_pass_directional_light_mask |= (1U << i);
+			folded_count++;
+		}
+	}
+
+	// Enable folded directional light slots and disable all remaining standard slots (0 to max_lights - 2) for the base pass.
+	_gl_set_light_chunk_state(folded_count);
 	_gl_setup_sky_fill_light(scene_state.sky_top_color, scene_state.ground_bottom_color);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_setup_base_lighting_pass: disable lights and setup sky fill");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_setup_base_lighting_pass: setup folded base lights and sky fill");
 }
 
 template <RasterizerSceneGLES1::PassMode p_pass_mode>
@@ -6931,6 +6948,54 @@ void RasterizerSceneGLES1::_execute_scene_additive_light_pass(RenderListParamete
 }
 
 template <RasterizerSceneGLES1::PassMode p_pass_mode>
+void RasterizerSceneGLES1::_render_active_light_chunks(const LocalVector<GlActiveLight> &p_lights, int p_chunk_capacity, RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass) {
+	const int light_count = static_cast<int>(p_lights.size());
+	if (p_chunk_capacity <= 0 || light_count <= 0) {
+		return;
+	}
+
+	// Process unshadowed lights in chunks
+	for (int chunk_start = 0; chunk_start < light_count; chunk_start += p_chunk_capacity) {
+		if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
+			break;
+		}
+		int chunk_count = MIN(p_chunk_capacity, light_count - chunk_start);
+
+		// Capture the current chunk mask
+		scene_state.active_chunk_light_count = static_cast<uint32_t>(chunk_count);
+		scene_state.active_chunk_directional_mask = 0;
+		scene_state.active_chunk_positional_mask = 0;
+		_gl_set_light_chunk_state(chunk_count);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_active_light_chunks: chunk boundary begin");
+
+		glMatrixMode(GL_MODELVIEW);
+		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+
+		bool chunk_has_directional = false;
+		bool chunk_bounds_init = false;
+		AABB chunk_bounds;
+
+		for (int i = 0; i < chunk_count; i++) {
+			_gl_setup_active_light_and_bounds(p_lights[chunk_start + i], i, chunk_has_directional, chunk_bounds_init, chunk_bounds);
+		}
+
+		scene_state.has_active_light_bounds = !chunk_has_directional && chunk_bounds_init;
+		scene_state.active_light_bounds = chunk_bounds;
+
+		// We flag this as a replay pass so the batcher bypasses geometry repacking
+		// and uses the VBO offsets calculated during the base pass.
+		_render_list_template<p_pass_mode>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
+		scene_state.has_active_light_bounds = false;
+
+		// Reset current chunk
+		scene_state.active_chunk_light_count = 0;
+		scene_state.active_chunk_directional_mask = 0;
+		scene_state.active_chunk_positional_mask = 0;
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_active_light_chunks: chunk boundary end");
+	}
+}
+
+template <RasterizerSceneGLES1::PassMode p_pass_mode>
 void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass) {
 	_gl_setup_light(false);
 	_gl_setup_ambient_model(Color(0, 0, 0, 1));
@@ -6939,10 +7004,7 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 	int max_lights = GLES1_CONFIG->max_lights;
 	glDisable(GL_LIGHT0 + (max_lights - 1));
 
-	int chunk_capacity = MIN(
-		max_lights - 1,
-		static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)
-	); // 0 to max_lights - 2 are available
+	int chunk_capacity = _get_light_chunk_capacity(); // 0 to max_lights - 2 are available
 
 	// How big our array needs to be to fill all lights
 	int total_lights = (
@@ -6951,20 +7013,26 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 		scene_state.spot_light_count
 	);
 
-	LocalVector<GlActiveLight> active_lights;
+	// Keep directional and positional queues separate so trailing directional lights
+	// never disable chunk wide AABB culling for positional light chunks.
+	LocalVector<GlActiveLight> directional_active_lights;
+	LocalVector<GlActiveLight> positional_active_lights;
 	LocalVector<GlActiveLight> shadow_lights;
 
-	active_lights.reserve(total_lights);
+	directional_active_lights.reserve(scene_state.ubo.directional_light_count);
+	positional_active_lights.reserve(scene_state.omni_light_count + scene_state.spot_light_count);
 	shadow_lights.reserve(total_lights);
 
-	int active_light_idx = 0;
 	int shadow_light_idx = 0;
 
 	// Split active lights into chunkable (unshadowed) and isolated (shadowed) queues
 	for (uint32_t i = 0; i < scene_state.ubo.directional_light_count; i++) {
 		if (scene_state.directional_lights[i].shadow_opacity <= 0.0f) {
-			active_lights.push_back({ RS::LIGHT_DIRECTIONAL, i });
-			active_light_idx++;
+			// Skip unshadowed directional lights already evaluated in the base pass.
+			if (i < SceneState::MAX_CHUNK_LIGHTS && (scene_state.base_pass_directional_light_mask & (1U << i)) != 0U) {
+				continue;
+			}
+			directional_active_lights.push_back({ RS::LIGHT_DIRECTIONAL, i });
 		} else {
 			shadow_lights.push_back({ RS::LIGHT_DIRECTIONAL, i });
 			shadow_light_idx++;
@@ -6972,8 +7040,7 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 	}
 	for (uint32_t i = 0; i < scene_state.omni_light_count; i++) {
 		if (scene_state.omni_lights[i].shadow_opacity <= 0.0f) {
-			active_lights.push_back({ RS::LIGHT_OMNI, i });
-			active_light_idx++;
+			positional_active_lights.push_back({ RS::LIGHT_OMNI, i });
 		} else {
 			shadow_lights.push_back({ RS::LIGHT_OMNI, i });
 			shadow_light_idx++;
@@ -6981,64 +7048,25 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 	}
 	for (uint32_t i = 0; i < scene_state.spot_light_count; i++) {
 		if (scene_state.spot_lights[i].shadow_opacity <= 0.0f) {
-			active_lights.push_back({ RS::LIGHT_SPOT, i });
-			active_light_idx++;
+			positional_active_lights.push_back({ RS::LIGHT_SPOT, i });
 		} else {
 			shadow_lights.push_back({ RS::LIGHT_SPOT, i });
 			shadow_light_idx++;
 		}
 	}
 
-	// Update total_lights to the filtered count
-	total_lights = active_light_idx;
+	// Minimise merged chunk AABBs first,
+	_gl_cluster_positional_lights(positional_active_lights);
 
-	if (total_lights > 0) {
-		// Process unshadowed lights in chunks
-		for (int chunk_start = 0; chunk_start < total_lights; chunk_start += chunk_capacity) {
-			if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
-				break;
-			}
-			int chunk_count = MIN(chunk_capacity, total_lights - chunk_start);
+	// then render,
+	_render_active_light_chunks<p_pass_mode>(directional_active_lights, chunk_capacity, p_params, p_render_data, p_element_count, p_alpha_pass);
+	_render_active_light_chunks<p_pass_mode>(positional_active_lights, chunk_capacity, p_params, p_render_data, p_element_count, p_alpha_pass);
 
-			// Capture the current chunk mask
-			scene_state.active_chunk_light_count = static_cast<uint32_t>(chunk_count);
-			scene_state.active_chunk_directional_mask = 0;
-			scene_state.active_chunk_positional_mask = 0;
-			_gl_set_light_chunk_state(chunk_count);
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_additive_light_passes: chunk boundary begin");
-
-			glMatrixMode(GL_MODELVIEW);
-			GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
-
-			bool chunk_has_directional = false;
-			bool chunk_bounds_init = false;
-			AABB chunk_bounds;
-
-			for (int i = 0; i < chunk_count; i++) {
-				_gl_setup_active_light_and_bounds(active_lights[chunk_start + i], i, chunk_has_directional, chunk_bounds_init, chunk_bounds);
-			}
-
-			scene_state.has_active_light_bounds = !chunk_has_directional && chunk_bounds_init;
-			scene_state.active_light_bounds = chunk_bounds;
-
-			// We flag this as a replay pass so the batcher bypasses geometry repacking
-			// and uses the VBO offsets calculated during the base pass.
-			_render_list_template<p_pass_mode>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
-			scene_state.has_active_light_bounds = false;
-
-			// Reset current chunk
-			scene_state.active_chunk_light_count = 0;
-			scene_state.active_chunk_directional_mask = 0;
-			scene_state.active_chunk_positional_mask = 0;
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_additive_light_passes: chunk boundary end");
-		}
-	}
-
-	// Clean up lights
+	// then clean them up,
 	scene_state.has_active_light_bounds = false;
 	_gl_set_light_chunk_state(0);
 
-	// Process shadowed lights.
+	// finally, process shadowed lights.
 	// Shadows must be done sequentially and cannot be chunked
 	for (int i = 0; i < shadow_light_idx; i++) {
 		_render_light_shadows<PASS_MODE_SHADOW_PROJECTION>(p_params, p_render_data, p_element_count, p_alpha_pass, shadow_lights[i]);

@@ -508,6 +508,18 @@ public:
 		LocalVector<CachedBatchSlot3D> cached_slots;
 	};
 
+	// Precomputed world-space culling volume for omni (sphere) and spot (sphere + cone) positional lights.
+	struct PositionalLightCullData {
+		Vector3 position;
+		Vector3 direction; // Normalised forward emission axis (spot lights only).
+		float radius = 0.0f;
+		float radius_sq = 0.0f;
+		float cos_angle = -1.0f;
+		float sin_angle = 0.0f;
+		bool is_spot = false;
+	};
+
+	// Main batcher data
 	struct BatchData3D {
 		BatchData3D() {
 			reset_scene();
@@ -1028,6 +1040,62 @@ protected:
 		}
 		return appropiate_batch_tier;
 	}
+
+	// Builds a world-space PositionalLightCullData record from cached light fields.
+	_FORCE_INLINE_ static PositionalLightCullData _make_positional_light_cull_data(const Vector3 &p_position, const Vector3 &p_forward_dir, float p_inv_radius, float p_cos_angle, float p_sin_angle, bool p_is_spot) {
+		PositionalLightCullData data;
+		data.position = p_position;
+		data.direction = p_forward_dir;
+		data.radius = (p_inv_radius > 0.0f) ? (1.0f / p_inv_radius) : 0.0f;
+		data.radius_sq = data.radius * data.radius;
+		data.cos_angle = p_cos_angle;
+		data.sin_angle = p_sin_angle;
+		data.is_spot = p_is_spot;
+		return data;
+	}
+
+	// Exact sphere-vs-AABB intersection test using clamped closest-point squared distance.
+	_FORCE_INLINE_ static bool _sphere_intersects_aabb(const Vector3 &p_center, float p_radius_sq, const AABB &p_aabb) {
+		const Vector3 aabb_min = p_aabb.position;
+		const Vector3 aabb_max = p_aabb.position + p_aabb.size;
+		const Vector3 closest(
+				CLAMP(p_center.x, aabb_min.x, aabb_max.x),
+				CLAMP(p_center.y, aabb_min.y, aabb_max.y),
+				CLAMP(p_center.z, aabb_min.z, aabb_max.z));
+		return (closest - p_center).length_squared() <= p_radius_sq;
+	}
+
+	// Tests a world-space AABB against a positional light sphere, adding a cone-vs-bounding-sphere test for narrow spotlights (< 90 deg half-angle).
+	_FORCE_INLINE_ static bool _positional_light_intersects_aabb(const PositionalLightCullData &p_light, const AABB &p_aabb) {
+		if (p_light.radius <= 0.0f) {
+			return false;
+		}
+		if (!_sphere_intersects_aabb(p_light.position, p_light.radius_sq, p_aabb)) {
+			return false;
+		}
+		if (!p_light.is_spot || p_light.cos_angle <= 0.0f) {
+			return true;
+		}
+
+		const Vector3 half_extents = p_aabb.size * 0.5f;
+		const Vector3 sphere_center = p_aabb.position + half_extents;
+		const float sphere_radius = half_extents.length();
+		const Vector3 to_sphere = sphere_center - p_light.position;
+		const float dist_sq = to_sphere.length_squared();
+		if (dist_sq <= (sphere_radius * sphere_radius)) {
+			return true;
+		}
+
+		const float axis_proj = to_sphere.dot(p_light.direction);
+		if (axis_proj < -sphere_radius || axis_proj > (sphere_radius + p_light.radius)) {
+			return false;
+		}
+
+		const float radial_dist = Math::sqrt(MAX(0.0f, dist_sq - (axis_proj * axis_proj)));
+		const float cone_dist = (p_light.cos_angle * radial_dist) - (axis_proj * p_light.sin_angle);
+		return cone_dist <= sphere_radius;
+	}
+
 	uint32_t _get_effective_dynamic_vertex_limit() const;
 	bool _should_use_static_vbo_loop(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, uint32_t p_surf_flags) const;
 	bool _should_use_mpi(uint32_t p_base_verts, uint32_t p_base_indices, uint32_t p_instances, bool p_is_multimesh, bool p_is_strip, bool p_is_dynamic, uint32_t p_surf_flags) const;

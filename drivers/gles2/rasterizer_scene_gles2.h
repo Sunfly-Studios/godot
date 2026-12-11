@@ -219,6 +219,10 @@ private:
 
 		float world_position[3];
 		uint32_t bake_mode;
+
+		// World-space forward emission axis and precomputed half-angle sine for CPU spot cone culling.
+		float world_direction[3];
+		float sin_spot_angle;
 	};
 	static_assert(sizeof(LightData) % 16 == 0, "LightData size must be a multiple of 16 bytes");
 
@@ -483,8 +487,29 @@ private:
 		return AABB(pos - ext, ext * 2.0f);
 	}
 
-	_FORCE_INLINE_ bool _is_aabb_culled_by_positional_light(const AABB &p_aabb, const LightData &p_light) const {
-		return !_compute_positional_light_aabb(p_light).intersects(p_aabb);
+	_FORCE_INLINE_ bool _is_aabb_culled_by_positional_light(const AABB &p_aabb, const LightData &p_light, bool p_is_spot = false) const {
+		const Vector3 light_pos(p_light.world_position[0], p_light.world_position[1], p_light.world_position[2]);
+		const Vector3 forward_dir(p_light.world_direction[0], p_light.world_direction[1], p_light.world_direction[2]);
+		const BatchType::PositionalLightCullData cull = BatchType::_make_positional_light_cull_data(light_pos, forward_dir, p_light.inv_radius, p_light.cos_spot_angle, p_light.sin_spot_angle, p_is_spot);
+		return !BatchType::_positional_light_intersects_aabb(cull, p_aabb);
+	}
+
+	_FORCE_INLINE_ bool _is_aabb_culled_by_positional_light_chunk(const AABB &p_aabb, const LightData *p_lights, const uint32_t *p_chunk_ids, uint32_t p_chunk_count, bool p_is_spot = false) const {
+		for (uint32_t i = 0; i < p_chunk_count; i++) {
+			if (!_is_aabb_culled_by_positional_light(p_aabb, p_lights[p_chunk_ids[i]], p_is_spot)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	_FORCE_INLINE_ bool _light_cache_has_any_in_chunk(const LocalVector<uint32_t> &p_light_cache, const uint32_t *p_chunk_ids, uint32_t p_chunk_count) const {
+		for (uint32_t i = 0; i < p_chunk_count; i++) {
+			if (p_light_cache.has(p_chunk_ids[i])) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	_FORCE_INLINE_ bool _budget_is_enabled() const {
@@ -552,11 +577,17 @@ private:
 		return input_mask;
 	}
 
+	_FORCE_INLINE_ bool _is_any_additive_replay() const {
+		return scene_state.is_directional_additive_replay || scene_state.is_positional_additive_replay;
+	}
+
 	_FORCE_INLINE_ SceneShaderGLES2::ShaderVariant _get_shader_variant(bool p_promote_to_instancing) const {
 		if (_batch_util_is_depth_pass()) {
 			return p_promote_to_instancing ? SceneShaderGLES2::MODE_DEPTH_INSTANCING : SceneShaderGLES2::MODE_DEPTH;
 		} else if (scene_state.is_directional_additive_replay) {
 			return p_promote_to_instancing ? SceneShaderGLES2::MODE_ADDITIVE_DIRECTIONAL_INSTANCING : SceneShaderGLES2::MODE_ADDITIVE_DIRECTIONAL;
+		} else if (scene_state.is_positional_additive_replay) {
+			return p_promote_to_instancing ? SceneShaderGLES2::MODE_ADDITIVE_INSTANCING : SceneShaderGLES2::MODE_ADDITIVE;
 		}
 		return p_promote_to_instancing ? SceneShaderGLES2::MODE_COLOR_INSTANCING : SceneShaderGLES2::MODE_COLOR;
 	}
@@ -572,8 +603,24 @@ private:
 			spec_constants |= SceneShaderGLES2::RENDER_MATERIAL;
 		} else if (scene_state.is_directional_additive_replay) {
 			spec_constants = ((spec_constants & ~SceneShaderGLES2::BASE_PASS) & ~SceneShaderGLES2::DISABLE_LIGHT_DIRECTIONAL) | SceneShaderGLES2::USE_ADDITIVE_LIGHTING;
+		} else if (scene_state.is_positional_additive_replay) {
+			const uint64_t light_spec_flag = (scene_state.current_positional_additive_type == ADDITIVE_LIGHT_OMNI)
+					? SceneShaderGLES2::ADDITIVE_OMNI
+					: SceneShaderGLES2::ADDITIVE_SPOT;
+			spec_constants = (spec_constants & ~SceneShaderGLES2::BASE_PASS) | SceneShaderGLES2::USE_ADDITIVE_LIGHTING | light_spec_flag;
 		}
 		return spec_constants;
+	}
+
+	// Populates scratch vector for the active pass-level positional additive replay and returns true if any lights intersect.
+	template <bool p_is_batch>
+	_FORCE_INLINE_ bool _has_active_positional_replay_lights(const GeometryInstanceSurface *p_surf = nullptr) {
+		if (scene_state.current_positional_additive_type == ADDITIVE_LIGHT_OMNI) {
+			_batch_util_get_unique_light_vector<ADDITIVE_LIGHT_OMNI, p_is_batch>(scene_state.group_omni_lights_scratch, p_surf);
+			return !scene_state.group_omni_lights_scratch.is_empty();
+		}
+		_batch_util_get_unique_light_vector<ADDITIVE_LIGHT_SPOT, p_is_batch>(scene_state.group_spot_lights_scratch, p_surf);
+		return !scene_state.group_spot_lights_scratch.is_empty();
 	}
 
 	// Invalidates the state hash cache if it has been mutated
@@ -690,10 +737,11 @@ private:
 		const uint32_t count = cache.size();
 		for (uint32_t l = 0; l < count; l++) {
 			const uint32_t gl_id = cache[l];
+			constexpr bool is_spot = (p_additive_light_type == ADDITIVE_LIGHT_SPOT);
 			if (
 				gl_id < max_count &&
 				!r_unique_lights.has(gl_id) &&
-				!_is_aabb_culled_by_positional_light(p_cull_aabb, lights[gl_id])
+				!_is_aabb_culled_by_positional_light(p_cull_aabb, lights[gl_id], is_spot)
 			) {
 				r_unique_lights.push_back(gl_id);
 			}
@@ -936,11 +984,26 @@ private:
 		};
 		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
 
+		static constexpr uint32_t MAX_ADDITIVE_BATCH_LIGHTS = 4U;
+
 		struct ProgramCameraStateKey {
 			uint64_t version_id = 0;
 			uint64_t spec_constants = 0;
 			uint32_t variant = 0;
 			uint32_t generation = 0;
+		};
+
+		struct AdditiveLightSlotLocations {
+			GLint position_inv_radius = -1;
+			GLint direction_size = -1;
+			GLint color_attenuation = -1;
+			GLint cone_attenuation_angle_specular_shadow = -1;
+		};
+
+		struct ProgramAdditiveLightLocations {
+			GLuint program = 0;
+			AdditiveLightSlotLocations omni[MAX_ADDITIVE_BATCH_LIGHTS];
+			AdditiveLightSlotLocations spot[MAX_ADDITIVE_BATCH_LIGHTS];
 		};
 
 		UBO ubo;
@@ -1179,6 +1242,44 @@ private:
 			return false;
 		}
 
+		_FORCE_INLINE_ static void _query_additive_light_array_locations(GLuint p_program, const char *p_array_name, AdditiveLightSlotLocations r_slots[MAX_ADDITIVE_BATCH_LIGHTS]) {
+			char name_buf[96] = {};
+			for (uint32_t i = 0; i < MAX_ADDITIVE_BATCH_LIGHTS; i++) {
+				r_slots[i].position_inv_radius = glGetUniformLocation(p_program, name_buf);
+				r_slots[i].direction_size = glGetUniformLocation(p_program, name_buf);
+				r_slots[i].color_attenuation = glGetUniformLocation(p_program, name_buf);
+				r_slots[i].cone_attenuation_angle_specular_shadow = glGetUniformLocation(p_program, name_buf);
+			}
+		}
+
+		// Returns cached struct-array uniform locations for the currently linked GL program.
+		const ProgramAdditiveLightLocations &get_or_query_additive_light_locations(GLuint p_program) {
+			const uint32_t count = program_additive_light_loc_cache.size();
+			ProgramAdditiveLightLocations *entries = program_additive_light_loc_cache.ptr();
+			for (uint32_t i = 0; i < count; i++) {
+				if (entries[i].program == p_program) {
+					return entries[i];
+				}
+			}
+
+			ProgramAdditiveLightLocations entry;
+			entry.program = p_program;
+			_query_additive_light_array_locations(p_program, "omni_lights", entry.omni);
+			_query_additive_light_array_locations(p_program, "spot_lights", entry.spot);
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::get_or_query_additive_light_locations: glGetUniformLocation");
+			program_additive_light_loc_cache.push_back(entry);
+			return program_additive_light_loc_cache[count];
+		}
+
+		// Advances the pass generation counter so camera/pass uniforms re-upload once per program.
+		_FORCE_INLINE_ void bump_camera_pass_generation() {
+			camera_pass_generation++;
+			if (unlikely(camera_pass_generation == 0)) {
+				program_camera_state_cache.clear();
+				camera_pass_generation = 1;
+			}
+		}
+
 		bool texscreen_copied = false;
 		bool used_screen_texture = false;
 		bool used_normal_texture = false;
@@ -1187,6 +1288,8 @@ private:
 		SceneShaderGLES2::ShaderVariant current_shader_variant = SceneShaderGLES2::MODE_COLOR;
 		bool additive_pass_mutated_state = false;
 		bool is_directional_additive_replay = false;
+		bool is_positional_additive_replay = false;
+		AdditiveLightType current_positional_additive_type = ADDITIVE_LIGHT_OMNI;
 		uint32_t current_directional_light_index = 0;
 		Vector2 current_uv_offset = Vector2(0, 0);
 		bool transparent_bg = false;
@@ -1196,6 +1299,7 @@ private:
 
 		uint32_t camera_pass_generation = 0;
 		LocalVector<ProgramCameraStateKey> program_camera_state_cache;
+		LocalVector<ProgramAdditiveLightLocations> program_additive_light_loc_cache;
 
 		LightData *omni_lights = nullptr;
 		LightData *spot_lights = nullptr;
@@ -1315,6 +1419,9 @@ private:
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _render_directional_light_replay_pass(RenderListParameters *p_params, const RenderDataGLES2 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false);
 
+	template <PassMode p_pass_mode>
+	_FORCE_INLINE_ void _render_positional_light_replay_pass(RenderListParameters *p_params, const RenderDataGLES2 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false);
+
 	/* BATCH API */
 
 	struct BatchBoundGeometryStateGLES2 {
@@ -1349,13 +1456,16 @@ private:
 	};
 
 	template <AdditiveLightType p_light_type>
-	_FORCE_INLINE_ void _upload_additive_light_uniforms(uint32_t p_light_gl_id, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
+	_FORCE_INLINE_ void _upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
+
+	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
+	_FORCE_INLINE_ void _batch_util_dispatch_positional_light_chunks(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_pass_spec, GLint p_palette_loc, GLint p_color_palette_loc);
 
 	template <BatchLaneGLES2 p_lane>
-	_FORCE_INLINE_ void _batch_util_draw_surface_ranges(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, const LightData *p_cull_light = nullptr, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI, uint32_t p_light_gl_id = 0);
+	_FORCE_INLINE_ void _batch_util_draw_surface_ranges(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI);
 
-	template <BatchLaneGLES2 p_lane>
-	_FORCE_INLINE_ void _batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc = -1, GLint p_color_palette_loc = -1, const LightData *p_cull_light = nullptr, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI, uint32_t p_light_gl_id = 0);
+	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI>
+	_FORCE_INLINE_ void _batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc = -1, GLint p_color_palette_loc = -1, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0);
 
 	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
 	_FORCE_INLINE_ void _batch_util_render_lane_additive_light_type(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_additive_base_spec);
@@ -1418,7 +1528,7 @@ private:
 
 	// Lane 5: MPI
 	bool _batch_render_mpi(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent);
-	bool _batch_dispatch_mpi_chunks(const BatchType::Batch3D &p_batch, RS::PrimitiveType p_primitive, const BatchBoundGeometryStateGLES2 &p_bound_state, GLint p_palette_loc, GLint p_color_palette_loc = -1, const LightData *p_cull_light = nullptr);
+	bool _batch_dispatch_mpi_chunks(const BatchType::Batch3D &p_batch, RS::PrimitiveType p_primitive, const BatchBoundGeometryStateGLES2 &p_bound_state, GLint p_palette_loc, GLint p_color_palette_loc = -1, const LightData *p_cull_lights = nullptr, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0, bool p_is_spot = false);
 	void _batch_util_mpi_flush_chunk(GLint p_palette_loc, const float *p_palette_buf, GLint p_color_palette_loc, const float *p_color_palette_buf, uint32_t &r_chunk_count, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state);
 	void _batch_util_mpi_push_transform(const Transform3D &p_xform, const Color &p_color, GLint p_palette_loc, float *p_palette_buf, GLint p_color_palette_loc, float *p_color_palette_buf, uint32_t &r_chunk_count, uint32_t p_cap, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state);
 

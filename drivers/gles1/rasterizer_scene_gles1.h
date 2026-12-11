@@ -916,9 +916,13 @@ private:
 		GLES1::Router::light_modelv(GL_LIGHT_MODEL_AMBIENT, ambient_col);
 	}
 
+	_FORCE_INLINE_ int _get_light_chunk_capacity() const {
+		return MAX(0, MIN(GLES1_CONFIG->max_lights - 1, static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)));
+	}
+
 	_FORCE_INLINE_ void _gl_set_light_chunk_state(int p_active_count) {
 		const int max_lights = GLES1_CONFIG->max_lights;
-		const int limit = MIN(max_lights - 1, static_cast<int>(SceneState::MAX_CHUNK_LIGHTS));
+		const int limit = _get_light_chunk_capacity();
 		const int clamped = CLAMP(p_active_count, 0, limit);
 		uint32_t mask = 0;
 		for (int i = 0; i < max_lights - 1; i++) {
@@ -1283,6 +1287,76 @@ private:
 		uint32_t index = 0;
 	};
 
+	// Spatial clustering entry pairing a positional light with its 30-bit Morton code.
+	struct SpatialLightEntry {
+		uint32_t morton_code = 0;
+		GlActiveLight light;
+	};
+
+	// Ascending comparator for sorting positional lights along a 3D Morton curve.
+	struct SpatialLightEntrySort {
+		_FORCE_INLINE_ bool operator()(const SpatialLightEntry &p_a, const SpatialLightEntry &p_b) const {
+			return p_a.morton_code < p_b.morton_code;
+		}
+	};
+
+	// Expands the lower 10 bits of an integer so each bit is separated
+	// by two zero bits for 3D Morton encoding.
+	_FORCE_INLINE_ static uint32_t _morton_expand_bits_10(uint32_t p_v) {
+		p_v &= 0x000003FFU;
+		p_v = (p_v | (p_v << 16)) & 0x030000FFU;
+		p_v = (p_v | (p_v << 8)) & 0x0300F00FU;
+		p_v = (p_v | (p_v << 4)) & 0x030C30C3U;
+		p_v = (p_v | (p_v << 2)) & 0x09249249U;
+		return p_v;
+	}
+
+	// Returns the world-space position of an active omni or spot light entry.
+	_FORCE_INLINE_ Vector3 _get_positional_light_position(const GlActiveLight &p_light) const {
+		const LightData &ld = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_lights[p_light.index] : scene_state.spot_lights[p_light.index];
+		return Vector3(ld.position[0], ld.position[1], ld.position[2]);
+	}
+
+	// Reorders unshadowed positional lights by 3D Morton code so
+	// each hardware chunk covers tighter world-space bounds.
+	_FORCE_INLINE_ void _gl_cluster_positional_lights(LocalVector<GlActiveLight> &r_lights) const {
+		const uint32_t count = r_lights.size();
+		if (count <= 1U) {
+			return;
+		}
+
+		Vector3 min_pos = _get_positional_light_position(r_lights[0]);
+		Vector3 max_pos = min_pos;
+		for (uint32_t i = 1U; i < count; i++) {
+			const Vector3 pos = _get_positional_light_position(r_lights[i]);
+			min_pos = min_pos.min(pos);
+			max_pos = max_pos.max(pos);
+		}
+
+		const Vector3 extent = max_pos - min_pos;
+		const float inv_x = (extent.x > 1e-4f) ? (1023.0f / extent.x) : 0.0f;
+		const float inv_y = (extent.y > 1e-4f) ? (1023.0f / extent.y) : 0.0f;
+		const float inv_z = (extent.z > 1e-4f) ? (1023.0f / extent.z) : 0.0f;
+
+		LocalVector<SpatialLightEntry> entries;
+		entries.resize(count);
+		for (uint32_t i = 0; i < count; i++) {
+			const Vector3 rel = _get_positional_light_position(r_lights[i]) - min_pos;
+			const uint32_t qx = static_cast<uint32_t>(CLAMP(rel.x * inv_x, 0.0f, 1023.0f));
+			const uint32_t qy = static_cast<uint32_t>(CLAMP(rel.y * inv_y, 0.0f, 1023.0f));
+			const uint32_t qz = static_cast<uint32_t>(CLAMP(rel.z * inv_z, 0.0f, 1023.0f));
+			entries[i].morton_code = (_morton_expand_bits_10(qx) << 2) | (_morton_expand_bits_10(qy) << 1) | _morton_expand_bits_10(qz);
+			entries[i].light = r_lights[i];
+		}
+
+		SortArray<SpatialLightEntry, SpatialLightEntrySort> sorter;
+		sorter.sort(entries.ptr(), count);
+
+		for (uint32_t i = 0; i < count; i++) {
+			r_lights[i] = entries[i].light;
+		}
+	}
+
 	/* UTILITIES */
 
 	struct MultiMeshInstanceData {
@@ -1427,8 +1501,14 @@ private:
 			}
 			const AABB l_aabb = _compute_positional_light_aabb(ld);
 			if (p_slot_idx >= 0 && p_slot_idx < static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)) {
+				const bool is_spot = (p_light.type == RS::LIGHT_SPOT);
+				const Vector3 light_pos(ld.position[0], ld.position[1], ld.position[2]);
+				// Data is stored in world-space +Z. Negate to match the spotlight emission axis.
+				const Vector3 forward_dir(-ld.direction[0], -ld.direction[1], -ld.direction[2]);
+				const float sin_angle = is_spot ? Math::sqrt(MAX(0.0f, 1.0f - (ld.cos_spot_angle * ld.cos_spot_angle))) : 0.0f;
 				scene_state.active_chunk_positional_mask |= (1U << p_slot_idx);
 				scene_state.active_chunk_light_bounds[p_slot_idx] = l_aabb;
+				scene_state.active_chunk_light_cull[p_slot_idx] = BatchType::_make_positional_light_cull_data(light_pos, forward_dir, ld.inv_radius, ld.cos_spot_angle, sin_angle, is_spot);
 			}
 			if (!r_bounds_init) {
 				r_bounds = l_aabb;
@@ -1456,7 +1536,9 @@ private:
 			if (!scene_state.has_active_light_bounds || scene_state.active_light_bounds.intersects(p_aabb)) {
 				for (uint32_t i = 0; i < scene_state.active_chunk_light_count; i++) {
 					const uint32_t bit = (1U << i);
-					if ((pos_mask & bit) && scene_state.active_chunk_light_bounds[i].intersects(p_aabb)) {
+					// Reject non-intersecting batches using exact
+					// sphere-vs-AABB and spot cone tests.
+					if ((pos_mask & bit) && scene_state.active_chunk_light_bounds[i].intersects(p_aabb) && BatchType::_positional_light_intersects_aabb(scene_state.active_chunk_light_cull[i], p_aabb)) {
 						desired_mask |= bit;
 					}
 				}
@@ -1914,6 +1996,7 @@ private:
 				glDisableClientState(GL_MATRIX_INDEX_ARRAY_OES);
 				glDisableClientState(GL_WEIGHT_ARRAY_OES);
 			}
+			base_pass_directional_light_mask = 0;
 			glDisable(GL_COLOR_MATERIAL);
 			glDisable(GL_LIGHTING);
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::reset_gl_state: texture and lighting scrub");
@@ -1988,7 +2071,10 @@ private:
 		uint32_t active_chunk_directional_mask = 0;
 		uint32_t active_chunk_positional_mask = 0;
 		uint32_t active_light_enable_mask = 0;
+		// Bitmask of unshadowed directional light indices already evaluated during the base pass.
+		uint32_t base_pass_directional_light_mask = 0;
 		AABB active_chunk_light_bounds[MAX_CHUNK_LIGHTS];
+		BatchType::PositionalLightCullData active_chunk_light_cull[MAX_CHUNK_LIGHTS];
 		LocalVector<uint8_t> immediate_modulated_colors;
 		bool immediate_surface_has_colors = false;
 		float immediate_distance_fade_alpha = 1.0f;
@@ -2113,6 +2199,9 @@ private:
 
 	template <PassMode p_pass_mode>
 	_FORCE_INLINE_ void _render_list_template(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass = false, bool p_replay = false);
+
+	template <PassMode p_pass_mode>
+	void _render_active_light_chunks(const LocalVector<GlActiveLight> &p_lights, int p_chunk_capacity, RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass);
 
 	template <PassMode p_pass_mode>
 	void _render_additive_light_passes(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass = false);
