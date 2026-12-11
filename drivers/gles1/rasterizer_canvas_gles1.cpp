@@ -2210,8 +2210,9 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 						ris.current_clip = nullptr;
 						reclip = true;
 					}
+					RendererCanvasRender::Item::CanvasGroup *canvas_group = ci->canvas_group_owner->canvas_group;
 
-					if (ci->canvas_group_owner->canvas_group->mode != RS::CANVAS_GROUP_MODE_TRANSPARENT) {
+					if (canvas_group && canvas_group->mode != RS::CANVAS_GROUP_MODE_TRANSPARENT) {
 						// Copy the clean scene background from the main framebuffer into the backbuffer first,
 						// before drawing the owner item.
 						Rect2i group_rect = ci->canvas_group_owner->global_rect_cache;
@@ -2223,7 +2224,7 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 						reclip = true;
 						ris.current_clip = nullptr;
 
-						if (ci->canvas_group_owner->canvas_group->mode == RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+						if (canvas_group->mode == RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
 							ci->canvas_group_owner->use_canvas_group = false;
 
 							GLES1::CanvasMaterialData *owner_mat_data = nullptr;
