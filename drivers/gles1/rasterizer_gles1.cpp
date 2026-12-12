@@ -227,23 +227,25 @@ RasterizerGLES1 *RasterizerGLES1::singleton = nullptr;
 
 #ifdef EGL_ENABLED
 void *_egl_load_function_wrapper_gles1(const char *p_name) {
-	void *ptr = (void *)eglGetProcAddress(p_name);
+	void *ptr = nullptr;
 
 #ifdef ANDROID_ENABLED
+	// Try dlsym first for older drivers that report
+	// null for core ES functions
+	static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
+	if (gles_cm_dll) {
+		ptr = dlsym(gles_cm_dll, p_name);
+	}
 	if (!ptr) {
-		// Fallback for core functions on old Android versions
-		static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
-		if (gles_cm_dll) {
-			ptr = dlsym(gles_cm_dll, p_name);
-		}
-		if (!ptr) {
-			static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
-			if (gles_cl_dll) {
-				ptr = dlsym(gles_cl_dll, p_name);
-			}
+		static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
+		if (gles_cl_dll) {
+			ptr = dlsym(gles_cl_dll, p_name);
 		}
 	}
 #endif
+	if (!ptr) {
+		ptr = (void *)eglGetProcAddress(p_name);
+	}
 	return ptr;
 }
 #endif

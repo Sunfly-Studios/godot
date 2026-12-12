@@ -501,7 +501,11 @@ Config::Config() {
 	support_cubemap = _probe_cubemap();
 	support_depth_texture = _probe_depth_texture();
 	support_shadow = support_depth_texture && _probe_texture_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-	support_npot_repeat_mipmap = _probe_npot();
+	if (is_desktop_gl) {
+		support_npot_repeat_mipmap = (parsed_major >= 2 || extensions.has("GL_ARB_texture_non_power_of_two")) && _probe_npot();
+	} else {
+		support_npot_repeat_mipmap = extensions.has("GL_OES_texture_npot") && _probe_npot();
+	}
 	support_mirrored_repeat = _probe_texture_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
 	support_texture_env_add = _probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
 	if (!is_gles_1_0 || extensions.has("GL_OES_texture_env_crossbar") || extensions.has("GL_ARB_texture_env_combine")) {

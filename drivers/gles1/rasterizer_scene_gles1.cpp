@@ -6489,7 +6489,12 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	Color clear_color = texture_storage->get_default_clear_color();
-	if (!is_reflection_probe && rb.is_valid() && rb->render_target.is_valid()) {
+	if (
+		!is_reflection_probe &&
+		rb.is_valid() &&
+		rb->render_target.is_valid() &&
+		texture_storage->render_target_is_clear_requested(rb->render_target)
+	) {
 		clear_color = texture_storage->render_target_get_clear_request_color(rb->render_target);
 	}
 	Size2i screen_size(1, 1);

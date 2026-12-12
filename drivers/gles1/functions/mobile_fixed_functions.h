@@ -40,18 +40,19 @@
 
 // TODO (MBCX): To unify this loader once this is done
 static void *_gles1_resolve_symbol(const char *p_name) {
-	void *ptr = (void *)eglGetProcAddress(p_name);
-	if (!ptr) {
-		static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
-		if (gles_cm_dll) {
-			ptr = dlsym(gles_cm_dll, p_name);
-		}
+	void *ptr = nullptr;
+	static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
+	if (gles_cm_dll) {
+		ptr = dlsym(gles_cm_dll, p_name);
 	}
 	if (!ptr) {
 		static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
 		if (gles_cl_dll) {
 			ptr = dlsym(gles_cl_dll, p_name);
 		}
+	}
+	if (!ptr) {
+		ptr = (void *)eglGetProcAddress(p_name);
 	}
 	return ptr;
 }
