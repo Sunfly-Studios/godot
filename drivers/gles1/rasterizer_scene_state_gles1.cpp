@@ -891,6 +891,20 @@ bool RasterizerSceneGLES1::_batch_util_resolve_batch_buffers(const BatchType::Ba
 	return true;
 }
 
+const uint8_t* RasterizerSceneGLES1::_batch_util_resolve_base_ptr(GLuint &r_gl_vbo, const uint32_t &r_offset) {
+	const uint8_t *ptr = nullptr;
+	if (r_gl_vbo != 0) {
+		glBindBuffer(GL_ARRAY_BUFFER, r_gl_vbo);
+		ptr = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(r_offset));
+	} else {
+		if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+		}
+		ptr = bdata.unit_vertices.get_data() + r_offset;
+	}
+	return ptr;
+}
+
 void RasterizerSceneGLES1::_batch_util_cleanup_transient_pools() {
 	if (GLES1_CONFIG->support_vbo && !bdata.transient_overflow_pools.is_empty()) {
 		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();

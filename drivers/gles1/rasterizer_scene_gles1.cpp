@@ -1436,8 +1436,8 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		GLuint uvw_vbo = sky ? sky->sky_uvw_vbo : sky_globals.fallback_sky_uvw_vbo;
 
 		const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-		const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
-		GLES1::GLfixed_t uvw_x[12];
+		const GLenum coord_type = _gl_is_fixed_coord_type();
+		GLES1::GLfixed_t uvw_x[12] = {};
 		const void *uvw_upload_ptr = uvw_ptr;
 		if (is_cl) {
 			for (int i = 0; i < 12; i++) {
@@ -1505,7 +1505,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: Sky matrix setup (Dome)");
 
 		const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-		const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+		const GLenum coord_type = _gl_is_fixed_coord_type();
 		LocalVector<GLES1::GLfixed_t> dome_uvw_x;
 
 		if (
@@ -1755,7 +1755,7 @@ void RasterizerSceneGLES1::_draw_sky_suns(Sky *p_sky, float p_scale, float p_ene
 		GLES1::Router::color4(r, g, b, 1.0f);
 
 		if (is_cl) {
-			GLES1::GLfixed_t sun_verts_x[12];
+			GLES1::GLfixed_t sun_verts_x[12] = {};
 			for (int k = 0; k < 12; k++) {
 				sun_verts_x[k] = _gl_float_to_fixed16(sun_verts[k]);
 			}
@@ -1991,7 +1991,7 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 					}
 
 					const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-					const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+					const GLenum coord_type = _gl_is_fixed_coord_type();
 					LocalVector<GLES1::GLfixed_t> face_verts_x;
 					LocalVector<GLES1::GLfixed_t> face_uvw_x;
 
@@ -3833,20 +3833,9 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	const uint32_t vbo_byte_ofs = _render_item_state.curr_batch ? _render_item_state.curr_batch->vbo_byte_offset : 0;
 	const uint32_t ibo_byte_ofs = _render_item_state.curr_batch ? _render_item_state.curr_batch->ibo_byte_offset : 0;
 
-	const uint8_t *base_ptr = nullptr;
-	if (gl_vbo != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, gl_vbo);
-		base_ptr = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(vbo_byte_ofs));
-	} else {
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-		base_ptr = bdata.unit_vertices.get_data() + vbo_byte_ofs;
-	}
-
+	const uint8_t *base_ptr = _batch_util_resolve_base_ptr(gl_vbo, vbo_byte_ofs);
 	const BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
-
-	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
+	const GLenum coord_type = _gl_is_fixed_coord_type();
 
 	// Bind interleaved attribute pointers for position, quantized SNORM8 normal, UV, and RGBA8 color.
 	glVertexPointer(3, coord_type, stride, base_ptr + ofs.pos);
@@ -4078,20 +4067,10 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 
 	GLMatrixPaletteScope palette_scope(true, &scene_state.matrix_palette_active);
 
-	const uint8_t *base_ptr = nullptr;
-	if (gl_vbo != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, gl_vbo);
-		base_ptr = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(p_batch.vbo_byte_offset));
-	} else {
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-		base_ptr = bdata.unit_vertices.get_data() + p_batch.vbo_byte_offset;
-	}
-
+	const uint8_t *base_ptr = _batch_util_resolve_base_ptr(gl_vbo, p_batch.vbo_byte_offset);
 	const BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
+	const GLenum coord_type = _gl_is_fixed_coord_type();
 
-	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 	glVertexPointer(3, coord_type, stride, base_ptr + ofs.pos);
 	if (is_depth_alpha) {
 		glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);

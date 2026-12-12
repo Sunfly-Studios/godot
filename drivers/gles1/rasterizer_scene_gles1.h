@@ -549,6 +549,9 @@ private:
 	void _gl_setup_material_pass(const GLES1::SceneMaterialData *p_material_data, bool p_is_additive, float p_alpha_fade = 1.0f);
 	void _gl_setup_fog(const GLES1::SceneMaterialData *p_material_data);
 	void _gl_setup_uv2_material_pass(GLES1::SceneMaterialData *p_material_data, uint64_t p_spec_constants);
+	_FORCE_INLINE_ GLenum _gl_is_fixed_coord_type() {
+		return (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
+	}
 
 	/* GL LIGHTING STATE & CLUSTERING */
 
@@ -747,6 +750,7 @@ private:
 
 	bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT);
 	bool _batch_util_resolve_batch_buffers(const BatchType::Batch3D *p_batch, GLuint &r_gl_vbo, GLuint &r_gl_ibo);
+	const uint8_t *_batch_util_resolve_base_ptr(GLuint &r_gl_vbo, const uint32_t &r_offset);
 	void _batch_util_cleanup_transient_pools();
 	void _batch_util_reset_vbo_pools();
 
