@@ -746,6 +746,7 @@ private:
 	/* BATCH VBO POOL LIFECYCLE */
 
 	bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT);
+	bool _batch_util_resolve_batch_buffers(const BatchType::Batch3D *p_batch, GLuint &r_gl_vbo, GLuint &r_gl_ibo);
 	void _batch_util_cleanup_transient_pools();
 	void _batch_util_reset_vbo_pools();
 

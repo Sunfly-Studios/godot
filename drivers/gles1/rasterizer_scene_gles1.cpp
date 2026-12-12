@@ -3747,35 +3747,9 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	}
 
 	// Resolve the pooled VBO and IBO handles assigned to the active batch.
-	const bool use_transient = (
-		_render_item_state.curr_batch &&
-		_render_item_state.curr_batch->use_transient_vbo
-	);
-	uint32_t vbo_idx = _render_item_state.curr_batch ? _render_item_state.curr_batch->vbo_index : 0;
-	uint32_t gl_vbo = 0;
-	uint32_t gl_ibo = 0;
-	if (GLES1_CONFIG->support_vbo) {
-		if (use_transient) {
-			if (vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-				gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
-				gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
-			} else {
-				const uint32_t ovf_idx = vbo_idx - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
-				if (ovf_idx < bdata.transient_overflow_pools.size()) {
-					gl_vbo = bdata.transient_overflow_pools[ovf_idx].gl_vertex_buffer;
-					gl_ibo = bdata.transient_overflow_pools[ovf_idx].gl_index_buffer;
-				}
-			}
-		} else if (bdata.vbo_pool.size() > vbo_idx) {
-			gl_vbo = bdata.vbo_pool[vbo_idx].gl_vertex_buffer;
-			gl_ibo = bdata.vbo_pool[vbo_idx].gl_index_buffer;
-		}
-	}
-
-	if (gl_vbo == 0 && bdata.unit_vertices.get_data() == nullptr) {
-		return false;
-	}
-	if (gl_ibo == 0 && (bdata.indices.get_data() == nullptr || bdata.indices.size() == 0)) {
+	GLuint gl_vbo = 0;
+	GLuint gl_ibo = 0;
+	if (!_batch_util_resolve_batch_buffers(_render_item_state.curr_batch, gl_vbo, gl_ibo)) {
 		return false;
 	}
 
@@ -4057,30 +4031,9 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 		return false;
 	}
 
-	const uint32_t vbo_idx = p_batch.vbo_index;
 	GLuint gl_vbo = 0;
 	GLuint gl_ibo = 0;
-	if (GLES1_CONFIG->support_vbo) {
-		if (p_batch.use_transient_vbo) {
-			if (vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-				gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
-				gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
-			} else {
-				const uint32_t ovf_idx = vbo_idx - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
-				if (ovf_idx < bdata.transient_overflow_pools.size()) {
-					gl_vbo = bdata.transient_overflow_pools[ovf_idx].gl_vertex_buffer;
-					gl_ibo = bdata.transient_overflow_pools[ovf_idx].gl_index_buffer;
-				}
-			}
-		} else if (bdata.vbo_pool.size() > vbo_idx) {
-			gl_vbo = bdata.vbo_pool[vbo_idx].gl_vertex_buffer;
-			gl_ibo = bdata.vbo_pool[vbo_idx].gl_index_buffer;
-		}
-	}
-	if (gl_vbo == 0 && bdata.unit_vertices.get_data() == nullptr) {
-		return false;
-	}
-	if (gl_ibo == 0 && (bdata.indices.get_data() == nullptr || bdata.indices.size() == 0)) {
+	if (!_batch_util_resolve_batch_buffers(&p_batch, gl_vbo, gl_ibo)) {
 		return false;
 	}
 
