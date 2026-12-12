@@ -118,6 +118,27 @@ uint64_t RasterizerSceneGLES2::_resolve_effective_vertex_input_mask(const GLES2:
 	return input_mask;
 }
 
+RasterizerSceneGLES2::PassSurfaceState RasterizerSceneGLES2::_batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const {
+	PassSurfaceState state;
+	if (!p_surface) {
+		return state;
+	}
+
+	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
+	state.material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
+	state.shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
+
+	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
+		state.cull_mode = RS::CULL_MODE_DISABLED;
+	} else if (p_surface->shader) {
+		state.cull_mode = p_surface->shader->cull_mode;
+	} else if (state.shader) {
+		state.cull_mode = state.shader->cull_mode;
+	}
+
+	return state;
+}
+
 SceneShaderGLES2::ShaderVariant RasterizerSceneGLES2::_get_shader_variant(bool p_promote_to_instancing) const {
 	if (_batch_util_is_depth_pass()) {
 		return p_promote_to_instancing ? SceneShaderGLES2::MODE_DEPTH_INSTANCING : SceneShaderGLES2::MODE_DEPTH;

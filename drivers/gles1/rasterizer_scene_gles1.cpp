@@ -2429,35 +2429,15 @@ float RasterizerSceneGLES1::batch_get_item_depth(const GeometryInstanceSurface *
 	return look_vector.dot(to_object) - p_surface->owner->sorting_offset;
 }
 
-void RasterizerSceneGLES1::_batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface, GLES1::SceneMaterialData *&r_material, GLES1::SceneShaderData *&r_shader, RS::CullMode &r_cull_mode) const {
-	if (!p_surface) {
-		r_material = nullptr;
-		r_shader = nullptr;
-		r_cull_mode = RS::CULL_MODE_BACK;
-		return;
-	}
-
-	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
-	r_material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
-	r_shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
-
-	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
-		r_cull_mode = RS::CULL_MODE_DISABLED;
-	} else if (p_surface->shader) {
-		r_cull_mode = p_surface->shader->cull_mode;
-	} else if (r_shader) {
-		r_cull_mode = r_shader->cull_mode;
-	} else {
-		r_cull_mode = RS::CULL_MODE_BACK;
-	}
-}
-
 uint64_t RasterizerSceneGLES1::_batch_compute_canonical_material_id(const GLES1::SceneMaterialData *p_material, const GLES1::SceneShaderData *p_shader) const {
 	if (!p_material) {
 		return 0;
 	}
+	constexpr uint64_t MAGIC_MASK_BIT = 0xFFFFFULL;
+	const uint64_t default_id = static_cast<uint64_t>((uintptr_t)p_material >> 4) & MAGIC_MASK_BIT;
+
 	if (bdata.pass_mode == PASS_MODE_SHADOW) {
-		return static_cast<uint64_t>((uintptr_t)p_material >> 4) & 0xFFFFFULL;
+		return default_id;
 	}
 
 	// Only unify materials that use a standard approximation, do not use distance fade,
@@ -2470,7 +2450,7 @@ uint64_t RasterizerSceneGLES1::_batch_compute_canonical_material_id(const GLES1:
 		p_material->texture_cache.size() > 1 ||
 		(p_shader && (p_shader->uses_alpha_clip || p_shader->uses_depth_prepass_alpha || p_shader->uses_discard))
 	) {
-		return static_cast<uint64_t>((uintptr_t)p_material >> 4) & 0xFFFFFULL;
+		return default_id;
 	}
 
 	const GLES1::StandardMaterialState *state = static_cast<const GLES1::StandardMaterialState *>(p_material->approx_data);
@@ -2484,7 +2464,7 @@ uint64_t RasterizerSceneGLES1::_batch_compute_canonical_material_id(const GLES1:
 		state->emission[2] != 0.0f
 	);
 	if (has_non_zero_specular_or_emission) {
-		return static_cast<uint64_t>((uintptr_t)p_material >> 4) & 0xFFFFFULL;
+		return default_id;
 	}
 
 	const uint32_t unshaded_bit = (p_shader && p_shader->unshaded) ? 1U : 0U;
@@ -2507,36 +2487,32 @@ uint64_t RasterizerSceneGLES1::_batch_compute_canonical_material_id(const GLES1:
 }
 
 uint64_t RasterizerSceneGLES1::batch_get_state_hash(const GeometryInstanceSurface *p_surface) {
+	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
+	
 	uint64_t hash = 0;
-
-	GLES1::SceneMaterialData *active_mat = nullptr;
-	GLES1::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
-
 	// Bits 63-52:
 	// - Cull mode
 	// - Depth test
 	// - Shader version ID + state mask
 	// Overall 12 bits
-	uint64_t cull_mode = static_cast<uint64_t>(active_cull);
+	uint64_t cull_mode = static_cast<uint64_t>(pass_state.cull_mode);
 	uint64_t depth_test = 0;
-	if (active_shader && active_shader->depth_test == GLES1::SceneShaderData::DEPTH_TEST_ENABLED) {
+	if (pass_state.shader && pass_state.shader->depth_test == GLES1::SceneShaderData::DEPTH_TEST_ENABLED) {
 		depth_test = 1;
 	}
-	uint64_t shader_id = active_shader ? active_shader->version.get_id() : 0;
+	uint64_t shader_id = pass_state.shader ? pass_state.shader->version.get_id() : 0;
 
 	hash |= (cull_mode & 0x3) << 62; // Cull Mode
 	hash |= (depth_test & 0x1) << 61; // Depth Test
 	hash |= (shader_id & 0x1FF) << 52; // Shader ID + state mask
 
 	// Bits 51-32: Material ID (texture bindings, uniform blocks, 20 bits)
-	uint64_t mat_id = _batch_compute_canonical_material_id(active_mat, active_shader);
+	uint64_t mat_id = _batch_compute_canonical_material_id(pass_state.material, pass_state.shader);
 	hash |= (mat_id & 0xFFFFF) << 32;
 
 	// Bit 31: Has texture (1 bit)
 	uint64_t has_texture = 0;
-	if (bdata.pass_mode != PASS_MODE_SHADOW && active_mat && active_mat->texture_cache.size() > 0) {
+	if (bdata.pass_mode != PASS_MODE_SHADOW && pass_state.material && pass_state.material->texture_cache.size() > 0) {
 		has_texture = 1;
 	}
 	hash |= (has_texture & 0x1) << 31;
@@ -2558,10 +2534,7 @@ uint32_t RasterizerSceneGLES1::batch_get_surface_flags(const GeometryInstanceSur
 	// minimal FVF tier needed for the batch.
 	uint32_t flags = BatcherEnums::BTF_3D_NONE;
 
-	GLES1::SceneMaterialData *active_mat = nullptr;
-	GLES1::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
+	GLES1::SceneShaderData *active_shader = _batch_resolve_pass_surface_state(p_surface).shader;
 
 	const bool is_depth_pass = _batch_util_is_depth_pass();
 
@@ -2661,10 +2634,7 @@ RasterizerSceneGLES1::BatchType::BatchColor RasterizerSceneGLES1::batch_get_surf
 }
 
 GLES1::SceneMaterialData *RasterizerSceneGLES1::batch_get_material_data(const GeometryInstanceSurface *p_surface) {
-	GLES1::SceneMaterialData *active_mat = nullptr;
-	GLES1::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
+	GLES1::SceneMaterialData *active_mat = _batch_resolve_pass_surface_state(p_surface).material;
 	return active_mat;
 }
 
@@ -3527,12 +3497,16 @@ void RasterizerSceneGLES1::batch_threshold_flush() {
 }
 
 void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_material_data, const Transform3D &p_world_transform, bool p_transparent) {
+	// Binds shader state, uniforms, textures, culling, depth, and fog for the active pass mode
+	// (color, transparent, shadow map generation, shadow projection, or UV2 material bake).
 	if (p_material_data) {
 		uint64_t spec_constants = scene_state.current_spec_constants;
 		if (bdata.pass_mode == PASS_MODE_MATERIAL) {
 			spec_constants |= SceneShaderGLES1::RENDER_MATERIAL;
 		}
 
+		// Shadow depth passes skip upfront binding so opaque casters avoid unnecessary texture state.
+		// Alpha-tested shadow casters bind uniforms lazily in the shadow pass branch below.
 		if (bdata.pass_mode != PASS_MODE_SHADOW) {
 			if (p_material_data->shader_data) {
 				GLES1::MaterialStorage::get_singleton()->shaders.scene_shader.version_bind_shader(p_material_data->shader_data->version, SceneShaderGLES1::MODE_COLOR, spec_constants);
@@ -3541,6 +3515,7 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 			p_material_data->bind_uniforms();
 		}
 
+		// Re-bind TU1 (shadow map) and TU2 (Z-bound gradient) after we bind uniforms in case the material mutated them.
 		if (GLES1_CONFIG->max_texture_units > 1 && bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
 			_gl_batch_material_manage_texture_shadows();
 		}
@@ -3549,7 +3524,8 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 			if (bdata.pass_mode != PASS_MODE_SHADOW) {
 				_bind_scene_camera_uniforms(p_material_data->shader_data->version, SceneShaderGLES1::MODE_COLOR, spec_constants);
 			}
-
+			
+			// UV2 lightmap bake pass. Apply sub-texel dilation offset, disable culling, force depth writes, and exit before lighting/fog.
 			if (bdata.pass_mode == PASS_MODE_MATERIAL) {
 				GLint uv_offset_loc = GLES1::MaterialStorage::get_singleton()->shaders.scene_shader.version_get_uniform(SceneShaderGLES1::UV_OFFSET, p_material_data->shader_data->version, SceneShaderGLES1::MODE_COLOR, spec_constants);
 				if (uv_offset_loc != -1) {
@@ -3563,14 +3539,21 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 				return;
 			}
 
+			// During shadow passes, material data may be the shared default one rather than the surface's material.
+			// Query from the surface to preserve double sided shadows and the original shader's cull mode
+			// (safe for the whole batch because the batch state hash keys resolve the cull mode).
+			// Immediate draws (since this function is used there as well) don't have an issue with this
+			// and override shadow cull mode at the call site.
 			RS::CullMode resolved_cull = p_material_data->shader_data->cull_mode;
 			if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
 				const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
-				GLES1::SceneMaterialData *dummy_mat = nullptr;
-				GLES1::SceneShaderData *dummy_shader = nullptr;
-				_batch_resolve_pass_surface_state(first_surf, dummy_mat, dummy_shader, resolved_cull);
+				if (first_surf) {
+					resolved_cull = _batch_resolve_pass_surface_state(first_surf).cull_mode;
+				}
 			}
 
+			// Shadow generation flips culled surfaces to front-face culling
+			// to reduce self-shadowing. Double-sided stays disabled.
 			if (bdata.pass_mode == PASS_MODE_SHADOW) {
 				if (resolved_cull == RS::CULL_MODE_DISABLED) {
 					scene_state.set_gl_cull_mode(RS::CULL_MODE_DISABLED);
@@ -3595,6 +3578,8 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 				_gl_setup_material_pass(p_material_data, scene_state.is_additive_pass, alpha_fade);
 				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_bind_material: _gl_setup_material_pass");
 			} else {
+				// Only enable texturing and alpha testing in shadow maps
+				// when the material can discard fragments.
 				if (
 					p_material_data->shader_data->uses_alpha_clip ||
 					p_material_data->shader_data->uses_depth_prepass_alpha ||
@@ -3617,7 +3602,9 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 				glDisable(GL_COLOR_MATERIAL);
 				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_bind_material: PASS_MODE_SHADOW setup");
 			}
-
+			
+			// Additive lighting replays never write depth.
+			// Base passes honor the material's depth draw policy.
 			if (!scene_state.is_additive_pass) {
 				if (p_material_data->shader_data->depth_draw == GLES1::SceneShaderData::DEPTH_DRAW_OPAQUE) {
 					scene_state.enable_gl_depth_draw(!p_transparent);
@@ -3634,6 +3621,7 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 		}
 	}
 
+	// Ensure shadow projection texture units are still bound when a draw has no material data.
 	if (
 		GLES1_CONFIG->max_texture_units > 1 &&
 		bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION &&
@@ -4276,15 +4264,12 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 		!p_surface->color_cache.is_empty() ||
 		(p_surface->owner->data->base_type == RS::INSTANCE_MULTIMESH && GLES1::MeshStorage::get_singleton()->multimesh_uses_colors(p_surface->owner->data->base))
 	);
-	GLES1::SceneMaterialData *active_mat = nullptr;
-	GLES1::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
+	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
 
 	scene_state.immediate_distance_fade_alpha = p_surface->distance_fade_alpha;
-	_batch_bind_material(active_mat, p_surface->owner->transform, is_transparent);
+	_batch_bind_material(pass_state.material, p_surface->owner->transform, is_transparent);
 	if (bdata.pass_mode == PASS_MODE_SHADOW) {
-		scene_state.set_gl_cull_mode(active_cull == RS::CULL_MODE_DISABLED ? RS::CULL_MODE_DISABLED : RS::CULL_MODE_FRONT);
+		scene_state.set_gl_cull_mode(pass_state.cull_mode == RS::CULL_MODE_DISABLED ? RS::CULL_MODE_DISABLED : RS::CULL_MODE_FRONT);
 	}
 
 	// Immediately reset for the rest of the pipeline
@@ -4293,7 +4278,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::render_single_item_immediate: _batch_bind_material");
 
 	// Sync the surface flags with the batcher
-	uint64_t input_mask = _set_rendering_input_mask<false>(active_mat, p_surface);
+	uint64_t input_mask = _set_rendering_input_mask<false>(pass_state.material, p_surface);
 	if (bdata.pass_mode == PASS_MODE_MATERIAL) {
 		input_mask |= (1ULL << RS::ARRAY_TEX_UV2);
 	}

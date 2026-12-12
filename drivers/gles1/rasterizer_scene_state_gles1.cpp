@@ -773,6 +773,27 @@ bool RasterizerSceneGLES1::_apply_active_light_mask_for_aabb(const AABB &p_aabb)
 
 /* BATCH */
 
+RasterizerSceneGLES1::PassSurfaceState RasterizerSceneGLES1::_batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const {
+	PassSurfaceState state;
+	if (!p_surface) {
+		return state;
+	}
+
+	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
+	state.material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
+	state.shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
+
+	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
+		state.cull_mode = RS::CULL_MODE_DISABLED;
+	} else if (p_surface->shader) {
+		state.cull_mode = p_surface->shader->cull_mode;
+	} else if (state.shader) {
+		state.cull_mode = state.shader->cull_mode;
+	}
+
+	return state;
+}
+
 bool RasterizerSceneGLES1::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain) {
 	if (!GLES1_CONFIG->support_vbo) {
 		return false;

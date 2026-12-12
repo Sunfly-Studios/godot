@@ -1051,6 +1051,12 @@ private:
 		}
 	};
 
+	struct PassSurfaceState {
+		GLES1::SceneMaterialData *material = nullptr;
+		GLES1::SceneShaderData *shader = nullptr;
+		RS::CullMode cull_mode = RS::CULL_MODE_BACK;
+	};
+
 	RenderList render_list[RENDER_LIST_MAX];
 
 	void _setup_lights(const RenderDataGLES1 *p_render_data, bool p_using_shadows, uint32_t &r_directional_light_count, uint32_t &r_omni_light_count, uint32_t &r_spot_light_count, uint32_t &r_directional_shadow_count);
@@ -1085,7 +1091,7 @@ private:
 	
 	void batch_get_hardware_limits(BatchType::BatchLimits &r_limits);
 	void batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count);
-	void _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface, GLES1::SceneMaterialData *&r_material, GLES1::SceneShaderData *&r_shader, RS::CullMode &r_cull_mode) const;
+	PassSurfaceState _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const;
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
 	uint64_t _batch_compute_canonical_material_id(const GLES1::SceneMaterialData *p_material, const GLES1::SceneShaderData *p_shader) const;
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);

@@ -1538,47 +1538,19 @@ float RasterizerSceneGLES2::batch_get_item_depth(const GeometryInstanceSurface *
 	return (p_surface && p_surface->owner) ? p_surface->owner->depth : 0.0f;
 }
 
-void RasterizerSceneGLES2::_batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface, GLES2::SceneMaterialData *&r_material, GLES2::SceneShaderData *&r_shader, RS::CullMode &r_cull_mode) const {
-	if (!p_surface) {
-		r_material = nullptr;
-		r_shader = nullptr;
-		r_cull_mode = RS::CULL_MODE_BACK;
-		return;
-	}
-
-	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
-	r_material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
-	r_shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
-
-	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
-		r_cull_mode = RS::CULL_MODE_DISABLED;
-	} else if (p_surface->shader) {
-		r_cull_mode = p_surface->shader->cull_mode;
-	} else if (r_shader) {
-		r_cull_mode = r_shader->cull_mode;
-	} else {
-		r_cull_mode = RS::CULL_MODE_BACK;
-	}
-}
-
 uint64_t RasterizerSceneGLES2::batch_get_state_hash(const GeometryInstanceSurface *p_surface) {
-	GLES2::SceneMaterialData *active_mat = nullptr;
-	GLES2::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-
-	// First resolve surface pass.
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
+	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
 
 	uint64_t hash = 0;
 	// Bits 63-62: Cull mode (2 bits)
 	// Bits 61-52: Shader version (10 bits)
-	uint64_t cull_bits = static_cast<uint64_t>(active_cull) & 0x3;
-	uint64_t shader_id = active_shader ? active_shader->version.get_id() : 0;
+	uint64_t cull_bits = static_cast<uint64_t>(pass_state.cull_mode) & 0x3;
+	uint64_t shader_id = pass_state.shader ? pass_state.shader->version.get_id() : 0;
 	hash |= (cull_bits << 62);
 	hash |= (shader_id & 0x3FF) << 52;
 
 	// Bits 51-32: Material ID (texture bindings, uniform blocks, 20 bits)
-	uint64_t mat_id = active_mat ? static_cast<uint64_t>((uintptr_t)active_mat >> 4) : 0;
+	uint64_t mat_id = pass_state.material ? static_cast<uint64_t>((uintptr_t)pass_state.material >> 4) : 0;
 	hash |= (mat_id & 0xFFFFF) << 32;
 
 	// Bit 31: Has texture (1 bit)
@@ -1603,10 +1575,8 @@ uint32_t RasterizerSceneGLES2::batch_get_surface_flags(const GeometryInstanceSur
 	// minimal FVF tier needed for the batch.
 	uint32_t flags = BatcherEnums::BTF_3D_NONE;
 
-	GLES2::SceneMaterialData *active_mat = nullptr;
-	GLES2::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
+	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
+	GLES2::SceneShaderData *active_shader = pass_state.shader;
 
 	const bool is_depth_pass = _batch_util_is_depth_pass();
 
@@ -1673,10 +1643,7 @@ RasterizerSceneGLES2::BatchType::BatchColor RasterizerSceneGLES2::batch_get_surf
 }
 
 GLES2::SceneMaterialData *RasterizerSceneGLES2::batch_get_material_data(const GeometryInstanceSurface *p_surface) {
-	GLES2::SceneMaterialData *active_mat = nullptr;
-	GLES2::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, active_shader, active_cull);
+	GLES2::SceneMaterialData *active_mat = _batch_resolve_pass_surface_state(p_surface).material;
 	return active_mat;
 }
 
@@ -2498,20 +2465,18 @@ bool RasterizerSceneGLES2::_batch_bind_material(GLES2::SceneMaterialData *p_mate
 	const SceneShaderGLES2::ShaderVariant variant = _get_batch_shader_variant();
 	const uint64_t spec_constants = _get_pass_spec_constants();
 
-	RS::CullMode cull_mode = p_material_data->shader_data->cull_mode;
+	RS::CullMode resolved_cull = p_material_data->shader_data->cull_mode;
 	uint64_t batch_state_hash = 0;
 
 	if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
 		const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
-		GLES2::SceneMaterialData *dummy_mat = nullptr;
-		GLES2::SceneShaderData *dummy_shader = nullptr;
-		_batch_resolve_pass_surface_state(first_surf, dummy_mat, dummy_shader, cull_mode);
 		if (first_surf) {
+			resolved_cull = _batch_resolve_pass_surface_state(first_surf).cull_mode;
 			batch_state_hash = batch_get_state_hash(first_surf) & BatchType::MASK_ID;
 		}
 	}
 
-	if (!_batch_bind_pass_material_and_state(p_material_data, p_material_data->shader_data, cull_mode, batch_state_hash, variant, spec_constants, p_transparent)) {
+	if (!_batch_bind_pass_material_and_state(p_material_data, p_material_data->shader_data, resolved_cull, batch_state_hash, variant, spec_constants, p_transparent)) {
 		return false;
 	}
 
@@ -2542,12 +2507,8 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 	const bool is_depth_only = _batch_util_is_depth_only_flags(batch.flags);
 	const bool is_depth_alpha = _batch_util_is_depth_alpha_flags(batch.flags);
 
-	GLES2::SceneMaterialData *active_mat = nullptr;
-	GLES2::SceneShaderData *active_shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(surf, active_mat, active_shader, active_cull);
-
-	const uint64_t input_mask = _resolve_effective_vertex_input_mask(active_shader, is_depth_only, is_depth_alpha);
+	PassSurfaceState pass_state = _batch_resolve_pass_surface_state(surf);
+	const uint64_t input_mask = _resolve_effective_vertex_input_mask(pass_state.shader, is_depth_only, is_depth_alpha);
 
 	GLuint dummy_vao = 0;
 	GLES2::Mesh::Surface::Version *version = mesh_storage->mesh_surface_get_vertex_arrays_and_format(surf->surface, input_mask, dummy_vao);
@@ -2810,10 +2771,8 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 		return false;
 	}
 
-	GLES2::SceneMaterialData *active_mat = nullptr;
-	GLES2::SceneShaderData *shader = nullptr;
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(first_surf, active_mat, shader, active_cull);
+	PassSurfaceState pass_state = _batch_resolve_pass_surface_state(first_surf);
+	GLES2::SceneShaderData *shader = pass_state.shader;
 	if (!shader) {
 		return false;
 	}
@@ -2906,6 +2865,8 @@ bool RasterizerSceneGLES2::_batch_render_mpi(GLES2::SceneMaterialData *p_materia
 	if (unlikely(base_palette_loc == -1 || p_batch.mpi_palette_capacity == 0)) {
 		_gl_reset_instancing_attributes();
 		_render_item_state.current_state_hash = 0;
+
+		// Demote to SMSG
 		return _batch_render_same_mesh_group(p_material_data, p_primitive, p_batch, p_transparent);
 	}
 
@@ -2927,18 +2888,16 @@ bool RasterizerSceneGLES2::_batch_render_mpi(GLES2::SceneMaterialData *p_materia
 }
 
 void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSurface *p_surface) {
-	GLES2::SceneMaterialData *active_mat = nullptr;
-	GLES2::SceneShaderData *shader = nullptr;
-
-	RS::CullMode active_cull = RS::CULL_MODE_BACK;
-	_batch_resolve_pass_surface_state(p_surface, active_mat, shader, active_cull);
-
-	if (!shader || !p_surface->surface || !p_surface->owner) {
+	if (!p_surface || !p_surface->surface || !p_surface->owner) {
 		return;
 	}
+	PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
+	GLES2::SceneShaderData *shader = pass_state.shader;
+
 	if (_is_any_additive_replay() && shader->unshaded) {
 		return;
 	}
+
 	// Skip material and buffer binds when no positional light
 	// intersect this immediate surface during pass-level replay.
 	if (scene_state.is_positional_additive_replay && !_has_active_positional_replay_lights<false>(p_surface)) {
@@ -2958,7 +2917,7 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 		(p_surface->flags & GeometryInstanceSurface::FLAG_PASS_ALPHA) != 0
 	);
 
-	if (!_batch_bind_pass_material_and_state(active_mat, shader, active_cull, item_hash, variant, spec_constants, is_transparent)) {
+	if (!_batch_bind_pass_material_and_state(pass_state.material, shader, pass_state.cull_mode, item_hash, variant, spec_constants, is_transparent)) {
 		return;
 	}
 
@@ -4720,7 +4679,12 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	Color clear_color = texture_storage->get_default_clear_color();
-	if (!is_reflection_probe && rb.is_valid() && rb->render_target.is_valid()) {
+	if (
+		!is_reflection_probe &&
+		rb.is_valid() &&
+		rb->render_target.is_valid() &&
+		texture_storage->render_target_is_clear_requested(rb->render_target)
+	) {
 		clear_color = texture_storage->render_target_get_clear_request_color(rb->render_target);
 	}
 	Size2i screen_size(1, 1);

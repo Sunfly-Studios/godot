@@ -953,6 +953,12 @@ private:
 		bool has_vertex_colors = false;
 	};
 
+	struct PassSurfaceState {
+		GLES2::SceneMaterialData *material = nullptr;
+		GLES2::SceneShaderData *shader = nullptr;
+		RS::CullMode cull_mode = RS::CULL_MODE_BACK;
+	};
+
 	template <AdditiveLightType p_light_type>
 	_FORCE_INLINE_ void _upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
 
@@ -979,7 +985,7 @@ private:
 
 	void batch_get_hardware_limits(BatchType::BatchLimits &r_limits);
 	void batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count);
-	void _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface, GLES2::SceneMaterialData *&r_material, GLES2::SceneShaderData *&r_shader, RS::CullMode &r_cull_mode) const;
+	PassSurfaceState _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const;
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);
 	uint32_t batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const;
