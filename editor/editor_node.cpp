@@ -8185,17 +8185,27 @@ EditorNode::EditorNode() {
 
 	Ref<ShaderBakerExportPlugin> shader_baker_export_plugin;
 	shader_baker_export_plugin.instantiate();
+	ERR_FAIL_COND(shader_baker_export_plugin.is_null());
 
 #ifdef VULKAN_ENABLED
 	Ref<ShaderBakerExportPluginPlatformVulkan> shader_baker_export_plugin_platform_vulkan;
 	shader_baker_export_plugin_platform_vulkan.instantiate();
+	ERR_FAIL_COND(shader_baker_export_plugin_platform_vulkan.is_null());
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_vulkan);
 #endif
 
 #ifdef D3D12_ENABLED
 	Ref<ShaderBakerExportPluginPlatformD3D12> shader_baker_export_plugin_platform_d3d12;
 	shader_baker_export_plugin_platform_d3d12.instantiate();
+	ERR_FAIL_COND(shader_baker_export_plugin_platform_d3d12.is_null());
 	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_d3d12);
+#endif
+
+#ifdef METAL_ENABLED
+	Ref<ShaderBakerExportPluginPlatformMetal> shader_baker_export_plugin_platform_metal;
+	shader_baker_export_plugin_platform_metal.instantiate();
+	ERR_FAIL_COND(shader_baker_export_plugin_platform_metal.is_null());
+	shader_baker_export_plugin->add_platform(shader_baker_export_plugin_platform_metal);
 #endif
 
 	EditorExport::get_singleton()->add_export_plugin(shader_baker_export_plugin);
