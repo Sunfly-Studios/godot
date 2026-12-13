@@ -1975,11 +1975,10 @@ void ShaderCacheEntry::notify_free() const {
 						   options:(MTLCompileOptions *)options;
 @end
 
+/// Loads a precompiled MTLLibrary from binary metallib data.
 @interface MDBinaryLibrary : MDLibrary {
 	id<MTLLibrary> _library;
 	NSError *_error;
-	bool _loaded;
-	id<MTLDevice> _device;
 }
 - (instancetype)initWithCacheEntry:(ShaderCacheEntry *)entry
 							device:(id<MTLDevice>)device
@@ -2145,13 +2144,14 @@ void ShaderCacheEntry::notify_free() const {
 							device:(id<MTLDevice>)device
 							  data:(dispatch_data_t)data {
 	self = [super initWithCacheEntry:entry];
-	NSError *error = nil;
-	_library = [device newLibraryWithData:data error:&error];
-	if (error != nil) {
-		NSString *desc = [error description];
-		ERR_PRINT(vformat("Unable to load shader library: %s", desc.UTF8String));
+	if (self) {
+		NSError *error = nil;
+		_library = [device newLibraryWithData:data error:&error];
+		_error = error;
+		if (error) {
+			ERR_PRINT(vformat(U"Error loading binary shader %s: %s", entry->name.get_data(), error.localizedDescription.UTF8String));
+		}
 	}
-	_error = error;
 	return self;
 }
 
