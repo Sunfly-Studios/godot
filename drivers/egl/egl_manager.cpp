@@ -509,7 +509,7 @@ Error EGLManager::initialize(void *p_native_display) {
 #endif // EGL_EXT_platform_base
 	} else {
 		WARN_PRINT("EGL: EGL_EXT_platform_base not found during init, using default platform.");
-		EGLNativeDisplayType native_display_type = (EGLNativeDisplayType)p_native_display;
+		EGLNativeDisplayType native_display_type = (uintptr_t)p_native_display;
 		tmp_display = eglGetDisplay(native_display_type);
 	}
 
