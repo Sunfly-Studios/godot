@@ -57,16 +57,6 @@ MeshStorage::~MeshStorage() {
 	skeleton_shader.shader.version_free(skeleton_shader.shader_version);
 }
 
-/* STATIC */
-
-static void _gles1_convert_floats_to_fixed_inplace(uint8_t *p_data, uint32_t p_float_count) {
-	float *f_ptr = reinterpret_cast<float *>(p_data);
-	GLES1::GLfixed_t *x_ptr = reinterpret_cast<GLES1::GLfixed_t *>(p_data);
-	for (uint32_t i = 0; i < p_float_count; i++) {
-		x_ptr[i] = _gl_float_to_fixed16(f_ptr[i]);
-	}
-}
-
 /* MESH API */
 
 RID MeshStorage::mesh_allocate() {
@@ -3026,7 +3016,7 @@ void MeshStorage::_compute_skeleton_2d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 	}
 
 	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
-		_gles1_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
+		_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
 	}
 
 	if (use_vbo_dst) {
@@ -3197,7 +3187,7 @@ void MeshStorage::_compute_blend_shapes_3d(MeshInstance *p_mi, uint32_t p_surfac
 	}
 
 	if (p_upload_to_gpu && GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
-		_gles1_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
+		_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
 	}
 
 	if (p_upload_to_gpu && use_vbo_dst) {
@@ -3423,7 +3413,7 @@ void MeshStorage::_compute_skeleton_3d(MeshInstance *p_mi, Skeleton *p_sk, uint3
 	}
 
 	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
-		_gles1_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
+		_convert_floats_to_fixed_inplace(v_w, required_bytes / sizeof(float));
 	}
 
 	if (use_vbo_dst) {
