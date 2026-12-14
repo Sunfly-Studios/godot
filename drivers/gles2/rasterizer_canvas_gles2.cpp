@@ -2245,16 +2245,16 @@ bool RasterizerCanvasGLES2::_batch_render_generic(const Batch &p_batch, GLES2::C
 	}
 
 	if (use_large_verts) {
-		glEnableVertexAttribArray(RS::ARRAY_BONES); // attrib:6 is translate_attrib
-		glVertexAttribPointer(RS::ARRAY_BONES, 2, GL_FLOAT, GL_FALSE, sizeof_vert, (const void *)(pointer_offset + offsetof(BatchVertexLarge, transform)));
+		glEnableVertexAttribArray(RS::ARRAY_CUSTOM0); // attrib:6 is translate_attrib
+		glVertexAttribPointer(RS::ARRAY_CUSTOM0, 2, GL_FLOAT, GL_FALSE, sizeof_vert, (const void *)(pointer_offset + offsetof(BatchVertexLarge, transform)));
 
-		glEnableVertexAttribArray(RS::ARRAY_WEIGHTS); // attrib:7 is basis_attrib
-		glVertexAttribPointer(RS::ARRAY_WEIGHTS, 4, GL_FLOAT, GL_FALSE, sizeof_vert, (const void *)(pointer_offset + offsetof(BatchVertexLarge, transform) + (sizeof(float) * 2)));
+		glEnableVertexAttribArray(RS::ARRAY_CUSTOM1); // attrib:7 is basis_attrib
+		glVertexAttribPointer(RS::ARRAY_CUSTOM1, 4, GL_FLOAT, GL_FALSE, sizeof_vert, (const void *)(pointer_offset + offsetof(BatchVertexLarge, transform) + (sizeof(float) * 2)));
 	} else {
-		glDisableVertexAttribArray(RS::ARRAY_BONES);
-		glVertexAttrib2f(RS::ARRAY_BONES, 0.0f, 0.0f);
-		glDisableVertexAttribArray(RS::ARRAY_WEIGHTS);
-		glVertexAttrib4f(RS::ARRAY_WEIGHTS, 1.0f, 0.0f, 0.0f, 1.0f);
+		glDisableVertexAttribArray(RS::ARRAY_CUSTOM0);
+		glVertexAttrib2f(RS::ARRAY_CUSTOM0, 0.0f, 0.0f);
+		glDisableVertexAttribArray(RS::ARRAY_CUSTOM1);
+		glVertexAttrib4f(RS::ARRAY_CUSTOM1, 1.0f, 0.0f, 0.0f, 1.0f);
 	}
 
 	GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::batch_render_generic: setup client states");
@@ -2309,8 +2309,8 @@ bool RasterizerCanvasGLES2::_batch_render_generic(const Batch &p_batch, GLES2::C
 	glDisableVertexAttribArray(RS::ARRAY_COLOR);
 	glDisableVertexAttribArray(RS::ARRAY_TANGENT);
 	glDisableVertexAttribArray(RS::ARRAY_TEX_UV2);
-	glDisableVertexAttribArray(RS::ARRAY_BONES);
-	glDisableVertexAttribArray(RS::ARRAY_WEIGHTS);
+	glDisableVertexAttribArray(RS::ARRAY_CUSTOM0);
+	glDisableVertexAttribArray(RS::ARRAY_CUSTOM1);
 	glVertexAttrib4f(RS::ARRAY_COLOR, 1.0f, 1.0f, 1.0f, 1.0f);
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);

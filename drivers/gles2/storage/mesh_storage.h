@@ -582,7 +582,7 @@ public:
 			glGenVertexArrays(1, &s->versions[version].vertex_array);
 			glBindVertexArray(s->versions[version].vertex_array);
 
-			for (int i = 0; i < RS::ARRAY_INDEX; i++) {
+			for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 				if (!s->versions[version].attribs[i].enabled) {
 					glDisableVertexAttribArray(i);
 					continue;
@@ -632,7 +632,7 @@ public:
 		}
 
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
-		for (int i = 0; i < RS::ARRAY_INDEX; i++) {
+		for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 			if (!p_version->attribs[i].enabled) {
 				glDisableVertexAttribArray(i);
 				continue;
@@ -661,7 +661,7 @@ public:
 			glBindVertexArray(0);
 			return;
 		}
-		for (int i = 0; i < RS::ARRAY_INDEX; i++) {
+		for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 			if (p_version->attribs[i].enabled) {
 				glDisableVertexAttribArray(i);
 			}

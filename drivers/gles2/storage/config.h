@@ -60,6 +60,8 @@ public:
 	GLint max_vertex_texture_image_units = 0;
 	GLint max_texture_image_units = 0;
 	GLint max_texture_size = 0;
+	GLint max_vertex_attribs = 8; // safe default
+	uint32_t max_attrib_limit = 0;
 	GLint max_viewport_size[2] = { 0, 0 };
 	GLint64 max_uniform_buffer_size = 0;
 	GLint max_elements_vertices = 0;

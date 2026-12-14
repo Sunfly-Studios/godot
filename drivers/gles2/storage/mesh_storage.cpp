@@ -1025,8 +1025,11 @@ GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_VERTEX].offset, version->attribs
 		glVertexAttrib2f(RS::ARRAY_TEX_UV2, 0.0f, 0.0f);
 	}
 
+	const int max_attribs = GLES2_CONFIG->max_vertex_attribs;
+
 	// Custom Attributes
-	for (int i = RS::ARRAY_CUSTOM0; i <= RS::ARRAY_CUSTOM3; i++) {
+	const int max_custom_attrib = MIN(static_cast<int>(RS::ARRAY_CUSTOM3), max_attribs - 1);
+	for (int i = RS::ARRAY_CUSTOM0; i <= max_custom_attrib; i++) {
 		if (version->attribs[i].enabled) {
 			glEnableVertexAttribArray(i);
 			glVertexAttribPointer(
@@ -1044,43 +1047,45 @@ GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_VERTEX].offset, version->attribs
 	}
 
 	// Skin buffer (Bones & Weights)
-	if (s->skin_buffer != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, s->skin_buffer);
-		GL_CHECK_ERROR("GLES2::MeshStorage::mesh_surface_bind_arrays_gles2: glBindBuffer skin");
+	if (max_attribs > RS::ARRAY_WEIGHTS) {
+		if (s->skin_buffer != 0) {
+			glBindBuffer(GL_ARRAY_BUFFER, s->skin_buffer);
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_surface_bind_arrays_gles2: glBindBuffer skin");
 
-		if (version->attribs[RS::ARRAY_BONES].enabled) {
-			glEnableVertexAttribArray(RS::ARRAY_BONES);
-			glVertexAttribPointer(
-				RS::ARRAY_BONES,
-				version->attribs[RS::ARRAY_BONES].size,
-				version->attribs[RS::ARRAY_BONES].type,
-				version->attribs[RS::ARRAY_BONES].normalized,
-				version->attribs[RS::ARRAY_BONES].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_BONES].offset, version->attribs[RS::ARRAY_BONES].stride)
-			);
+			if (version->attribs[RS::ARRAY_BONES].enabled) {
+				glEnableVertexAttribArray(RS::ARRAY_BONES);
+				glVertexAttribPointer(
+					RS::ARRAY_BONES,
+					version->attribs[RS::ARRAY_BONES].size,
+					version->attribs[RS::ARRAY_BONES].type,
+					version->attribs[RS::ARRAY_BONES].normalized,
+					version->attribs[RS::ARRAY_BONES].stride,
+					GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_BONES].offset, version->attribs[RS::ARRAY_BONES].stride)
+				);
+			} else {
+				glDisableVertexAttribArray(RS::ARRAY_BONES);
+			}
+
+			if (version->attribs[RS::ARRAY_WEIGHTS].enabled) {
+				glEnableVertexAttribArray(RS::ARRAY_WEIGHTS);
+				glVertexAttribPointer(
+					RS::ARRAY_WEIGHTS,
+					version->attribs[RS::ARRAY_WEIGHTS].size,
+					version->attribs[RS::ARRAY_WEIGHTS].type,
+					version->attribs[RS::ARRAY_WEIGHTS].normalized,
+					version->attribs[RS::ARRAY_WEIGHTS].stride,
+					GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_WEIGHTS].offset, version->attribs[RS::ARRAY_WEIGHTS].stride)
+				);
+			} else {
+				glDisableVertexAttribArray(RS::ARRAY_WEIGHTS);
+				glVertexAttrib4f(RS::ARRAY_WEIGHTS, 0.0f, 0.0f, 0.0f, 0.0f);
+			}
 		} else {
 			glDisableVertexAttribArray(RS::ARRAY_BONES);
-		}
-
-		if (version->attribs[RS::ARRAY_WEIGHTS].enabled) {
-			glEnableVertexAttribArray(RS::ARRAY_WEIGHTS);
-			glVertexAttribPointer(
-				RS::ARRAY_WEIGHTS,
-				version->attribs[RS::ARRAY_WEIGHTS].size,
-				version->attribs[RS::ARRAY_WEIGHTS].type,
-				version->attribs[RS::ARRAY_WEIGHTS].normalized,
-				version->attribs[RS::ARRAY_WEIGHTS].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_WEIGHTS].offset, version->attribs[RS::ARRAY_WEIGHTS].stride)
-			);
-		} else {
+			glVertexAttrib4f(RS::ARRAY_BONES, 0.0f, 0.0f, 0.0f, 0.0f);
 			glDisableVertexAttribArray(RS::ARRAY_WEIGHTS);
 			glVertexAttrib4f(RS::ARRAY_WEIGHTS, 0.0f, 0.0f, 0.0f, 0.0f);
 		}
-	} else {
-		glDisableVertexAttribArray(RS::ARRAY_BONES);
-		glVertexAttrib4f(RS::ARRAY_BONES, 0.0f, 0.0f, 0.0f, 0.0f);
-		glDisableVertexAttribArray(RS::ARRAY_WEIGHTS);
-		glVertexAttrib4f(RS::ARRAY_WEIGHTS, 0.0f, 0.0f, 0.0f, 0.0f);
 	}
 
 #undef GL_OFFSET_PTR_ATTRIB
@@ -1109,7 +1114,7 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles2(RID p_mesh_instance, u
 	Mesh::Surface::Version *version = mesh_instance_surface_get_vertex_arrays_and_format(p_mesh_instance, p_surface_index, p_input_mask, vertex_array_gl);
 	ERR_FAIL_NULL(version);
 
-	for (int i = 0; i < RS::ARRAY_INDEX; i++) {
+	for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 		if (!version->attribs[i].enabled) {
 			glDisableVertexAttribArray(i);
 
@@ -1173,7 +1178,7 @@ void MeshStorage::mesh_surface_unbind_arrays_gles2(void *p_surface) {
 	if (GLES2_CONFIG->support_vao) {
 		glBindVertexArray(0);
 	}
-	for (int i = 0; i < RS::ARRAY_INDEX; i++) {
+	for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 		glDisableVertexAttribArray(i);
 	}
 

@@ -225,7 +225,13 @@ Config::Config() {
 	max_viewport_size[0] = (result_2[0] >= 64) ? result_2[0] : 2048;
 	max_viewport_size[1] = (result_2[1] >= 64) ? result_2[1] : 2048;
 
+	result = 0;
+	glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &result);
+	max_vertex_attribs = (result >= 8) ? result : 8;
+
 	GL_CHECK_ERROR("GLES2::Config::setup: Base glGetIntegerv limits");
+
+	max_attrib_limit = MIN(static_cast<uint32_t>(RS::ARRAY_INDEX), static_cast<uint32_t>(max_vertex_attribs));
 
 	// GLES2 does not support UBO
 	max_uniform_buffer_size = 0;

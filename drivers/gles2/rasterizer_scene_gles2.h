@@ -996,7 +996,10 @@ private:
 		return false;
 	}
 	_FORCE_INLINE_ uint32_t _batch_get_mpi_palette_capacity() const {
-		return GLES2_CONFIG ? GLES2_CONFIG->max_mpi_instances : 32U;
+		if (GLES2_CONFIG->max_vertex_attribs < 16) {
+			return 0U;
+		}
+		return GLES2_CONFIG->max_mpi_instances;
 	}
 	bool batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool _batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const;

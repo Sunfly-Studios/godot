@@ -52,14 +52,23 @@ void RasterizerSceneGLES2::_gl_reset_instancing_attributes() {
 	if (!scene_state.instancing_attribs_dirty) {
 		return;
 	}
-	glDisableVertexAttribArray(12);
-	glDisableVertexAttribArray(13);
-	glDisableVertexAttribArray(14);
-	glDisableVertexAttribArray(15);
-	glVertexAttrib4f(12, 1.0f, 0.0f, 0.0f, 0.0f);
-	glVertexAttrib4f(13, 0.0f, 1.0f, 0.0f, 0.0f);
-	glVertexAttrib4f(14, 0.0f, 0.0f, 1.0f, 0.0f);
-	glVertexAttrib4f(15, 1.0f, 1.0f, 1.0f, 1.0f);
+	const GLint max_attribs = GLES2_CONFIG->max_vertex_attribs;
+	if (max_attribs > 12) {
+		glDisableVertexAttribArray(12);
+		glVertexAttrib4f(12, 1.0f, 0.0f, 0.0f, 0.0f);
+	}
+	if (max_attribs > 13) {
+		glDisableVertexAttribArray(13);
+		glVertexAttrib4f(13, 0.0f, 1.0f, 0.0f, 0.0f);
+	}
+	if (max_attribs > 14) {
+		glDisableVertexAttribArray(14);
+		glVertexAttrib4f(14, 0.0f, 0.0f, 1.0f, 0.0f);
+	}
+	if (max_attribs > 15) {
+		glDisableVertexAttribArray(15);
+		glVertexAttrib4f(15, 1.0f, 1.0f, 1.0f, 1.0f);
+	}
 	scene_state.instancing_attribs_dirty = false;
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_gl_reset_instancing_attributes: reset slots 12-15");
 }
@@ -327,9 +336,17 @@ void RasterizerSceneGLES2::_batch_util_reset_vbo_pools() {
 void RasterizerSceneGLES2::SceneState::_query_additive_light_array_locations(GLuint p_program, const char *p_array_name, AdditiveLightSlotLocations r_slots[MAX_ADDITIVE_BATCH_LIGHTS]) {
 	char name_buf[96] = {};
 	for (uint32_t i = 0; i < MAX_ADDITIVE_BATCH_LIGHTS; i++) {
+		// Format the uniform names
+		snprintf(name_buf, sizeof(name_buf), "%s.data[%u].position_inv_radius", p_array_name, i);
 		r_slots[i].position_inv_radius = glGetUniformLocation(p_program, name_buf);
+
+		snprintf(name_buf, sizeof(name_buf), "%s.data[%u].direction_size", p_array_name, i);
 		r_slots[i].direction_size = glGetUniformLocation(p_program, name_buf);
+
+		snprintf(name_buf, sizeof(name_buf), "%s.data[%u].color_attenuation", p_array_name, i);
 		r_slots[i].color_attenuation = glGetUniformLocation(p_program, name_buf);
+
+		snprintf(name_buf, sizeof(name_buf), "%s.data[%u].cone_attenuation_angle_specular_shadow", p_array_name, i);
 		r_slots[i].cone_attenuation_angle_specular_shadow = glGetUniformLocation(p_program, name_buf);
 	}
 }
@@ -353,28 +370,30 @@ const RasterizerSceneGLES2::SceneState::ProgramAdditiveLightLocations &Rasterize
 }
 
 void RasterizerSceneGLES2::SceneState::set_gl_vertex_attrib_mask(uint32_t p_mask) {
-	uint32_t diff = enabled_vertex_attrib_mask ^ p_mask;
+	const uint32_t valid_bits = (GLES2_CONFIG->max_attrib_limit >= 32U) ? 0xFFFFFFFFU : ((1U << GLES2_CONFIG->max_attrib_limit) - 1U);
+	const uint32_t clamped_mask = p_mask & valid_bits;
+	uint32_t diff = enabled_vertex_attrib_mask ^ clamped_mask;
 	if (diff == 0) {
 		return;
 	}
-	for (uint32_t i = 0; i < RS::ARRAY_INDEX; i++) {
+	for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 		const uint32_t bit = (1U << i);
 		if (diff & bit) {
-			if (p_mask & bit) {
+			if (clamped_mask & bit) {
 				glEnableVertexAttribArray(i);
 			} else {
 				glDisableVertexAttribArray(i);
 			}
 		}
 	}
-	enabled_vertex_attrib_mask = p_mask;
+	enabled_vertex_attrib_mask = clamped_mask;
 }
 
 void RasterizerSceneGLES2::SceneState::reset_gl_vertex_buffer_state() {
 	if (GLES2_CONFIG->support_vao) {
 		glBindVertexArray(0);
 	}
-	for (uint32_t i = 0; i < RS::ARRAY_INDEX; i++) {
+	for (uint32_t i = 0; i < GLES2_CONFIG->max_attrib_limit; i++) {
 		glDisableVertexAttribArray(i);
 	}
 	enabled_vertex_attrib_mask = 0;
@@ -541,13 +560,16 @@ bool RasterizerSceneGLES2::_batch_util_has_vertex_colors(BatcherEnums::FVF p_fvf
 }
 
 bool RasterizerSceneGLES2::_batch_util_promote_to_instancing(BatcherEnums::FVF p_fvf, uint32_t p_flags) const {
-    if (p_fvf == BatcherEnums::FVF_3D_PALETTE_INSTANCED || p_fvf == BatcherEnums::FVF_INSTANCED) {
-        return true;
-    }
-    if (p_fvf == BatcherEnums::FVF_3D_DEPTH_MINIMAL || p_fvf == BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL) {
-        return _render_item_state.curr_batch && _render_item_state.curr_batch->mpi_palette_capacity >= 2;
-    }
-    return false;
+	if (GLES2_CONFIG->max_vertex_attribs < 16) {
+		return false;
+	}
+	if (p_fvf == BatcherEnums::FVF_3D_PALETTE_INSTANCED || p_fvf == BatcherEnums::FVF_INSTANCED) {
+		return true;
+	}
+	if (p_fvf == BatcherEnums::FVF_3D_DEPTH_MINIMAL || p_fvf == BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL) {
+		return _render_item_state.curr_batch && _render_item_state.curr_batch->mpi_palette_capacity >= 2;
+	}
+	return false;
 }
 
 template <RasterizerSceneGLES2::AdditiveLightType p_additive_light_type>

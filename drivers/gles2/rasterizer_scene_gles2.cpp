@@ -2616,7 +2616,8 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 		glVertexAttrib2f(RS::ARRAY_TEX_UV2, 0.0f, 0.0f);
 	}
 
-	for (int i = RS::ARRAY_CUSTOM0; i <= RS::ARRAY_CUSTOM3; i++) {
+	const int max_custom_attrib = MIN(static_cast<int>(RS::ARRAY_CUSTOM3), GLES2_CONFIG->max_vertex_attribs - 1);
+	for (int i = RS::ARRAY_CUSTOM0; i <= max_custom_attrib; i++) {
 		if (!is_depth_only && !is_depth_alpha && gl_abo != 0 && version->attribs[i].enabled) {
 			desired_mask |= (1U << i);
 			glVertexAttribPointer(

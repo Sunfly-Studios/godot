@@ -48,6 +48,7 @@ LightStorage::LightStorage() {
 	singleton = this;
 
 	directional_shadow.size = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/size");
+	directional_shadow.size = MIN(directional_shadow.size, GLES2_CONFIG->max_texture_size);
 	directional_shadow.use_16_bits = GLOBAL_GET("rendering/lights_and_shadows/directional_shadow/16_bits");
 
 	// lightmap_probe_capture_update_speed = GLOBAL_GET("rendering/lightmapping/probe_capture/update_speed");
@@ -1263,6 +1264,7 @@ void LightStorage::shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits
 	ERR_FAIL_NULL(shadow_atlas);
 	ERR_FAIL_COND(p_size < 0);
 	p_size = next_power_of_2(p_size);
+	p_size = MIN(p_size, GLES2_CONFIG->max_texture_size);
 
 	if (p_size == shadow_atlas->size && p_16_bits == shadow_atlas->use_16_bits) {
 		return;
@@ -1538,18 +1540,24 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 					// Cubemap depth attachment requires binding specific faces individually when drawing in GLES2.
 					// For the atlas alloc, we just attach POSITIVE_X initially to make the FBO complete.
 					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_CUBE_MAP_POSITIVE_X, texture_id, 0);
+#ifdef GL_API_ENABLED
+					if (RasterizerGLES2::is_gles_over_gl()) {
+						glDrawBuffer(GL_NONE);
+						glReadBuffer(GL_NONE);
+						GL_CHECK_ERROR("GLES2::LightStorage::_shadow_atlas_find_shadow: glDrawBuffer/glReadBuffer GL_NONE (omni)");
+					}
+#endif
 
-#ifdef DEBUG_ENABLED
 					GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 					if (status != GL_FRAMEBUFFER_COMPLETE) {
 						ERR_PRINT("Could not create omni light shadow framebuffer, status: " + GLES2::TextureStorage::get_singleton()->get_framebuffer_error(status));
 					}
-#endif
 					glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
 				} else {
 					glBindTexture(GL_TEXTURE_2D, texture_id);
 
 					glTexImage2D(GL_TEXTURE_2D, 0, format, size, size, 0, GL_DEPTH_COMPONENT, type, nullptr);
+					GL_CHECK_ERROR("GLES2::LightStorage::_shadow_atlas_find_shadow: glTexImage2D (spot)");
 
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1557,7 +1565,18 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 					glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, texture_id, 0);
+#ifdef GL_API_ENABLED
+					if (RasterizerGLES2::is_gles_over_gl()) {
+						glDrawBuffer(GL_NONE);
+						glReadBuffer(GL_NONE);
+						GL_CHECK_ERROR("GLES2::LightStorage::_shadow_atlas_find_shadow: glDrawBuffer/glReadBuffer GL_NONE (spot)");
+					}
+#endif
 
+					GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+					if (status != GL_FRAMEBUFFER_COMPLETE) {
+						ERR_PRINT("Could not create spot light shadow framebuffer, status: " + GLES2::TextureStorage::get_singleton()->get_framebuffer_error(status));
+					}
 					glBindTexture(GL_TEXTURE_2D, 0);
 				}
 			} else { // No depth textures
@@ -1682,6 +1701,7 @@ void LightStorage::update_directional_shadow_atlas() {
 	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
 
 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
+		directional_shadow.size = MIN(directional_shadow.size, GLES2_CONFIG->max_texture_size);
 		glGenFramebuffers(1, &directional_shadow.fbo);
 		texture_storage->bind_framebuffer(directional_shadow.fbo);
 
@@ -1697,6 +1717,7 @@ void LightStorage::update_directional_shadow_atlas() {
 			}
 
 			glTexImage2D(GL_TEXTURE_2D, 0, format, directional_shadow.size, directional_shadow.size, 0, GL_DEPTH_COMPONENT, type, nullptr);
+			GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glTexImage2D depth");
 
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1704,8 +1725,16 @@ void LightStorage::update_directional_shadow_atlas() {
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 			glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, directional_shadow.depth, 0);
+#ifdef GL_API_ENABLED
+			if (RasterizerGLES2::is_gles_over_gl()) {
+				glDrawBuffer(GL_NONE);
+				glReadBuffer(GL_NONE);
+				GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glDrawBuffer/glReadBuffer GL_NONE");
+			}
+#endif
 		} else {
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, directional_shadow.size, directional_shadow.size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+			GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glTexImage2D color fallback");
 
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -1717,9 +1746,16 @@ void LightStorage::update_directional_shadow_atlas() {
 			glGenRenderbuffers(1, &directional_shadow.depth_rb);
 			glBindRenderbuffer(GL_RENDERBUFFER, directional_shadow.depth_rb);
 			glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, directional_shadow.size, directional_shadow.size);
+			GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glRenderbufferStorage");
 			glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, directional_shadow.depth_rb);
 			glBindRenderbuffer(GL_RENDERBUFFER, 0);
 		}
+
+		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (status != GL_FRAMEBUFFER_COMPLETE) {
+			ERR_PRINT("Could not create directional shadow framebuffer, status: " + texture_storage->get_framebuffer_error(status));
+		}
+		GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glCheckFramebufferStatus");
 	}
 	glUseProgram(0);
 	glDepthMask(GL_TRUE);
@@ -1733,6 +1769,7 @@ void LightStorage::update_directional_shadow_atlas() {
 			glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 			glClear(GL_DEPTH_BUFFER_BIT | GL_COLOR_BUFFER_BIT);
 		}
+		GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glClear");
 	}
 
 	glBindTexture(GL_TEXTURE_2D, 0);
@@ -1742,6 +1779,7 @@ void LightStorage::update_directional_shadow_atlas() {
 
 void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits) {
 	p_size = nearest_power_of_2_templated(p_size);
+	p_size = MIN(p_size, GLES2_CONFIG->max_texture_size);
 
 	if (directional_shadow.size == p_size && directional_shadow.use_16_bits == p_16_bits) {
 		return;
