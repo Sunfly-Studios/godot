@@ -120,7 +120,10 @@ int EGLManager::_get_gldisplay_id(void *p_display) {
 		new_gldisplay.egl_display = eglGetPlatformDisplayEXT(_get_platform_extension_enum(), new_gldisplay.display, (attribs.size() > 0) ? attribs.ptr() : nullptr);
 #endif // EGL_EXT_platform_base
 	} else {
-		NativeDisplayType native_display_type = (NativeDisplayType)(uintptr_t)new_gldisplay.display;
+		// Double casting stops the nonsensical behaviour
+		// of EGLNativeDisplayType changing its type whenever
+		// it feels like it and based on the compiling platform
+		EGLNativeDisplayType native_display_type = (EGLNativeDisplayType)(uintptr_t)native_display_type;
 		new_gldisplay.egl_display = eglGetDisplay(native_display_type);
 	}
 
@@ -232,7 +235,7 @@ Error EGLManager::_gldisplay_create_context(GLDisplay &p_gldisplay) {
 
 	EGLint attribs_layered[] = {
 		EGL_RED_SIZE, 8,
-		EGL_GREEN_SIZE, 8,
+		EGL_BLUE_SIZE, 8,
 		EGL_GREEN_SIZE, 8,
 		EGL_ALPHA_SIZE, 8,
 		EGL_DEPTH_SIZE, 24,
@@ -509,7 +512,7 @@ Error EGLManager::initialize(void *p_native_display) {
 #endif // EGL_EXT_platform_base
 	} else {
 		WARN_PRINT("EGL: EGL_EXT_platform_base not found during init, using default platform.");
-		EGLNativeDisplayType native_display_type = (uintptr_t)p_native_display;
+		EGLNativeDisplayType native_display_type = (EGLNativeDisplayType)(uintptr_t)p_native_display;
 		tmp_display = eglGetDisplay(native_display_type);
 	}
 
