@@ -2403,13 +2403,8 @@ void RasterizerSceneGLES1::batch_get_hardware_limits(BatchType::BatchLimits &r_l
 	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
 
 	// For GLES1 we do stuff manually via CPU-side transforms,
-	// but we do heavily depend on matrix palettes to improve
-	// instancing capabilities
-	if (GLES1_CONFIG->support_matrix_palette && GLES1_CONFIG->max_palette_matrices > 0) {
-		r_limits.max_matrix_palette_vectors = GLES1_CONFIG->max_palette_matrices * 3;
-	} else {
-		r_limits.max_matrix_palette_vectors = 0xFFFFFF;
-	}
+	// so BRI groups are not constrained by hardware matrix palette capacity.
+	r_limits.max_matrix_palette_vectors = 0xFFFFFF;
 }
 
 void RasterizerSceneGLES1::batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count) {
@@ -3170,28 +3165,39 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 	}
 
 	if (!GLES1_CONFIG->support_vbo) {
-		uint8_t *vbo_base = const_cast<uint8_t *>(bdata.unit_vertices.get_data());
-		uint8_t *ibo_base = reinterpret_cast<uint8_t *>(const_cast<uint16_t *>(bdata.indices.get_data()));
+		const uint8_t *vbo_base = bdata.unit_vertices.get_data();
+		const uint8_t *ibo_base = reinterpret_cast<const uint8_t *>(bdata.indices.get_data());
 		if (!vbo_base || (indices_bytes_to_upload > 0 && !ibo_base)) {
 			return false;
 		}
 
-		// Retain each batch's payload sequentially inside the unit vertices array
-		// plus its indices across the pass so multi-pass replays don't overwrite earlier batches.
+		if (bdata.current_vbo_byte_offset == 0) {
+			bdata.client_vbo_retain.clear();
+		}
+		if (bdata.current_ibo_byte_offset == 0) {
+			bdata.client_ibo_retain.clear();
+		}
+
+		// Retain each batch's payload sequentially inside dedicated per-pass client buffers
+		// so subsequent staging resets at offset 0 do not overwrite earlier batches during replay.
 		if (
 			bdata.current_vbo_byte_offset + aligned_vbo_bytes > max_vbo_bytes ||
 			bdata.current_ibo_byte_offset + aligned_ibo_bytes > max_ibo_bytes
 		) {
 			bdata.current_vbo_byte_offset = 0;
 			bdata.current_ibo_byte_offset = 0;
+			bdata.client_vbo_retain.clear();
+			bdata.client_ibo_retain.clear();
 			bdata.client_buffer_wrapped = true;
 		}
 
-		if (bdata.current_vbo_byte_offset > 0 && bytes_to_upload > 0) {
-			memmove(vbo_base + bdata.current_vbo_byte_offset, vbo_base, bytes_to_upload);
+		if (bytes_to_upload > 0) {
+			bdata.client_vbo_retain.resize(bdata.current_vbo_byte_offset + aligned_vbo_bytes);
+			memcpy(bdata.client_vbo_retain.ptr() + bdata.current_vbo_byte_offset, vbo_base, bytes_to_upload);
 		}
-		if (bdata.current_ibo_byte_offset > 0 && indices_bytes_to_upload > 0) {
-			memmove(ibo_base + bdata.current_ibo_byte_offset, ibo_base, indices_bytes_to_upload);
+		if (indices_bytes_to_upload > 0) {
+			bdata.client_ibo_retain.resize(bdata.current_ibo_byte_offset + aligned_ibo_bytes);
+			memcpy(bdata.client_ibo_retain.ptr() + bdata.current_ibo_byte_offset, ibo_base, indices_bytes_to_upload);
 		}
 
 		r_batch.vbo_index = 0;
@@ -3756,19 +3762,32 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	// Resolve the pooled VBO and IBO handles assigned to the active batch.
 	GLuint gl_vbo = 0;
 	GLuint gl_ibo = 0;
-	if (!_batch_util_resolve_batch_buffers(_render_item_state.curr_batch, gl_vbo, gl_ibo)) {
-		return false;
-	}
-
 	if (p_count == 0) {
-		if (gl_ibo != 0 && _render_item_state.curr_batch) {
+		if (_render_item_state.curr_batch && _render_item_state.curr_batch->num_indices > 0) {
 			p_count = _render_item_state.curr_batch->num_indices;
 		} else {
 			p_count = bdata.indices.size();
 		}
 	}
 	if (p_count == 0) {
+		// If its still 0, then it means we have nothing
+		// to render OR something failed and we must propagate it
 		return false;
+	}
+
+	if (!_batch_util_resolve_batch_buffers(_render_item_state.curr_batch, gl_vbo, gl_ibo)) {
+		return false;
+	}
+
+	if (gl_ibo == 0) {
+		// Client-side requires extra checks to make sure
+		// we either don't overflow, or we don't override
+		// other data within it
+		const uint64_t ibo_byte_ofs_check = _render_item_state.curr_batch ? static_cast<uint64_t>(_render_item_state.curr_batch->ibo_byte_offset) : 0ULL;
+		const uint64_t required_ibo_bytes = ibo_byte_ofs_check + ((static_cast<uint64_t>(p_offset) + static_cast<uint64_t>(p_count)) * sizeof(uint16_t));
+		if (required_ibo_bytes > static_cast<uint64_t>(bdata.client_ibo_retain.size())) {
+			return false;
+		}
 	}
 
 	// Identify the active FVF layout tier to configure client array states and byte offsets.
@@ -3899,7 +3918,7 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 		}
-		const uint8_t *ibo_client_ptr = reinterpret_cast<const uint8_t *>(bdata.indices.get_data()) + ibo_byte_ofs + (p_offset * sizeof(uint16_t));
+		const uint8_t *ibo_client_ptr = bdata.client_ibo_retain.ptr() + ibo_byte_ofs + (p_offset * sizeof(uint16_t));
 		glDrawElements(_gl_get_primitive_type(p_primitive), p_count, GL_UNSIGNED_SHORT, ibo_client_ptr);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glDrawElements Client");
 	}
@@ -4250,7 +4269,13 @@ void RasterizerSceneGLES1::_batch_util_mpi_flush_chunk(uint32_t &r_chunk_count, 
 		glDrawElements(p_primitive_gl, draw_indices, GL_UNSIGNED_SHORT, (void *)(uintptr_t)p_ibo_byte_offset);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_mpi_flush_chunk: glDrawElements VBO");
 	} else {
-		const uint8_t *ibo_client_ptr = reinterpret_cast<const uint8_t *>(bdata.indices.get_data()) + p_ibo_byte_offset;
+		const uint64_t required_ibo_bytes = static_cast<uint64_t>(p_ibo_byte_offset) + (static_cast<uint64_t>(draw_indices) * sizeof(uint16_t));
+		if (unlikely(required_ibo_bytes > static_cast<uint64_t>(bdata.client_ibo_retain.size()))) {
+			// Client IBO range is out of bounds.
+			r_chunk_count = 0;
+			return;
+		}
+		const uint8_t *ibo_client_ptr = bdata.client_ibo_retain.ptr() + p_ibo_byte_offset;
 		glDrawElements(p_primitive_gl, draw_indices, GL_UNSIGNED_SHORT, ibo_client_ptr);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_mpi_flush_chunk: glDrawElements Client");
 	}
@@ -4455,13 +4480,13 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		p_surface->shader_shadow
 	) ? p_surface->shader_shadow : p_surface->shader;
 
-	// Delegate CPU-simulated 3D particle instances to their dedicated draw helper.
+	// Delegate the particle instances to the draw helper.
 	if (is_particles) {
 		_batch_util_draw_particle_instances(p_surface, p_base_transform, p_view_matrix, p_instances, active_shader, p_has_indices, p_use_index_buffer, p_primitive_gl, p_drawn_count, p_index_type, p_index_client_ptr, index_byte_offset);
 		return;
 	}
 
-	// Fast-path for single, non-MultiMesh geometry instances (RSII and SMSG).
+	// Fast-path for single, non-MultiMesh geometry instances.
 	// The surface's static VBO/IBO (or client arrays) and material are already bound by the caller.
 	if (!is_multimesh && p_instances == 1) {
 		GLMatrixScope proj_scope(GL_PROJECTION, bdata.pass_mode == PASS_MODE_MATERIAL);
@@ -4489,7 +4514,7 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		return;
 	}
 
-	// Multi-instance / MultiMesh loop (SMSG and RSII).
+	// Multi-instance / MultiMesh loop.
 	// The mesh's static buffers remain bound once while we iterate over each instance,
 	// updating only the hardware modelview matrix and per-instance color before drawing.
 	MultiMeshInstanceData local_mm;

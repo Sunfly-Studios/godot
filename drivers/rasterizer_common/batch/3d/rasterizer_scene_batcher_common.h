@@ -234,6 +234,8 @@ public:
 			replay_valid = false;
 			client_buffer_wrapped = false;
 			transient_ring_advances_in_pass = 0;
+			client_vbo_retain.clear();
+			client_ibo_retain.clear();
 		}
 
 		void reset_flush() {
@@ -410,6 +412,8 @@ public:
 
 		RasterizerUnitArray<uint8_t> unit_vertices;
 		RasterizerArray<uint16_t> indices;
+		LocalVector<uint8_t> client_vbo_retain;
+		LocalVector<uint8_t> client_ibo_retain;
 
 		RasterizerArray<Batch3D> batches;
 		RasterizerArray<BItemJoined3D> items_joined;

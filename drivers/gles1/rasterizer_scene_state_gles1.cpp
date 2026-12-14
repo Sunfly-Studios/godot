@@ -882,11 +882,21 @@ bool RasterizerSceneGLES1::_batch_util_resolve_batch_buffers(const BatchType::Ba
 		}
 	}
 
-	if (r_gl_vbo == 0 && bdata.unit_vertices.get_data() == nullptr) {
-		return false;
-	}
-	if (r_gl_ibo == 0 && (bdata.indices.get_data() == nullptr || bdata.indices.size() == 0)) {
-		return false;
+	if (r_gl_vbo == 0 || r_gl_ibo == 0) {
+		const uint64_t vbo_byte_ofs = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->vbo_byte_offset) : 0ULL;
+		const uint64_t ibo_byte_ofs = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->ibo_byte_offset) : 0ULL;
+		const uint64_t vert_count = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->num_verts) : 0ULL;
+		const uint64_t idx_count = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->num_indices) : 0ULL;
+
+		const uint64_t required_vbo_bytes = vbo_byte_ofs + (vert_count * static_cast<uint64_t>(bdata.unit_vertices.get_unit_size_bytes()));
+		const uint64_t required_ibo_bytes = ibo_byte_ofs + (idx_count * sizeof(uint16_t));
+
+		if (r_gl_vbo == 0 && (bdata.client_vbo_retain.is_empty() || required_vbo_bytes > static_cast<uint64_t>(bdata.client_vbo_retain.size()))) {
+			return false;
+		}
+		if (r_gl_ibo == 0 && (bdata.client_ibo_retain.is_empty() || required_ibo_bytes > static_cast<uint64_t>(bdata.client_ibo_retain.size()))) {
+			return false;
+		}
 	}
 	return true;
 }
@@ -900,7 +910,7 @@ const uint8_t* RasterizerSceneGLES1::_batch_util_resolve_base_ptr(GLuint &r_gl_v
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 		}
-		ptr = bdata.unit_vertices.get_data() + r_offset;
+		ptr = bdata.client_vbo_retain.ptr() + r_offset;
 	}
 	return ptr;
 }
