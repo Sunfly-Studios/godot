@@ -73,6 +73,7 @@ public:
 		void (*tex_envi)(GLenum_t p_target, GLenum_t p_pname, GLint_t p_param) = nullptr;
 		void (*tex_envf)(GLenum_t p_target, GLenum_t p_pname, float p_param) = nullptr;
 		void (*tex_envfv)(GLenum_t p_target, GLenum_t p_pname, const GLfloat_t *p_params) = nullptr;
+		void (*get_tex_envi)(GLenum_t p_target, GLenum_t p_pname, GLint_t *r_param) = nullptr;
 		void (*polygon_offset)(float p_factor, float p_units) = nullptr;
 		void (*line_width)(float p_width) = nullptr;
 		void (*point_size)(float p_size) = nullptr;
@@ -114,6 +115,7 @@ public:
 	_FORCE_INLINE_ static void tex_envi(GLenum_t p_target, GLenum_t p_pname, GLint_t p_param) { dispatch.tex_envi(p_target, p_pname, p_param); }
 	_FORCE_INLINE_ static void tex_envf(GLenum_t p_target, GLenum_t p_pname, float p_param) { dispatch.tex_envf(p_target, p_pname, p_param); }
 	_FORCE_INLINE_ static void tex_envfv(GLenum_t p_target, GLenum_t p_pname, const GLfloat_t *p_params) { dispatch.tex_envfv(p_target, p_pname, p_params); }
+	_FORCE_INLINE_ static void get_tex_envi(GLenum_t p_target, GLenum_t p_pname, GLint_t *r_param) { dispatch.get_tex_envi(p_target, p_pname, r_param); }
 	_FORCE_INLINE_ static void polygon_offset(float p_factor, float p_units) { dispatch.polygon_offset(p_factor, p_units); }
 	_FORCE_INLINE_ static void line_width(float p_width) { dispatch.line_width(p_width); }
 	_FORCE_INLINE_ static void point_size(float p_size) { dispatch.point_size(p_size); }

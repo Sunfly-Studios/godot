@@ -139,16 +139,22 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 
 	GLint prev_fbo = 0;
 	GLint prev_active_tex = GL_TEXTURE0;
+	GLint prev_bound_cube = 0;
+	GLint prev_pack_alignment = 4;
 	if (GLES1_CONFIG->support_state_queries) {
 		glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &prev_fbo);
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+			glActiveTexture(GL_TEXTURE0);
 		}
-	}
-	if (GLES1_CONFIG->max_texture_units > 1) {
+		glGetIntegerv(GL_TEXTURE_BINDING_CUBE_MAP_OES, &prev_bound_cube);
+		glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack_alignment);
+		GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: state capture");
+	} else if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(GL_TEXTURE0);
 	}
 
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	texture_storage->bind_framebuffer(p_dest_framebuffer);
 	GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: bind framebuffer");
 
@@ -156,21 +162,29 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		// Fast path: Just copy the base level by reading pixels and re-uploading via FBO bounds
 		LocalVector<uint8_t> pixels;
 		pixels.resize(p_source_size * p_source_size * 4);
+		bool complete = true;
 		for (int i = 0; i < 6; i++) {
 			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_source_cubemap, 0);
+			if (glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) != GL_FRAMEBUFFER_COMPLETE_OES) {
+				complete = false;
+				break;
+			}
 			glReadPixels(0, 0, p_source_size, p_source_size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.ptr());
+			GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: glReadPixels base layer");
 
 			glBindTexture(GL_TEXTURE_CUBE_MAP, p_dest_cubemap);
 			glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, 0, 0, p_source_size, p_source_size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.ptr());
+			GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: glTexSubImage2D base layer");
 		}
 
-		if (GLES1_CONFIG->support_generate_mipmap) {
+		if (complete && GLES1_CONFIG->support_generate_mipmap) {
 			glBindTexture(GL_TEXTURE_CUBE_MAP, p_dest_cubemap);
 			glGenerateMipmapOES(GL_TEXTURE_CUBE_MAP_OES);
 			GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: glGenerateMipmapOES");
 		}
 
-		glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+		glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_alignment);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, prev_bound_cube);
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glActiveTexture(prev_active_tex);
 		}
@@ -186,7 +200,18 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 	for (int i = 0; i < 6; i++) {
 		base_cubemap[i].resize(p_source_size * p_source_size * 4);
 		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, p_source_cubemap, 0);
+		if (glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES) != GL_FRAMEBUFFER_COMPLETE_OES) {
+			glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_alignment);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, prev_bound_cube);
+			if (GLES1_CONFIG->max_texture_units > 1) {
+				glActiveTexture(prev_active_tex);
+			}
+			texture_storage->bind_framebuffer(prev_fbo);
+			GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: incomplete FBO restore");
+			return;
+		}
 		glReadPixels(0, 0, p_source_size, p_source_size, GL_RGBA, GL_UNSIGNED_BYTE, base_cubemap[i].ptr());
+		GL_CHECK_ERROR("GLES1::CubemapFilter::filter_radiance: glReadPixels");
 	}
 
 	const uint32_t sample_counts[5] = { 1, ggx_samples / 16, ggx_samples / 8, ggx_samples / 4, ggx_samples };
@@ -254,7 +279,8 @@ void CubemapFilter::filter_radiance(GLuint p_source_cubemap, GLuint p_dest_cubem
 		glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face_id, p_layer, 0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, dest_pixels.ptr());
 	}
 
-	glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+	glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_alignment);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, prev_bound_cube);
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(prev_active_tex);
 	}

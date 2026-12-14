@@ -106,6 +106,7 @@ namespace GLES1 {
 	PFNGLLINEWIDTHXPROC Polyfill::lineWidthx = nullptr;
 	PFNGLPOINTSIZEXPROC Polyfill::pointSizex = nullptr;
 	PFNGLGETFIXEDVPROC Polyfill::getFixedv = nullptr;
+	PFNGLGETTEXENVXVPROC Polyfill::getTexEnvxv = nullptr;
 
 Polyfill::Polyfill() {
 #if defined(ANDROID_ENABLED)
@@ -186,6 +187,7 @@ Polyfill::Polyfill() {
 	RESOLVE_GLES1(lineWidthx, PFNGLLINEWIDTHXPROC, "glLineWidthx", "glLineWidthxOES");
 	RESOLVE_GLES1(pointSizex, PFNGLPOINTSIZEXPROC, "glPointSizex", "glPointSizexOES");
 	RESOLVE_GLES1(getFixedv, PFNGLGETFIXEDVPROC, "glGetFixedv", "glGetFixedvOES");
+	RESOLVE_GLES1(getTexEnvxv, PFNGLGETTEXENVXVPROC, "glGetTexEnvxv", "glGetTexEnvxvOES");
 
 #undef RESOLVE_GLES1
 #elif defined(IOS_ENABLED)
@@ -248,6 +250,7 @@ Polyfill::Polyfill() {
 	lineWidthx = glLineWidthx;
 	pointSizex = glPointSizex;
 	getFixedv = glGetFixedv;
+	getTexEnvxv = glGetTexEnvxv;
 #else
 	// ===============================
 	// Desktop Dynamic Loading (GLAD)
@@ -476,6 +479,7 @@ Polyfill::Polyfill() {
 	lineWidthx = desktop_glLineWidthx;
 	pointSizex = desktop_glPointSizex;
 	getFixedv = desktop_glGetFixedv;
+	getTexEnvxv = desktop_glGetTexEnvxv;
 #endif
 }
 

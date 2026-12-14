@@ -1835,6 +1835,7 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 
 	if (sky->reflection_dirty && sky->processing_layer <= MAX_SKY_PROCESSING_LAYERS) {
 		bool use_fbo = GLES1_CONFIG->support_fbo && GLES1_CONFIG->support_cubemap;
+		const bool fbo_bound = use_fbo;
 
 		GLMatrixScope proj_scope(GL_PROJECTION, use_fbo);
 		GLMatrixScope mod_scope(GL_MODELVIEW, use_fbo);
@@ -1986,6 +1987,12 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 
 					GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
 					if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, 0);
+						if (sky->radiance != 0) {
+							GLES1::Utilities::get_singleton()->texture_free_data(sky->radiance);
+							sky->radiance = 0;
+						}
+						GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: detach incomplete cubemap face");
 						use_fbo = false;
 						break;
 					}
@@ -2090,7 +2097,7 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 			sky->reflection_dirty = false;
 		}
 
-		if (use_fbo) {
+		if (fbo_bound) {
 			// Restore
 			GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: restore GL state");
@@ -6469,7 +6476,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		flip_y = false;
 	}
 
-	if (GLES1_CONFIG->gl_minor_version < 5 && rt && rt->direct_to_screen) {
+	if (GLES1_CONFIG->is_desktop_gl && GLES1_CONFIG->gl_minor_version < 5 && rt && rt->direct_to_screen) {
 		// For OpenGL < 1.5, we must not flip as these expect
 		// normal Y-up coordinates.
 		flip_y = false;
@@ -6769,14 +6776,15 @@ void RasterizerSceneGLES1::_render_post_processing(const RenderDataGLES1 *p_rend
 	glDisable(GL_LIGHTING);
 	glDisable(GL_FOG);
 	glDepthMask(GL_FALSE);
-	glColorMask(1.0f, 1.0f, 1.0f, 1.0f);
-
-	glEnable(GL_TEXTURE_2D);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(GL_TEXTURE0);
 	}
+	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, rb->internal3d.color);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 
 	if (rb->scaling_3d_mode == RS::VIEWPORT_SCALING_3D_MODE_BILINEAR) {
 		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);

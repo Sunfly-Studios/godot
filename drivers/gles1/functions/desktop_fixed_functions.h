@@ -228,6 +228,29 @@ static void GLES1_APIENTRY desktop_glGetFixedv(GLenum pname, GLES1::GLfixed_t *p
 	}
 }
 
+static void GLES1_APIENTRY desktop_glGetTexEnvxv(GLenum target, GLenum pname, GLES1::GLfixed_t *params) {
+	switch (pname) {
+		case GL_RGB_SCALE:
+		case GL_ALPHA_SCALE: {
+			GLfloat v = 0.0f;
+			glGetTexEnvfv(target, pname, &v);
+			params[0] = _gl_float_to_fixed16(v);
+		} break;
+		case GL_TEXTURE_ENV_COLOR: {
+			GLfloat v[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			glGetTexEnvfv(target, pname, v);
+			for (int i = 0; i < 4; i++) {
+				params[i] = _gl_float_to_fixed16(v[i]);
+			}
+		} break;
+		default: {
+			GLint v = 0;
+			glGetTexEnviv(target, pname, &v);
+			params[0] = static_cast<GLES1::GLfixed_t>(v);
+		} break;
+	}
+}
+
 #endif // GLES1_ENABLED
 
 #endif // DESKTOP_FIXED_FUNCTIONS_H

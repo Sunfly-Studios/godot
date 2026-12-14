@@ -953,6 +953,11 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GLboolean prev_depth_test = GL_FALSE;
 	GLboolean prev_cull_face = GL_FALSE;
 	GLboolean prev_blend = GL_FALSE;
+	GLboolean prev_lighting = GL_FALSE;
+	GLboolean prev_fog = GL_FALSE;
+	GLboolean prev_scissor_test = GL_FALSE;
+	GLint prev_viewport[4] = { 0, 0, 0, 0 };
+	GLint prev_tex_env_mode = GL_MODULATE;
 	GLint prev_depth_func = GL_LESS;
 	GLboolean prev_depth_mask = GL_TRUE;
 	GLboolean prev_color_mask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
@@ -964,6 +969,10 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 		glGetBooleanv(GL_DEPTH_TEST, &prev_depth_test);
 		glGetBooleanv(GL_CULL_FACE, &prev_cull_face);
 		glGetBooleanv(GL_BLEND, &prev_blend);
+		glGetBooleanv(GL_LIGHTING, &prev_lighting);
+		glGetBooleanv(GL_FOG, &prev_fog);
+		glGetBooleanv(GL_SCISSOR_TEST, &prev_scissor_test);
+		glGetIntegerv(GL_VIEWPORT, prev_viewport);
 		glGetIntegerv(GL_DEPTH_FUNC, &prev_depth_func);
 		glGetBooleanv(GL_DEPTH_WRITEMASK, &prev_depth_mask);
 		glGetBooleanv(GL_COLOR_WRITEMASK, prev_color_mask);
@@ -974,6 +983,7 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 			glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
 			glActiveTexture(GL_TEXTURE0);
 		}
+		GLES1::Router::get_tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, &prev_tex_env_mode);
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bound_tex);
 		GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: state capture");
 	} else if (GLES1_CONFIG->max_texture_units > 1) {
@@ -1021,13 +1031,20 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	glDisable(GL_DEPTH_TEST);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
+	glDisable(GL_LIGHTING);
+	glDisable(GL_FOG);
+	glDisable(GL_SCISSOR_TEST);
 	glDepthFunc(GL_LEQUAL);
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: render state setup");
 
-	glActiveTexture(GL_TEXTURE0);
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
 	glEnable(GL_TEXTURE_2D);
 	glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: texture bind");
 
 	// Backup matrices before we flatten them
@@ -1078,11 +1095,24 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	if (prev_blend) {
 		glEnable(GL_BLEND);
 	}
+	if (prev_lighting) {
+		glEnable(GL_LIGHTING);
+	}
+	if (prev_fog) {
+		glEnable(GL_FOG);
+	}
+	if (prev_scissor_test) {
+		glEnable(GL_SCISSOR_TEST);
+	}
+	if (can_query) {
+		glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+	}
 
 	glDepthFunc(prev_depth_func);
 	glDepthMask(prev_depth_mask);
 	glColorMask(prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
 	GLES1::Router::clear_color(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, prev_tex_env_mode);
 
 	glBindTexture(GL_TEXTURE_2D, prev_bound_tex);
 
@@ -2119,7 +2149,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 		texture->type = Texture::TYPE_2D;
 		texture->layers = 1;
 		texture->gl_format_cache = rt->color_format;
-		texture->gl_type_cache = GL_UNSIGNED_BYTE;
+		texture->gl_type_cache = rt->color_type;
 		texture->gl_internal_format_cache = rt->color_internal_format;
 		texture->tex_id = rt->color;
 		texture->width = rt->size.x;
@@ -2222,11 +2252,25 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 		WARN_PRINT("Could not create render target backbuffer FBO, status: " + get_framebuffer_error(status));
 	}
 
+	if (can_query) {
+		if (prev_scissor_test) {
+			glEnable(GL_SCISSOR_TEST);
+		} else {
+			glDisable(GL_SCISSOR_TEST);
+		}
+		glDepthMask(prev_depth_mask);
+		glColorMask(prev_color_mask[0], prev_color_mask[1], prev_color_mask[2], prev_color_mask[3]);
+		GLES1::Router::clear_color(prev_clear_color[0], prev_clear_color[1], prev_clear_color[2], prev_clear_color[3]);
+		if (GLES1_CONFIG->support_fbo) {
+			glBindRenderbufferOES(GL_RENDERBUFFER_OES, prev_renderbuffer);
+		}
+	}
 	glBindTexture(GL_TEXTURE_2D, prev_bound_tex);
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(prev_active_tex);
 	}
 	bind_framebuffer(prev_fbo);
+	GL_CHECK_ERROR("GLES1::TextureStorage::_create_render_target_backbuffer: state restore");
 }
 
 void GLES1::TextureStorage::check_backbuffer(RenderTarget *rt, const bool uses_screen_texture, const bool uses_depth_texture) {
@@ -2990,7 +3034,7 @@ void TextureStorage::render_target_gen_back_buffer_mipmaps(RID p_render_target, 
 
 	glBindTexture(GL_TEXTURE_2D, rt->backbuffer);
 
-	if (_gl_is_npot(rt->size.width, rt->size.height) && !GLES1_CONFIG->support_generate_mipmap) {
+	if (_gl_is_npot(rt->size.width, rt->size.height) && !GLES1_CONFIG->support_npot_repeat_mipmap) {
 		// Fall back to linear filtering.
 		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	} else {

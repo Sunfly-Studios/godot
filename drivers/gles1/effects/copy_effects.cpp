@@ -153,14 +153,14 @@ void CopyEffects::set_color(const Color &p_color, const Rect2i &p_region) {
 }
 
 void CopyEffects::draw_screen_triangle() {
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glClientActiveTexture(GL_TEXTURE0);
+	}
 	glDisableClientState(GL_COLOR_ARRAY);
 	glDisableClientState(GL_NORMAL_ARRAY);
 	glEnableClientState(GL_VERTEX_ARRAY);
 	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE0);
-	}
 	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 	if (GLES1_CONFIG->support_vbo && likely(screen_triangle != 0)) {
 		// Set pointers of 4 floats (2 pos, 2 uv)
@@ -198,6 +198,9 @@ void CopyEffects::draw_screen_triangle() {
 	}
 
 	// Stop matrix bleed from source_section
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
 	glMatrixMode(GL_TEXTURE);
 	glLoadIdentity();
 	glMatrixMode(GL_MODELVIEW);
@@ -205,6 +208,9 @@ void CopyEffects::draw_screen_triangle() {
 }
 
 void CopyEffects::draw_screen_quad() {
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glClientActiveTexture(GL_TEXTURE0);
+	}
 	glDisableClientState(GL_COLOR_ARRAY);
 	glDisableClientState(GL_NORMAL_ARRAY);
 	glEnableClientState(GL_VERTEX_ARRAY);
@@ -250,6 +256,9 @@ void CopyEffects::draw_screen_quad() {
 	}
 
 	// Stop matrix bleed from source_section
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
 	glMatrixMode(GL_TEXTURE);
 	glLoadIdentity();
 	glMatrixMode(GL_MODELVIEW);

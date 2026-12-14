@@ -501,6 +501,31 @@ void tex_envfv_t(GLenum_t p_target, GLenum_t p_pname, const GLfloat_t *p_params)
 }
 
 template <bool IS_CL>
+void get_tex_envi_t(GLenum_t p_target, GLenum_t p_pname, GLint_t *r_param) {
+	if (!r_param || !GLES1_CONFIG->support_state_queries) {
+		return;
+	}
+	if constexpr (IS_CL) {
+		if (likely(Polyfill::getTexEnvxv)) {
+			GLfixed_t val = 0;
+			Polyfill::getTexEnvxv(p_target, p_pname, &val);
+			*r_param = static_cast<GLint_t>(val);
+			GL_CHECK_ERROR("GLES1::Router::get_tex_envi_t: glGetTexEnvxv");
+		}
+	} else {
+		if (GLES1_CONFIG->support_tex_param_int) {
+			glGetTexEnviv(p_target, p_pname, r_param);
+			GL_CHECK_ERROR("GLES1::Router::get_tex_envi_t: glGetTexEnviv");
+		} else {
+			GLfloat val = 0.0f;
+			glGetTexEnvfv(p_target, p_pname, &val);
+			*r_param = static_cast<GLint_t>(val);
+			GL_CHECK_ERROR("GLES1::Router::get_tex_envi_t: glGetTexEnvfv");
+		}
+	}
+}
+
+template <bool IS_CL>
 void polygon_offset_t(float p_factor, float p_units) {
 	if constexpr (IS_CL) {
 		if (likely(Polyfill::polygonOffsetx)) {
@@ -567,6 +592,7 @@ void bind_router_dispatch_table(Router::DispatchTable &r_table) {
 	r_table.tex_envi = &tex_envi_t<IS_CL>;
 	r_table.tex_envf = &tex_envf_t<IS_CL>;
 	r_table.tex_envfv = &tex_envfv_t<IS_CL>;
+	r_table.get_tex_envi = &get_tex_envi_t<IS_CL>;
 	r_table.polygon_offset = &polygon_offset_t<IS_CL>;
 	r_table.line_width = &line_width_t<IS_CL>;
 	r_table.point_size = &point_size_t<IS_CL>;

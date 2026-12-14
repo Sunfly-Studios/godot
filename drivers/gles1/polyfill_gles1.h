@@ -108,6 +108,7 @@ namespace GLES1 {
 		static PFNGLLINEWIDTHXPROC lineWidthx;
 		static PFNGLPOINTSIZEXPROC pointSizex;
 		static PFNGLGETFIXEDVPROC getFixedv;
+		static PFNGLGETTEXENVXVPROC getTexEnvxv;
 
 		Polyfill();
 		~Polyfill() = default;

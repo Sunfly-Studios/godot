@@ -152,6 +152,22 @@ void RenderSceneBuffersGLES1::_check_render_buffers() {
 	}
 
 	if (use_internal_buffer && internal3d.color == 0) {
+		const bool can_query = GLES1_CONFIG->support_state_queries;
+		GLint prev_fbo = 0;
+		GLint prev_active_tex = GL_TEXTURE0;
+		GLint prev_bound_tex = 0;
+		if (can_query) {
+			glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &prev_fbo);
+			if (GLES1_CONFIG->max_texture_units > 1) {
+				glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+				glActiveTexture(GL_TEXTURE0);
+			}
+			glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bound_tex);
+			GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: state capture");
+		} else if (GLES1_CONFIG->max_texture_units > 1) {
+			glActiveTexture(GL_TEXTURE0);
+		}
+
 		GLenum texture_target = GL_TEXTURE_2D;
 
 		// Color Buffer
@@ -252,8 +268,16 @@ void RenderSceneBuffersGLES1::_check_render_buffers() {
 		}
 		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: framebuffer setup");
 
-		glBindTexture(texture_target, 0);
-		GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+		glBindTexture(texture_target, can_query ? prev_bound_tex : 0);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glActiveTexture(can_query ? prev_active_tex : GL_TEXTURE0);
+		}
+		if (can_query) {
+			GLES1::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
+		} else {
+			GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+		}
+		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::_check_render_buffers: state restore");
 	}
 }
 
@@ -317,6 +341,22 @@ void RenderSceneBuffersGLES1::check_backbuffer(bool p_need_color, bool p_need_de
 		return;
 	}
 	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();
+
+	const bool can_query = GLES1_CONFIG->support_state_queries;
+	GLint prev_fbo = 0;
+	GLint prev_active_tex = GL_TEXTURE0;
+	GLint prev_bound_tex = 0;
+	if (can_query) {
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &prev_fbo);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+			glActiveTexture(GL_TEXTURE0);
+		}
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bound_tex);
+		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: state capture");
+	} else if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
 
 	// Setup our back buffer
 	bool needs_init_check = false;
@@ -434,8 +474,16 @@ void RenderSceneBuffersGLES1::check_backbuffer(bool p_need_color, bool p_need_de
 		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: framebuffer setup");
 	}
 
-	glBindTexture(texture_target, 0);
-	GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+	glBindTexture(texture_target, can_query ? prev_bound_tex : 0);
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(can_query ? prev_active_tex : GL_TEXTURE0);
+	}
+	if (can_query) {
+		GLES1::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
+	} else {
+		GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+	}
+	GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_backbuffer: state restore");
 }
 
 void RenderSceneBuffersGLES1::_clear_back_buffers() {
@@ -476,6 +524,22 @@ void RenderSceneBuffersGLES1::check_glow_buffers() {
 		return;
 	}
 
+	const bool can_query = GLES1_CONFIG->support_state_queries;
+	GLint prev_fbo = 0;
+	GLint prev_active_tex = GL_TEXTURE0;
+	GLint prev_bound_tex = 0;
+	if (can_query) {
+		glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &prev_fbo);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+			glActiveTexture(GL_TEXTURE0);
+		}
+		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_bound_tex);
+		GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_glow_buffers: state capture");
+	} else if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
+
 	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();
 	Size2i level_size = internal_size;
 	for (int i = 0; i < 4; i++) {
@@ -484,7 +548,9 @@ void RenderSceneBuffersGLES1::check_glow_buffers() {
 		glow.levels[i].size = level_size;
 
 		glGenTextures(1, &glow.levels[i].color);
-		glActiveTexture(GL_TEXTURE0);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glActiveTexture(GL_TEXTURE0);
+		}
 		glBindTexture(GL_TEXTURE_2D, glow.levels[i].color);
 
 		glTexImage2D(GL_TEXTURE_2D, 0, color_internal_format, level_size.x, level_size.y, 0, color_format, color_type, nullptr);
@@ -510,8 +576,15 @@ void RenderSceneBuffersGLES1::check_glow_buffers() {
 		}
 	}
 
-	glBindTexture(GL_TEXTURE_2D, 0);
-	GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+	glBindTexture(GL_TEXTURE_2D, can_query ? prev_bound_tex : 0);
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(can_query ? prev_active_tex : GL_TEXTURE0);
+	}
+	if (can_query) {
+		GLES1::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
+	} else {
+		GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+	}
 	GL_CHECK_ERROR("GLES1::RenderSceneBuffersGLES1::check_glow_buffers: reset state");
 }
 
