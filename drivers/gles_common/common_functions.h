@@ -43,9 +43,8 @@ _FORCE_INLINE_ uint32_t _gl_indices_to_primitives_3d(RS::PrimitiveType p_primiti
     constexpr uint32_t DIVISOR[RS::PRIMITIVE_MAX] = { 1, 2, 1, 3, 1 };
     constexpr uint32_t SUBSTRACTOR[RS::PRIMITIVE_MAX] = { 0, 0, 1, 0, 1 };
 
-    if (
-        p_primitive <= 0 &&
-        unlikely(p_primitive >= RS::PRIMITIVE_MAX || p_indices < SUBSTRACTOR[p_primitive])
+	if (
+        unlikely(p_primitive < 0 || p_primitive >= RS::PRIMITIVE_MAX || p_indices < SUBSTRACTOR[p_primitive])
     ) {
         return 0;
     }

@@ -618,7 +618,7 @@ _FORCE_INLINE_ static void bind_uniforms_and_textures_generic_gles2(
 			if (E.value.scope == ShaderLanguage::ShaderNode::Uniform::SCOPE_GLOBAL) {
 				MaterialStorage *material_storage = MaterialStorage::get_singleton();
 				uint32_t offset = p_ubo_offsets[E.value.order];
-				uint32_t global_index = *(const uint32_t *)&data[offset];
+				uint32_t global_index = unaligned_read<uint32_t>(&data[offset]);
 				const GlobalShaderUniforms::Value *global_values = material_storage->global_shader_parameters_get_buffer_values();
 				if (!global_values || global_index >= material_storage->global_shader_parameters_get_buffer_size()) {
 					continue;
@@ -727,42 +727,59 @@ _FORCE_INLINE_ static void bind_uniforms_and_textures_generic_gles2(
 					case ShaderLanguage::TYPE_BOOL:
 					case ShaderLanguage::TYPE_INT:
 					case ShaderLanguage::TYPE_UINT:
-						glUniform1i(loc, *(const int32_t *)val_ptr);
+						glUniform1i(loc, unaligned_read<int32_t>(val_ptr));
 						break;
 					case ShaderLanguage::TYPE_FLOAT:
-						glUniform1f(loc, *(const float *)val_ptr);
+						glUniform1f(loc, unaligned_read<float>(val_ptr));
 						break;
 					case ShaderLanguage::TYPE_VEC2:
-						glUniform2f(loc, ((const float *)val_ptr)[0], ((const float *)val_ptr)[1]);
+						glUniform2f(
+							loc,
+							unaligned_read<float>(val_ptr + 0 * sizeof(float)),
+							unaligned_read<float>(val_ptr + 1 * sizeof(float))
+						);
 						break;
 					case ShaderLanguage::TYPE_VEC3:
-						glUniform3f(loc, ((const float *)val_ptr)[0], ((const float *)val_ptr)[1], ((const float *)val_ptr)[2]);
+						glUniform3f(
+							loc,
+							unaligned_read<float>(val_ptr + 0 * sizeof(float)),
+							unaligned_read<float>(val_ptr + 1 * sizeof(float)),
+							unaligned_read<float>(val_ptr + 2 * sizeof(float))
+						);
 						break;
 					case ShaderLanguage::TYPE_VEC4:
-						glUniform4f(loc, ((const float *)val_ptr)[0], ((const float *)val_ptr)[1], ((const float *)val_ptr)[2], ((const float *)val_ptr)[3]);
+						glUniform4f(
+							loc,
+							unaligned_read<float>(val_ptr + 0 * sizeof(float)),
+							unaligned_read<float>(val_ptr + 1 * sizeof(float)),
+							unaligned_read<float>(val_ptr + 2 * sizeof(float)),
+							unaligned_read<float>(val_ptr + 3 * sizeof(float))
+						);
 						break;
-					case ShaderLanguage::TYPE_MAT4:
-						glUniformMatrix4fv(loc, 1, GL_FALSE, (const GLfloat *)val_ptr);
-						break;
+					case ShaderLanguage::TYPE_MAT4: {
+						float m[16] = {};
+						memcpy(m, val_ptr, sizeof(m));
+						glUniformMatrix4fv(loc, 1, GL_FALSE, m);
+					} break;
 					case ShaderLanguage::TYPE_MAT2: {
 						float m[4] = {};
-						m[0] = ((const float *)val_ptr)[0];
-						m[1] = ((const float *)val_ptr)[1];
-						m[2] = ((const float *)val_ptr)[4];
-						m[3] = ((const float *)val_ptr)[5];
+						m[0] = unaligned_read<float>(val_ptr + 0 * sizeof(float));
+						m[1] = unaligned_read<float>(val_ptr + 1 * sizeof(float));
+						m[2] = unaligned_read<float>(val_ptr + 4 * sizeof(float));
+						m[3] = unaligned_read<float>(val_ptr + 5 * sizeof(float));
 						glUniformMatrix2fv(loc, 1, GL_FALSE, m);
 					} break;
 					case ShaderLanguage::TYPE_MAT3: {
 						float m[9] = {};
-						m[0] = ((const float *)val_ptr)[0];
-						m[1] = ((const float *)val_ptr)[1];
-						m[2] = ((const float *)val_ptr)[2];
-						m[3] = ((const float *)val_ptr)[4];
-						m[4] = ((const float *)val_ptr)[5];
-						m[5] = ((const float *)val_ptr)[6];
-						m[6] = ((const float *)val_ptr)[8];
-						m[7] = ((const float *)val_ptr)[9];
-						m[8] = ((const float *)val_ptr)[10];
+						m[0] = unaligned_read<float>(val_ptr + 0 * sizeof(float));
+						m[1] = unaligned_read<float>(val_ptr + 1 * sizeof(float));
+						m[2] = unaligned_read<float>(val_ptr + 2 * sizeof(float));
+						m[3] = unaligned_read<float>(val_ptr + 4 * sizeof(float));
+						m[4] = unaligned_read<float>(val_ptr + 5 * sizeof(float));
+						m[5] = unaligned_read<float>(val_ptr + 6 * sizeof(float));
+						m[6] = unaligned_read<float>(val_ptr + 8 * sizeof(float));
+						m[7] = unaligned_read<float>(val_ptr + 9 * sizeof(float));
+						m[8] = unaligned_read<float>(val_ptr + 10 * sizeof(float));
 						glUniformMatrix3fv(loc, 1, GL_FALSE, m);
 					} break;
 					default:

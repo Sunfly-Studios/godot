@@ -76,15 +76,13 @@ class RasterizerCanvasGLES1 : public RendererCanvasRender, public RasterizerCanv
 	_FORCE_INLINE_ void _convert_2d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, int p_stride) {
 		for (uint32_t i = 0; i < p_vert_count; i++) {
 			uint8_t *v = p_base + (i * p_stride);
-			float *pos_f = reinterpret_cast<float *>(v + offsetof(BatchVertex, pos));
-			GLES1::GLfixed_t *pos_x = reinterpret_cast<GLES1::GLfixed_t *>(pos_f);
-			pos_x[0] = _gl_float_to_fixed16(pos_f[0]);
-			pos_x[1] = _gl_float_to_fixed16(pos_f[1]);
+			uint8_t *pos_p = v + offsetof(BatchVertex, pos);
+			unaligned_write<GLES1::GLfixed_t>(pos_p + 0, _gl_float_to_fixed16(unaligned_read<float>(pos_p + 0)));
+			unaligned_write<GLES1::GLfixed_t>(pos_p + 4, _gl_float_to_fixed16(unaligned_read<float>(pos_p + 4)));
 
-			float *uv_f = reinterpret_cast<float *>(v + offsetof(BatchVertex, uv));
-			GLES1::GLfixed_t *uv_x = reinterpret_cast<GLES1::GLfixed_t *>(uv_f);
-			uv_x[0] = _gl_float_to_fixed16(uv_f[0]);
-			uv_x[1] = _gl_float_to_fixed16(uv_f[1]);
+			uint8_t *uv_p = v + offsetof(BatchVertex, uv);
+			unaligned_write<GLES1::GLfixed_t>(uv_p + 0, _gl_float_to_fixed16(unaligned_read<float>(uv_p + 0)));
+			unaligned_write<GLES1::GLfixed_t>(uv_p + 4, _gl_float_to_fixed16(unaligned_read<float>(uv_p + 4)));
 		}
 	}
 

@@ -4884,7 +4884,17 @@ void RasterizerSceneGLES1::_draw_editor_gizmos(const RenderDataGLES1 *p_render_d
 				if (!surf->uv_cache.is_empty()) {
 					glGenBuffers(1, &surf->gizmo_uv_buffer);
 					glBindBuffer(GL_ARRAY_BUFFER, surf->gizmo_uv_buffer);
+#ifdef REAL_T_IS_DOUBLE
+					LocalVector<float> uv_f;
+					uv_f.resize(surf->uv_cache.size() * 2);
+					for (int u = 0; u < surf->uv_cache.size(); u++) {
+						uv_f[u * 2 + 0] = static_cast<float>(surf->uv_cache[u].x);
+						uv_f[u * 2 + 1] = static_cast<float>(surf->uv_cache[u].y);
+					}
+					glBufferData(GL_ARRAY_BUFFER, uv_f.size() * sizeof(float), uv_f.ptr(), GL_STATIC_DRAW);
+#else
 					glBufferData(GL_ARRAY_BUFFER, surf->uv_cache.size() * sizeof(Vector2), surf->uv_cache.ptr(), GL_STATIC_DRAW);
+#endif
 				}
 
 				if (surf->gizmo_index_array) {
@@ -4933,6 +4943,8 @@ void RasterizerSceneGLES1::_draw_editor_gizmos(const RenderDataGLES1 *p_render_d
 				GLES1::Router::color4(final_color.r, final_color.g, final_color.b, final_color.a);
 				glDisableClientState(GL_COLOR_ARRAY);
 
+				float temp_verts[(BORDER_SEGMENTS + 1) * 2 * 3] = {};
+
 				if (is_border) {
 					// White outline: A full 360-degree circle rotated
 					// to billboard the camera
@@ -4947,17 +4959,20 @@ void RasterizerSceneGLES1::_draw_editor_gizmos(const RenderDataGLES1 *p_render_d
 					rot_mat.set_column(1, cam_up);
 					rot_mat.set_column(2, cam_dir);
 
-					Vector3 temp_verts[(BORDER_SEGMENTS + 1) * 2];
-
 					for (int k = 0; k <= BORDER_SEGMENTS; k++) {
 						Vector3 P0(rotate_gizmo_border_verts[k * 3 + 0], rotate_gizmo_border_verts[k * 3 + 1], rotate_gizmo_border_verts[k * 3 + 2]);
 
 						Vector3 P = P0 * radius;
-						Vector3 v1 = P + P0 * (B_WIDTH * radius);
-						Vector3 v2 = P - P0 * (B_WIDTH * radius);
+						Vector3 v1 = rot_mat.xform(P + P0 * (B_WIDTH * radius));
+						Vector3 v2 = rot_mat.xform(P - P0 * (B_WIDTH * radius));
 
-						temp_verts[k * 2 + 0] = rot_mat.xform(v1);
-						temp_verts[k * 2 + 1] = rot_mat.xform(v2);
+						const int base = k * 6;
+						temp_verts[base + 0] = static_cast<float>(v1.x);
+						temp_verts[base + 1] = static_cast<float>(v1.y);
+						temp_verts[base + 2] = static_cast<float>(v1.z);
+						temp_verts[base + 3] = static_cast<float>(v2.x);
+						temp_verts[base + 4] = static_cast<float>(v2.y);
+						temp_verts[base + 5] = static_cast<float>(v2.z);
 					}
 
 					if (GLES1_CONFIG->support_vbo) {
@@ -4981,17 +4996,22 @@ void RasterizerSceneGLES1::_draw_editor_gizmos(const RenderDataGLES1 *p_render_d
 					// unrotated frame to calculate twist.
 					Vector3 view0 = Basis(Vector3(0, 0, 1), -base_angle).xform(local_view_dir);
 
-					Vector3 temp_verts[(BORDER_SEGMENTS + 1) * 2];
-
 					for (int k = 0; k <= BORDER_SEGMENTS; k++) {
 						Vector3 P0(rotate_gizmo_ring_verts[k * 6 + 0], rotate_gizmo_ring_verts[k * 6 + 1], rotate_gizmo_ring_verts[k * 6 + 2]);
 						Vector3 T0(rotate_gizmo_ring_verts[k * 6 + 3], rotate_gizmo_ring_verts[k * 6 + 4], rotate_gizmo_ring_verts[k * 6 + 5]);
 
 						Vector3 P = P0 * radius;
 						Vector3 W0 = T0.cross(view0).normalized() * (T_WIDTH * radius);
+						Vector3 v1 = P + W0;
+						Vector3 v2 = P - W0;
 
-						temp_verts[k * 2 + 0] = P + W0;
-						temp_verts[k * 2 + 1] = P - W0;
+						const int base = k * 6;
+						temp_verts[base + 0] = static_cast<float>(v1.x);
+						temp_verts[base + 1] = static_cast<float>(v1.y);
+						temp_verts[base + 2] = static_cast<float>(v1.z);
+						temp_verts[base + 3] = static_cast<float>(v2.x);
+						temp_verts[base + 4] = static_cast<float>(v2.y);
+						temp_verts[base + 5] = static_cast<float>(v2.z);
 					}
 
 					GLES1::Router::rotate(Math::rad_to_deg(base_angle), 0.0f, 0.0f, 1.0f);
@@ -5048,9 +5068,21 @@ void RasterizerSceneGLES1::_draw_editor_gizmos(const RenderDataGLES1 *p_render_d
 						GLES1::Router::color4(final_color.r, final_color.g, final_color.b, final_color.a);
 					}
 
+#ifdef REAL_T_IS_DOUBLE
+					LocalVector<float> gizmo_uv_f;
+#endif
 					if (has_gizmo_tex && !surf->uv_cache.is_empty()) {
 						glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+#ifdef REAL_T_IS_DOUBLE
+						gizmo_uv_f.resize(surf->uv_cache.size() * 2);
+						for (int u = 0; u < surf->uv_cache.size(); u++) {
+							gizmo_uv_f[u * 2 + 0] = static_cast<float>(surf->uv_cache[u].x);
+							gizmo_uv_f[u * 2 + 1] = static_cast<float>(surf->uv_cache[u].y);
+						}
+						glTexCoordPointer(2, GL_FLOAT, 0, gizmo_uv_f.ptr());
+#else
 						glTexCoordPointer(2, GL_FLOAT, 0, surf->uv_cache.ptr());
+#endif
 					} else {
 						glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 					}
@@ -7467,9 +7499,13 @@ void RasterizerSceneGLES1::_render_uv2(const PagedArray<RenderGeometryInstance *
 
 					if (dst_ptr && cpu_tex) {
 						glPixelStorei(GL_PACK_ALIGNMENT, 1);
+						if (GLES1_CONFIG->is_desktop_gl) {
+							glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+						}
 						LocalVector<uint8_t> tile_pixels;
 						tile_pixels.resize(cur_w * cur_h * 4);
 						glReadPixels(0, 0, cur_w, cur_h, GL_RGBA, GL_UNSIGNED_BYTE, tile_pixels.ptr());
+						glPixelStorei(GL_PACK_ALIGNMENT, 4);
 						GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_uv2: glReadPixels fallback");
 
 						const uint8_t *src_ptr = tile_pixels.ptr();

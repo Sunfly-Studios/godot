@@ -392,9 +392,31 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 			r_gl_type = GL_UNSIGNED_SHORT_4_4_4_4;
 		} break;
 		case Image::FORMAT_RF: {
-			r_gl_internal_format = GL_ALPHA;
-			r_gl_format = GL_ALPHA;
-			r_gl_type = GL_UNSIGNED_BYTE;
+			if (config->float_texture_supported) {
+				if (image.is_valid()) {
+					if (image == p_image) {
+						image = image->duplicate();
+						ERR_FAIL_COND_V_MSG(image.is_null(), p_image, "GLES2: Out of memory during image duplication.");
+					}
+					image->convert(Image::FORMAT_RGBAF);
+				}
+				r_real_format = Image::FORMAT_RGBAF;
+				r_gl_internal_format = GL_RGBA;
+				r_gl_format = GL_RGBA;
+				r_gl_type = GL_FLOAT;
+			} else {
+				if (image.is_valid()) {
+					if (image == p_image) {
+						image = image->duplicate();
+						ERR_FAIL_COND_V_MSG(image.is_null(), p_image, "GLES2: Out of memory during image duplication.");
+					}
+					image->convert(Image::FORMAT_R8);
+				}
+				r_real_format = Image::FORMAT_R8;
+				r_gl_internal_format = GL_ALPHA;
+				r_gl_format = GL_ALPHA;
+				r_gl_type = GL_UNSIGNED_BYTE;
+			}
 		} break;
 		case Image::FORMAT_RGF: {
 			if (config->float_texture_supported) {
@@ -1190,8 +1212,11 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 	if (status != GL_FRAMEBUFFER_COMPLETE) {
 		bind_framebuffer(previous_fbo);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
 		glDeleteTextures(1, &temp_color_texture);
 		glDeleteFramebuffers(1, &temp_framebuffer);
+		GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: incomplete FBO cleanup");
 		ERR_FAIL_V_MSG(Ref<Image>(), "GLES2: FBO incomplete during texture_2d_get fallback readback.");
 	}
 
@@ -1299,10 +1324,34 @@ Ref<Image> TextureStorage::texture_2d_layer_get(RID p_texture, int p_layer) cons
 	data.resize(data_size * 2);
 	uint8_t *w = data.ptrw();
 
-	GLuint temp_framebuffer;
+GLint previous_fbo = 0;
+	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &previous_fbo);
+	GLint prev_viewport[4] = {};
+	glGetIntegerv(GL_VIEWPORT, prev_viewport);
+	GLint prev_active_tex = GL_TEXTURE0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+	glActiveTexture(GL_TEXTURE0);
+	GLint prev_tex_binding = 0;
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex_binding);
+	GLboolean depth_mask_prev = GL_TRUE;
+	glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask_prev);
+	GLint depth_func_prev = GL_LESS;
+	glGetIntegerv(GL_DEPTH_FUNC, &depth_func_prev);
+	GLboolean blend_enabled = glIsEnabled(GL_BLEND);
+	GLboolean cull_enabled = glIsEnabled(GL_CULL_FACE);
+	GLboolean depth_test_enabled = glIsEnabled(GL_DEPTH_TEST);
+	GLboolean color_mask_prev[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+	glGetBooleanv(GL_COLOR_WRITEMASK, color_mask_prev);
+	GLfloat clear_color_prev[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color_prev);
+	GLint prev_pack_align = 4;
+	glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack_align);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_layer_get: state capture");
+
+	GLuint temp_framebuffer = 0;
 	glGenFramebuffers(1, &temp_framebuffer);
 
-	GLuint temp_color_texture;
+	GLuint temp_color_texture = 0;
 	glGenTextures(1, &temp_color_texture);
 
 	bind_framebuffer(temp_framebuffer);
@@ -1312,6 +1361,8 @@ Ref<Image> TextureStorage::texture_2d_layer_get(RID p_texture, int p_layer) cons
 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
 
 	glDepthMask(GL_FALSE);
@@ -1327,14 +1378,36 @@ Ref<Image> TextureStorage::texture_2d_layer_get(RID p_texture, int p_layer) cons
 	glBindTexture(GL_TEXTURE_2D, texture->tex_id);
 
 	glViewport(0, 0, texture->alloc_width, texture->alloc_height);
-	glClearColor(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 	CopyEffects::get_singleton()->copy_to_rect(Rect2i(0, 0, 1, 1));
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
 	glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_layer_get: glReadPixels");
 
-	bind_framebuffer_system();
+	// Restore state
+	glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_align);
+	bind_framebuffer(previous_fbo);
+	glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+	glActiveTexture(GL_TEXTURE0);
+	glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+	glActiveTexture(prev_active_tex);
+	glDepthMask(depth_mask_prev);
+	glDepthFunc(depth_func_prev);
+	glColorMask(color_mask_prev[0], color_mask_prev[1], color_mask_prev[2], color_mask_prev[3]);
+	glClearColor(clear_color_prev[0], clear_color_prev[1], clear_color_prev[2], clear_color_prev[3]);
+	if (blend_enabled) {
+		glEnable(GL_BLEND);
+	}
+	if (cull_enabled) {
+		glEnable(GL_CULL_FACE);
+	}
+	if (depth_test_enabled) {
+		glEnable(GL_DEPTH_TEST);
+	}
 	glDeleteTextures(1, &temp_color_texture);
 	glDeleteFramebuffers(1, &temp_framebuffer);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_layer_get: state restore");
 
 	data.resize(data_size);
 
@@ -1668,21 +1741,20 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 
 	const uint8_t *read_ptr = read.ptr();
 	
-#ifdef BIG_ENDIAN_ENABLED
-	if (compressed) {
+	if (compressed && GLES2_CONFIG->s3tc_swap_bytes) {
 		// Call ptrw() to safely detach and allow modification of the byte array
 		uint8_t *write_ptr = read.ptrw();
 		int total_size = read.size();
 		Image::Format img_format = img->get_format();
 
 		if (img_format == Image::FORMAT_DXT1) {
-			for (int i = 0; i < total_size; i += 8) {
+			for (int i = 0; i + 8 <= total_size; i += 8) {
 				unaligned_write<uint16_t>(&write_ptr[i], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i])));
 				unaligned_write<uint16_t>(&write_ptr[i + 2], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + 2])));
 				unaligned_write<uint32_t>(&write_ptr[i + 4], BSWAP32(unaligned_read<uint32_t>(&write_ptr[i + 4])));
 			}
 		} else if (img_format == Image::FORMAT_DXT3) {
-			for (int i = 0; i < total_size; i += 16) {
+			for (int i = 0; i + 16 <= total_size; i += 16) {
 				// DXT3 Alpha is 4x 16-bit words
 				for (int j = 0; j < 4; j++) {
 					unaligned_write<uint16_t>(&write_ptr[i + j * 2], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + j * 2])));
@@ -1694,11 +1766,10 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 				unaligned_write<uint32_t>(&write_ptr[i + 12], BSWAP32(unaligned_read<uint32_t>(&write_ptr[i + 12])));
 			}
 		} else if (img_format == Image::FORMAT_DXT5) {
-			for (int i = 0; i < total_size; i += 16) {
-				// The Alpha block (bytes 0-7) consists of 2 single-byte alphas and a 48-bit index.
-				// Big Endian GPUs universally expect these 8 bytes
-				// to be swapped as four 16-bit words.
-				for (int j = 0; j < 4; j++) {
+			for (int i = 0; i + 16 <= total_size; i += 16) {
+				// The Alpha block (bytes 0-7) consists of 2 single-byte alphas (bytes 0-1, unswapped)
+				// and a 48-bit index payload (bytes 2-7).
+				for (int j = 1; j < 4; j++) {
 					unaligned_write<uint16_t>(&write_ptr[i + j * 2], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + j * 2])));
 				}
 
@@ -1712,7 +1783,6 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		// triggered a memory reallocation
 		read_ptr = read.ptr();
 	}
-#endif
 
 	GLint prev_active_tex = 0;
 	glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
@@ -1746,6 +1816,13 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	int w = img->get_width();
 	int h = img->get_height();
 	int tsize = 0;
+
+#ifdef GL_API_ENABLED
+	if (GLES2_CONFIG->is_desktop_gl) {
+		glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+		GL_CHECK_ERROR("GLES2::TextureStorage::_texture_set_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
+	}
+#endif
 
 	for (int i = 0; i < mipmaps; i++) {
 		int64_t size, ofs;

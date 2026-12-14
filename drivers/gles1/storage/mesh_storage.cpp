@@ -476,7 +476,9 @@ void MeshStorage::_mesh_surface_partition_draw_ranges(const Mesh *p_mesh, Mesh::
 
 		for (uint32_t k = 0; k < prim_step; k++) {
 			const uint32_t ii = (p * prim_step) + k;
-			const uint32_t vi = src_use_16 ? static_cast<uint32_t>(reinterpret_cast<const uint16_t *>(src_i)[ii]) : reinterpret_cast<const uint32_t *>(src_i)[ii];
+			const uint32_t vi = src_use_16
+					? static_cast<uint32_t>(unaligned_read<uint16_t>(src_i + ii * sizeof(uint16_t)))
+					: unaligned_read<uint32_t>(src_i + ii * sizeof(uint32_t));
 			p_idx[k] = (vi < orig_verts) ? vi : 0U;
 
 			if (remap[p_idx[k]] < 0) {
@@ -681,10 +683,11 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 		memcpy(s->original_vertex_data.ptrw() + p_offset, r, data_size);
 	}
 
+	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 	const bool needs_decompression = (s->vertex_count > 0 &&
-		s->uncompressed_stride > 0 &&
-		(s->original_vertex_data.size() != (int64_t)s->vertex_buffer_size ||
-			(s->original_format & (RS::ARRAY_FLAG_COMPRESS_ATTRIBUTES | RS::ARRAY_FORMAT_NORMAL | RS::ARRAY_FORMAT_TANGENT)) != 0)
+		(is_cl ||
+			s->original_attribute_data.size() != (int64_t)s->attribute_buffer_size ||
+			(s->original_format & RS::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0)
 	);
 
 	if (needs_decompression && p_offset + data_size <= (uint64_t)s->original_vertex_data.size()) {
@@ -1046,18 +1049,22 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
 			const uint8_t *src = v_data + i * stride + offset;
 			if (is_fixed) {
-				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
+				const float x0 = unaligned_read<GLES1::GLfixed_t>(src + 0) * INV_FIXED16;
+				const float x1 = unaligned_read<GLES1::GLfixed_t>(src + 4) * INV_FIXED16;
 				if (is_2d) {
-					dst[i] = Vector3(x[0] * INV_FIXED16, x[1] * INV_FIXED16, 0.0f);
+					dst[i] = Vector3(x0, x1, 0.0f);
 				} else {
-					dst[i] = Vector3(x[0] * INV_FIXED16, x[1] * INV_FIXED16, x[2] * INV_FIXED16);
+					const float x2 = unaligned_read<GLES1::GLfixed_t>(src + 8) * INV_FIXED16;
+					dst[i] = Vector3(x0, x1, x2);
 				}
 			} else {
-				const float *f = reinterpret_cast<const float *>(src);
+				const float f0 = unaligned_read<float>(src + 0);
+				const float f1 = unaligned_read<float>(src + 4);
 				if (is_2d) {
-					dst[i] = Vector3(f[0], f[1], 0.0f);
+					dst[i] = Vector3(f0, f1, 0.0f);
 				} else {
-					dst[i] = Vector3(f[0], f[1], f[2]);
+					const float f2 = unaligned_read<float>(src + 8);
+					dst[i] = Vector3(f0, f1, f2);
 				}
 			}
 		}
@@ -1085,11 +1092,17 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 
 			const uint8_t *src = v_data + read_offset;
 			if (is_fixed) {
-				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
-				dst[i] = Vector3(x[0] * INV_FIXED16, x[1] * INV_FIXED16, x[2] * INV_FIXED16);
+				dst[i] = Vector3(
+					unaligned_read<GLES1::GLfixed_t>(src + 0) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 4) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 8) * INV_FIXED16
+				);
 			} else {
-				const float *f = reinterpret_cast<const float *>(src);
-				dst[i] = Vector3(f[0], f[1], f[2]);
+				dst[i] = Vector3(
+					unaligned_read<float>(src + 0),
+					unaligned_read<float>(src + 4),
+					unaligned_read<float>(src + 8)
+				);
 			}
 		}
 		s->normal_cache = normals;
@@ -1119,17 +1132,15 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 
 			const uint8_t *src = v_data + read_offset;
 			if (is_fixed) {
-				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
-				dst[i * 4 + 0] = x[0] * INV_FIXED16;
-				dst[i * 4 + 1] = x[1] * INV_FIXED16;
-				dst[i * 4 + 2] = x[2] * INV_FIXED16;
-				dst[i * 4 + 3] = x[3] * INV_FIXED16;
+				dst[i * 4 + 0] = unaligned_read<GLES1::GLfixed_t>(src + 0) * INV_FIXED16;
+				dst[i * 4 + 1] = unaligned_read<GLES1::GLfixed_t>(src + 4) * INV_FIXED16;
+				dst[i * 4 + 2] = unaligned_read<GLES1::GLfixed_t>(src + 8) * INV_FIXED16;
+				dst[i * 4 + 3] = unaligned_read<GLES1::GLfixed_t>(src + 12) * INV_FIXED16;
 			} else {
-				const float *f = reinterpret_cast<const float *>(src);
-				dst[i * 4 + 0] = f[0];
-				dst[i * 4 + 1] = f[1];
-				dst[i * 4 + 2] = f[2];
-				dst[i * 4 + 3] = f[3];
+				dst[i * 4 + 0] = unaligned_read<float>(src + 0);
+				dst[i * 4 + 1] = unaligned_read<float>(src + 4);
+				dst[i * 4 + 2] = unaligned_read<float>(src + 8);
+				dst[i * 4 + 3] = unaligned_read<float>(src + 12);
 			}
 		}
 		s->tangent_cache = tangents;
@@ -1148,11 +1159,19 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
 			const uint8_t *src = a_data + i * stride + offset;
 			if (color_type == GL_FLOAT) {
-				const float *f = reinterpret_cast<const float *>(src);
-				dst[i] = Color(f[0], f[1], f[2], f[3]);
+				dst[i] = Color(
+					unaligned_read<float>(src + 0),
+					unaligned_read<float>(src + 4),
+					unaligned_read<float>(src + 8),
+					unaligned_read<float>(src + 12)
+				);
 			} else if (color_type == GL_FIXED) {
-				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
-				dst[i] = Color(x[0] * INV_FIXED16, x[1] * INV_FIXED16, x[2] * INV_FIXED16, x[3] * INV_FIXED16);
+				dst[i] = Color(
+					unaligned_read<GLES1::GLfixed_t>(src + 0) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 4) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 8) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 12) * INV_FIXED16
+				);
 			} else {
 				dst[i] = Color(src[0] / 255.0f, src[1] / 255.0f, src[2] / 255.0f, src[3] / 255.0f);
 			}
@@ -1173,11 +1192,15 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
 			const uint8_t *src = a_data + i * stride + offset;
 			if (is_fixed) {
-				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
-				dst[i] = Vector2(x[0] * INV_FIXED16, x[1] * INV_FIXED16);
+				dst[i] = Vector2(
+					unaligned_read<GLES1::GLfixed_t>(src + 0) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 4) * INV_FIXED16
+				);
 			} else {
-				const float *f = reinterpret_cast<const float *>(src);
-				dst[i] = Vector2(f[0], f[1]);
+				dst[i] = Vector2(
+					unaligned_read<float>(src + 0),
+					unaligned_read<float>(src + 4)
+				);
 			}
 		}
 		s->uv_cache = uvs;
@@ -1196,11 +1219,15 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 		for (uint32_t i = 0; i < s->vertex_count; i++) {
 			const uint8_t *src = a_data + i * stride + offset;
 			if (is_fixed) {
-				const GLES1::GLfixed_t *x = reinterpret_cast<const GLES1::GLfixed_t *>(src);
-				dst[i] = Vector2(x[0] * INV_FIXED16, x[1] * INV_FIXED16);
+				dst[i] = Vector2(
+					unaligned_read<GLES1::GLfixed_t>(src + 0) * INV_FIXED16,
+					unaligned_read<GLES1::GLfixed_t>(src + 4) * INV_FIXED16
+				);
 			} else {
-				const float *f = reinterpret_cast<const float *>(src);
-				dst[i] = Vector2(f[0], f[1]);
+				dst[i] = Vector2(
+					unaligned_read<float>(src + 0),
+					unaligned_read<float>(src + 4)
+				);
 			}
 		}
 		s->uv2_cache = uvs2;
@@ -1221,16 +1248,18 @@ Array MeshStorage::mesh_surface_get_arrays(RID p_mesh, int p_surface) const {
 				const Mesh::Surface::DrawRange &range = s->draw_ranges[r];
 				const uint32_t end_i = MIN(range.index_offset + range.index_count, s->index_count);
 				for (uint32_t i = range.index_offset; i < end_i; i++) {
-					const uint32_t local_idx = use_16 ? static_cast<uint32_t>(reinterpret_cast<const uint16_t *>(i_data)[i]) : reinterpret_cast<const uint32_t *>(i_data)[i];
+					const uint32_t local_idx = use_16
+							? static_cast<uint32_t>(unaligned_read<uint16_t>(i_data + i * sizeof(uint16_t)))
+							: unaligned_read<uint32_t>(i_data + i * sizeof(uint32_t));
 					dst[i] = static_cast<int32_t>(local_idx + range.vertex_offset);
 				}
 			}
 		} else {
 			for (uint32_t i = 0; i < s->index_count; i++) {
 				if (use_16) {
-					dst[i] = reinterpret_cast<const uint16_t *>(i_data)[i];
+					dst[i] = static_cast<int32_t>(unaligned_read<uint16_t>(i_data + i * sizeof(uint16_t)));
 				} else {
-					dst[i] = reinterpret_cast<const uint32_t *>(i_data)[i];
+					dst[i] = static_cast<int32_t>(unaligned_read<uint32_t>(i_data + i * sizeof(uint32_t)));
 				}
 			}
 		}
@@ -2120,21 +2149,24 @@ void MeshStorage::_decompress_surface_data_2d(RS::SurfaceData &r_surface, Mesh::
 			}
 
 			if (has_normal) {
-				float *norm_dst = reinterpret_cast<float *>(dv + dst_offset);
+				uint8_t *norm_dst = dv + dst_offset;
 				if (src_norm_stride >= 16) {
 					memcpy(norm_dst, src_v + src_norm_offset + i * src_norm_stride, 16);
 				} else if (src_norm_stride >= 4) {
-					const uint16_t *norm_src = reinterpret_cast<const uint16_t *>(src_v + src_norm_offset + i * src_norm_stride);
-					Vector3 n = _raster_mesh_decode_octahedral_normal(norm_src[0], norm_src[1]);
-					norm_dst[0] = n.x;
-					norm_dst[1] = n.y;
-					norm_dst[2] = n.z;
-					norm_dst[3] = 1.0f;
+					const uint8_t *norm_src = src_v + src_norm_offset + i * src_norm_stride;
+					Vector3 n = _raster_mesh_decode_octahedral_normal(
+						unaligned_read<uint16_t>(norm_src + 0),
+						unaligned_read<uint16_t>(norm_src + 2)
+					);
+					unaligned_write<float>(norm_dst + 0, n.x);
+					unaligned_write<float>(norm_dst + 4, n.y);
+					unaligned_write<float>(norm_dst + 8, n.z);
+					unaligned_write<float>(norm_dst + 12, 1.0f);
 				} else {
-					norm_dst[0] = 0.0f;
-					norm_dst[1] = 0.0f;
-					norm_dst[2] = 1.0f;
-					norm_dst[3] = 1.0f;
+					unaligned_write<float>(norm_dst + 0, 0.0f);
+					unaligned_write<float>(norm_dst + 4, 0.0f);
+					unaligned_write<float>(norm_dst + 8, 1.0f);
+					unaligned_write<float>(norm_dst + 12, 1.0f);
 				}
 				dst_offset += 16;
 			}
@@ -2302,11 +2334,11 @@ void MeshStorage::_decompress_attribute_buffer_3d(RS::SurfaceData &r_surface, ui
 
 		// UV1 -> float32x2
 		if (has_uv) {
-			float *du = reinterpret_cast<float *>(da + dst_offset);
+			uint8_t *du = da + dst_offset;
 			if (src_uv1_bytes == 4) {
-				const uint16_t *uv_src = reinterpret_cast<const uint16_t *>(sa + src_offset);
-				du[0] = _raster_mesh_decode_uv_unorm16(uv_src[0], r_surface.uv_scale.x);
-				du[1] = _raster_mesh_decode_uv_unorm16(uv_src[1], r_surface.uv_scale.y);
+				const uint8_t *uv_src = sa + src_offset;
+				unaligned_write<float>(du + 0, _raster_mesh_decode_uv_unorm16(unaligned_read<uint16_t>(uv_src + 0), r_surface.uv_scale.x));
+				unaligned_write<float>(du + 4, _raster_mesh_decode_uv_unorm16(unaligned_read<uint16_t>(uv_src + 2), r_surface.uv_scale.y));
 			} else {
 				memcpy(du, sa + src_offset, 8);
 			}
@@ -2316,11 +2348,11 @@ void MeshStorage::_decompress_attribute_buffer_3d(RS::SurfaceData &r_surface, ui
 
 		// UV2 -> float32x2
 		if (has_uv2) {
-			float *du2 = reinterpret_cast<float *>(da + dst_offset);
+			uint8_t *du2 = da + dst_offset;
 			if (src_uv2_bytes == 4) {
-				const uint16_t *uv2_src = reinterpret_cast<const uint16_t *>(sa + src_offset);
-				du2[0] = _raster_mesh_decode_uv_unorm16(uv2_src[0], r_surface.uv_scale.z);
-				du2[1] = _raster_mesh_decode_uv_unorm16(uv2_src[1], r_surface.uv_scale.w);
+				const uint8_t *uv2_src = sa + src_offset;
+				unaligned_write<float>(du2 + 0, _raster_mesh_decode_uv_unorm16(unaligned_read<uint16_t>(uv2_src + 0), r_surface.uv_scale.z));
+				unaligned_write<float>(du2 + 4, _raster_mesh_decode_uv_unorm16(unaligned_read<uint16_t>(uv2_src + 2), r_surface.uv_scale.w));
 			} else {
 				memcpy(du2, sa + src_offset, 8);
 			}
@@ -2335,17 +2367,17 @@ void MeshStorage::_decompress_attribute_buffer_3d(RS::SurfaceData &r_surface, ui
 			}
 			uint32_t fmt = custom_fmt[c];
 			if (fmt == RS::ARRAY_CUSTOM_RG_HALF) {
-				const uint16_t *ch = reinterpret_cast<const uint16_t *>(sa + src_offset);
-				float *cf = reinterpret_cast<float *>(da + dst_offset);
-				cf[0] = Math::half_to_float(ch[0]);
-				cf[1] = Math::half_to_float(ch[1]);
+				const uint8_t *ch = sa + src_offset;
+				uint8_t *cf = da + dst_offset;
+				unaligned_write<float>(cf + 0, Math::half_to_float(unaligned_read<uint16_t>(ch + 0)));
+				unaligned_write<float>(cf + 4, Math::half_to_float(unaligned_read<uint16_t>(ch + 2)));
 			} else if (fmt == RS::ARRAY_CUSTOM_RGBA_HALF) {
-				const uint16_t *ch = reinterpret_cast<const uint16_t *>(sa + src_offset);
-				float *cf = reinterpret_cast<float *>(da + dst_offset);
-				cf[0] = Math::half_to_float(ch[0]);
-				cf[1] = Math::half_to_float(ch[1]);
-				cf[2] = Math::half_to_float(ch[2]);
-				cf[3] = Math::half_to_float(ch[3]);
+				const uint8_t *ch = sa + src_offset;
+				uint8_t *cf = da + dst_offset;
+				unaligned_write<float>(cf + 0, Math::half_to_float(unaligned_read<uint16_t>(ch + 0)));
+				unaligned_write<float>(cf + 4, Math::half_to_float(unaligned_read<uint16_t>(ch + 2)));
+				unaligned_write<float>(cf + 8, Math::half_to_float(unaligned_read<uint16_t>(ch + 4)));
+				unaligned_write<float>(cf + 12, Math::half_to_float(unaligned_read<uint16_t>(ch + 6)));
 			} else {
 				memcpy(da + dst_offset, sa + src_offset, src_custom_fmtsize[fmt]);
 			}
@@ -2436,12 +2468,11 @@ void MeshStorage::_decompress_3d_buffer(const uint8_t *p_src, uint8_t *p_dst, ui
 
 		// Position -> float32 x 3
 		if (has_vertex) {
-			float *pos_dst = reinterpret_cast<float *>(dst_v + dst_pos_offset);
+			uint8_t *pos_dst = dst_v + dst_pos_offset;
 			if (pos_is_compressed) {
-				const uint16_t *pos_u16 = reinterpret_cast<const uint16_t *>(src_pos_ptr);
-				pos_dst[0] = (pos_u16[0] / 65535.0f) * p_aabb.size.x + p_aabb.position.x;
-				pos_dst[1] = (pos_u16[1] / 65535.0f) * p_aabb.size.y + p_aabb.position.y;
-				pos_dst[2] = (pos_u16[2] / 65535.0f) * p_aabb.size.z + p_aabb.position.z;
+				unaligned_write<float>(pos_dst + 0, (unaligned_read<uint16_t>(src_pos_ptr + 0) / 65535.0f) * p_aabb.size.x + p_aabb.position.x);
+				unaligned_write<float>(pos_dst + 4, (unaligned_read<uint16_t>(src_pos_ptr + 2) / 65535.0f) * p_aabb.size.y + p_aabb.position.y);
+				unaligned_write<float>(pos_dst + 8, (unaligned_read<uint16_t>(src_pos_ptr + 4) / 65535.0f) * p_aabb.size.z + p_aabb.position.z);
 			} else {
 				memcpy(pos_dst, src_pos_ptr, 12);
 			}
@@ -2449,45 +2480,52 @@ void MeshStorage::_decompress_3d_buffer(const uint8_t *p_src, uint8_t *p_dst, ui
 
 		// Normal -> float32 x 3
 		if (has_normal) {
-			float *norm_dst = reinterpret_cast<float *>(dst_v + dst_norm_offset);
+			uint8_t *norm_dst = dst_v + dst_norm_offset;
 			Vector3 normal;
 			if (normal_in_pos_w) {
-				// 2x uint8 UNORM packed into bytes 6 and 7 of the 8-byte position
-				const uint8_t *norm_u8 = src_pos_ptr + 6;
-				uint16_t nx = static_cast<uint16_t>(norm_u8[0]) * 257;
-				uint16_t ny = static_cast<uint16_t>(norm_u8[1]) * 257;
+				// 2x uint8 UNORM packed into word 3 (x = LSB, y = MSB) of the 8-byte position
+				const uint16_t packed_norm = unaligned_read<uint16_t>(src_pos_ptr + 6);
+				uint16_t nx = static_cast<uint16_t>(packed_norm & 0xFFU) * 257U;
+				uint16_t ny = static_cast<uint16_t>((packed_norm >> 8) & 0xFFU) * 257U;
 				normal = _raster_mesh_decode_octahedral_normal(nx, ny);
 			} else {
-				const uint16_t *norm_u16 = reinterpret_cast<const uint16_t *>(src_nt_ptr);
-				normal = _raster_mesh_decode_octahedral_normal(norm_u16[0], norm_u16[1]);
+				normal = _raster_mesh_decode_octahedral_normal(
+					unaligned_read<uint16_t>(src_nt_ptr + 0),
+					unaligned_read<uint16_t>(src_nt_ptr + 2)
+				);
 			}
-			norm_dst[0] = normal.x;
-			norm_dst[1] = normal.y;
-			norm_dst[2] = normal.z;
+			unaligned_write<float>(norm_dst + 0, normal.x);
+			unaligned_write<float>(norm_dst + 4, normal.y);
+			unaligned_write<float>(norm_dst + 8, normal.z);
 		}
 
 		// Tangent -> float32 x 4
 		if (has_tangent) {
-			float *tang_dst = reinterpret_cast<float *>(dst_v + dst_tang_offset);
+			uint8_t *tang_dst = dst_v + dst_tang_offset;
 			Vector3 tangent;
 			float binormal_sign = 1.0f;
 
 			if (tangent_in_pos_w) {
-				// 2x uint8 UNORM packed into bytes 6 and 7 of the 8-byte position
-				const uint8_t *tang_u8 = src_pos_ptr + 6;
-				uint16_t tx = static_cast<uint16_t>(tang_u8[0]) * 257;
-				uint16_t ty = static_cast<uint16_t>(tang_u8[1]) * 257;
+				// 2x uint8 UNORM packed into word 3 (x = LSB, y = MSB) of the 8-byte position
+				const uint16_t packed_tang = unaligned_read<uint16_t>(src_pos_ptr + 6);
+				uint16_t tx = static_cast<uint16_t>(packed_tang & 0xFFU) * 257U;
+				uint16_t ty = static_cast<uint16_t>((packed_tang >> 8) & 0xFFU) * 257U;
 				_raster_mesh_decode_octahedral_tangent(tx, ty, tangent, binormal_sign);
 			} else {
 				const uint32_t tang_src_offset = has_normal ? 4 : 0;
-				const uint16_t *tang_u16 = reinterpret_cast<const uint16_t *>(src_nt_ptr + tang_src_offset);
-				_raster_mesh_decode_octahedral_tangent(tang_u16[0], tang_u16[1], tangent, binormal_sign);
+				const uint8_t *tang_src = src_nt_ptr + tang_src_offset;
+				_raster_mesh_decode_octahedral_tangent(
+					unaligned_read<uint16_t>(tang_src + 0),
+					unaligned_read<uint16_t>(tang_src + 2),
+					tangent,
+					binormal_sign
+				);
 			}
 
-			tang_dst[0] = tangent.x;
-			tang_dst[1] = tangent.y;
-			tang_dst[2] = tangent.z;
-			tang_dst[3] = binormal_sign;
+			unaligned_write<float>(tang_dst + 0, tangent.x);
+			unaligned_write<float>(tang_dst + 4, tangent.y);
+			unaligned_write<float>(tang_dst + 8, tangent.z);
+			unaligned_write<float>(tang_dst + 12, binormal_sign);
 		}
 	}
 }
@@ -2521,16 +2559,22 @@ void MeshStorage::_decompress_skin_buffer(RS::SurfaceData &r_surface, Mesh::Surf
 	uint8_t *dst_ptr = new_skin_data.ptrw();
 
 	for (uint32_t i = 0; i < v_count; i++) {
-		const uint16_t *src_u16 = reinterpret_cast<const uint16_t *>(src_ptr + i * actual_src_stride);
-		float *dst_f32 = reinterpret_cast<float *>(dst_ptr + i * dst_stride);
+		const uint8_t *src_v = src_ptr + i * actual_src_stride;
+		uint8_t *dst_v = dst_ptr + i * dst_stride;
 
 		// Bones: uint16 index -> float32
 		for (uint32_t k = 0; k < weight_count; k++) {
-			dst_f32[k] = static_cast<float>(src_u16[k]);
+			unaligned_write<float>(
+				dst_v + k * sizeof(float),
+				static_cast<float>(unaligned_read<uint16_t>(src_v + k * sizeof(uint16_t)))
+			);
 		}
 		// Weights: uint16 UNORM -> float32 [0.0, 1.0]
 		for (uint32_t k = 0; k < weight_count; k++) {
-			dst_f32[weight_count + k] = static_cast<float>(src_u16[weight_count + k]) / 65535.0f;
+			unaligned_write<float>(
+				dst_v + (weight_count + k) * sizeof(float),
+				static_cast<float>(unaligned_read<uint16_t>(src_v + (weight_count + k) * sizeof(uint16_t))) / 65535.0f
+			);
 		}
 	}
 
@@ -2548,10 +2592,10 @@ void MeshStorage::_invalidate_surface_cpu_array_caches(Mesh::Surface *s) {
 }
 
 void MeshStorage::_convert_floats_to_fixed_inplace(uint8_t *p_data, uint32_t p_float_count) const {
-	float *f_ptr = reinterpret_cast<float *>(p_data);
-	GLES1::GLfixed_t *x_ptr = reinterpret_cast<GLES1::GLfixed_t *>(p_data);
 	for (uint32_t i = 0; i < p_float_count; i++) {
-		x_ptr[i] = _gl_float_to_fixed16(f_ptr[i]);
+		uint8_t *elem = p_data + i * sizeof(float);
+		const float val = unaligned_read<float>(elem);
+		unaligned_write<GLES1::GLfixed_t>(elem, _gl_float_to_fixed16(val));
 	}
 }
 
@@ -3759,13 +3803,13 @@ void MeshStorage::_multimesh_instance_set_transform_2d(RID p_multimesh, int p_in
 	ERR_FAIL_NULL(dataptr);
 
 	dataptr[0] = p_transform.columns[0][0];
-	dataptr[1] = p_transform.columns[0][1];
-	dataptr[2] = p_transform.columns[1][0];
-	dataptr[3] = p_transform.columns[1][1];
-	dataptr[4] = p_transform.columns[2][0];
-	dataptr[5] = p_transform.columns[2][1];
+	dataptr[1] = p_transform.columns[1][0];
+	dataptr[2] = 0.0f;
+	dataptr[3] = p_transform.columns[2][0];
+	dataptr[4] = p_transform.columns[0][1];
+	dataptr[5] = p_transform.columns[1][1];
 	dataptr[6] = 0.0f;
-	dataptr[7] = 0.0f;
+	dataptr[7] = p_transform.columns[2][1];
 
 	_multimesh_mark_dirty(multimesh, p_index, true);
 }
@@ -3879,11 +3923,11 @@ Transform2D MeshStorage::_multimesh_instance_get_transform_2d(RID p_multimesh, i
 
 	Transform2D t;
 	t.columns[0][0] = dataptr[0];
-	t.columns[0][1] = dataptr[1];
-	t.columns[1][0] = dataptr[2];
-	t.columns[1][1] = dataptr[3];
-	t.columns[2][0] = dataptr[4];
-	t.columns[2][1] = dataptr[5];
+	t.columns[1][0] = dataptr[1];
+	t.columns[2][0] = dataptr[3];
+	t.columns[0][1] = dataptr[4];
+	t.columns[1][1] = dataptr[5];
+	t.columns[2][1] = dataptr[7];
 
 	return t;
 }

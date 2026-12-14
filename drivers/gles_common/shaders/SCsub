@@ -9,20 +9,8 @@ gl_include_files = [str(f) for f in Glob("*_inc.glsl")]
 # find all shader code(all glsl files excluding our include files)
 glsl_files = [str(f) for f in Glob("*.glsl") if str(f) not in gl_include_files]
 
-shaders_to_compile = [
-    "canvas.glsl",
-    "feed.glsl",
-    "scene.glsl",
-    "sky.glsl",
-    "canvas_occlusion.glsl",
-    "canvas_sdf.glsl",
-    "particles.glsl",
-    "particles_copy.glsl",
-    "skeleton.glsl"
-]
-
 # compile shaders
-for shader in shaders_to_compile:
+for shader in glsl_files:
     if "GLES2_GLSL" in env["BUILDERS"]:
         target_gles2 = f"#drivers/gles2/shaders/{shader}.gen.h"
         

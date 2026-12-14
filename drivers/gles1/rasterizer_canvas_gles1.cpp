@@ -1964,8 +1964,10 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 				glMatrixMode(GL_MODELVIEW);
 				glPushMatrix();
 				glEnableClientState(GL_VERTEX_ARRAY);
-				glBindBuffer(GL_ARRAY_BUFFER, 0); // Ensure client pointers
-				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+				if (config->support_vbo) {
+					glBindBuffer(GL_ARRAY_BUFFER, 0); // Ensure client pointers
+					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+				}
 
 				if (config->is_android_emulator) {
 					// Emulator bug: glColorMask is ignored on FBOs.
@@ -2772,7 +2774,7 @@ bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::C
 	}
 
 	const GLenum coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
-	if (!use_vbo && GLES1_CONFIG->is_common_lite) {
+	if (!use_vbo && GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
 		// When VBO upload was bypassed (client-memory path), convert this batch's slice in-place.
 		const uint32_t vert_count = (
 			p_batch.type == BatcherEnums::BT_RECT
@@ -3930,7 +3932,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 									// Draw call using the correct index count and vertex count
 									GLenum gl_primitive = _gl_get_primitive_type(s->primitive);
 									if (s->index_count > 0) {
-										bool needs_32_bit = s->vertex_count >= (1 << 16);
+										bool needs_32_bit = s->vertex_count > 65536;
 
 										if (unlikely(needs_32_bit && !GLES1_CONFIG->support_32_bits_indices)) {
 											ERR_PRINT_ONCE("GLES1: Device does not support 32-bit indices for large 2D meshes. Skipping draw.");
@@ -3942,12 +3944,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 											} else {
 												ERR_FAIL_COND_V(s->index_buffer_fallback.is_empty(), false);
 												glDrawElements(gl_primitive, s->index_count, index_type, s->index_buffer_fallback.ptr());
-												uint32_t fallback_size = 0;
-
-												for (uint8_t ii = 0; ii < s->index_buffer_fallback.size(); ii++) {
-													fallback_size += s->index_buffer_fallback.ptrw()[ii];
-												}
-												record_render_info(gl_primitive, fallback_size);
+												record_render_info(gl_primitive, s->index_count);
 											}
 											GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MESH glDrawElements");
 										}
@@ -4190,7 +4187,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								}
 
 								GLenum gl_primitive = _gl_get_primitive_type(s->primitive);
-								bool needs_32_bit = s->vertex_count >= (1 << 16);
+								bool needs_32_bit = s->vertex_count > 65536;
 								GLenum index_type = needs_32_bit ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
 
 								// Instancing
@@ -4302,12 +4299,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 											} else {
 												ERR_FAIL_COND_V(s->index_buffer_fallback.is_empty(), false);
 												glDrawElements(gl_primitive, s->index_count, index_type, s->index_buffer_fallback.ptr());
-												uint32_t fallback_size = 0;
-
-												for (uint8_t ii = 0; ii < s->index_buffer_fallback.size(); ii++) {
-													fallback_size += s->index_buffer_fallback.ptrw()[ii];
-												}
-												record_render_info(gl_primitive, fallback_size);
+												record_render_info(gl_primitive, s->index_count);
 											}
 											GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH glDrawElements");
 										}
@@ -5155,22 +5147,23 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES1::request_polygon(const Vec
 
 	if (p_indices.size()) {
 		Vector<uint8_t> index_buffer;
-		index_buffer.resize(p_indices.size() * sizeof(int32_t));
+		index_buffer.resize(p_indices.size() * sizeof(uint16_t));
 		{
 			uint8_t *w = index_buffer.ptrw();
 			const int32_t *indices_ptr = p_indices.ptr();
 			for (int i = 0; i < p_indices.size(); i++) {
-				unaligned_write<int32_t>(w + i * sizeof(int32_t), indices_ptr[i]);
+				unaligned_write<uint16_t>(w + i * sizeof(uint16_t), static_cast<uint16_t>(indices_ptr[i]));
 			}
 		}
 
 		if (GLES1_CONFIG->support_vbo) {
 			glGenBuffers(1, &pb.index_buffer);
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glGenBuffers(pb.index_buffer)");
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer);
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glBindBuffer(pb.index_buffer)");
 		}
 
-		// Multiply size by 2 (sizeof(uint16_t))
-		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * 2, index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
+		GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, index_buffer.size(), index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
 		pb.count = p_indices.size();
 	}
 

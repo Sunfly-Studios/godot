@@ -296,6 +296,21 @@ private:
 				uint64_t sort_key2;
 			};
 			struct {
+#ifdef BIG_ENDIAN_ENABLED
+				uint64_t material_id_low : 16;
+				uint64_t geometry_id : 32;
+				uint64_t surface_index : 8;
+				uint64_t lod_index : 8;
+
+				uint64_t priority : 8;
+				uint64_t depth_layer : 4;
+				uint64_t uses_lightmap : 1;
+				uint64_t uses_forward_gi : 1;
+				uint64_t uses_projector : 1;
+				uint64_t uses_softshadow : 1;
+				uint64_t shader_id : 32;
+				uint64_t material_id_hi : 16;
+#else
 				uint64_t lod_index : 8;
 				uint64_t surface_index : 8;
 				uint64_t geometry_id : 32;
@@ -309,6 +324,7 @@ private:
 				uint64_t uses_lightmap : 1;
 				uint64_t depth_layer : 4;
 				uint64_t priority : 8;
+#endif
 			};
 		} sort;
 

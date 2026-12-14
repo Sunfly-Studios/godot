@@ -51,11 +51,18 @@ private:
 	bool _probe_texture_parameteri(GLenum p_target, GLenum p_pname, GLint p_param);
 	bool _probe_depth_texture_support();
 	bool _probe_disjoint_timer_query_support();
+	bool _probe_npot();
+	bool _probe_float_texture();
+	bool _probe_s3tc_endianness();
 
 public:
+	// Profile & core API capabilities
+	bool is_desktop_gl = false;
+	uint32_t gl_minor_version = 0;
+
 	bool use_nearest_mip_filter = false;
 	bool use_depth_prepass = true;
-	bool support_npot_repeat_mipmap = true;
+	bool support_npot_repeat_mipmap = false;
 
 	GLint max_vertex_texture_image_units = 0;
 	GLint max_texture_image_units = 0;
@@ -90,6 +97,7 @@ public:
 
 	// Compression Formats
 	bool s3tc_supported = false;
+	bool s3tc_swap_bytes = false;
 	bool rgtc_supported = false;
 	bool bptc_supported = false;
 	bool etc2_supported = false;

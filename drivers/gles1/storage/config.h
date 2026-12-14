@@ -57,6 +57,7 @@ private:
 	bool _probe_alpha_func();
 	bool _probe_matrix_palette(int &r_max_vertex_units, int &r_max_palette_matrices);
 	bool _probe_depth_texture();
+	void _probe_s3tc_endianness();
 
 public:
 	// Profile & core API capabilities
@@ -146,6 +147,7 @@ public:
 	bool etc1_supported = false; // GL_OES_compressed_ETC1_RGB8_texture
 	bool pvrtc_supported = false; // GL_IMG_texture_compression_pvrtc
 	bool s3tc_supported = false;
+	bool s3tc_swap_bytes = false;
 	bool bptc_supported = false;
 	bool rgtc_supported = false;
 

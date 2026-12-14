@@ -167,15 +167,26 @@ _FORCE_INLINE_ bool _positional_light_intersects_aabb(const PositionalLightCullD
 }
 
 _FORCE_INLINE_ uint32_t _hash_transform_3d(const Transform3D &p_tr) {
-	const uint32_t *words = reinterpret_cast<const uint32_t *>(&p_tr);
+	const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&p_tr);
 	uint32_t h = FNV1A_32_OFFSET_BASIS;
+#ifdef REAL_T_IS_DOUBLE
+	for (uint32_t i = 0; i < (sizeof(Transform3D) / sizeof(uint64_t)); i++) {
+		uint64_t w = unaligned_read<uint64_t>(bytes + i * sizeof(uint64_t));
+		if (w == 0x8000000000000000ULL) {
+			w = 0ULL; // Normalise -0.0 to +0.0
+		}
+		h = (h ^ static_cast<uint32_t>(w)) * FNV1A_32_PRIME;
+		h = (h ^ static_cast<uint32_t>(w >> 32)) * FNV1A_32_PRIME;
+	}
+#else
 	for (uint32_t i = 0; i < (sizeof(Transform3D) / sizeof(uint32_t)); i++) {
-		uint32_t w = words[i];
+		uint32_t w = unaligned_read<uint32_t>(bytes + i * sizeof(uint32_t));
 		if (w == 0x80000000U) {
 			w = 0U; // Normalise -0.0f to +0.0f
 		}
 		h = (h ^ w) * FNV1A_32_PRIME;
 	}
+#endif
 	return h == 0U ? 1U : h;
 }
 

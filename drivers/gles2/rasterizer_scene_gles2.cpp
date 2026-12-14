@@ -1871,7 +1871,7 @@ void RasterizerSceneGLES2::batch_fill_multimesh_tiered(const BatchType::BItemRef
 
 	uint8_t *index_flip_ptr = (bdata.pass_mode != PASS_MODE_MATERIAL && !prevent_vertex_baking) ? flip_dst : nullptr;
 	BatchType::_batch_apply_owner_winding_flip(index_flip_ptr, instances, p_use_hardware_transform, p_ref.flip_winding, p_surface->primitive);
-	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive);
+	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive, index_flip_ptr);
 }
 
 void RasterizerSceneGLES2::batch_fill_instance_depth(const BatchType::BItemRef3D &p_ref, uint8_t *r_bvs, uint16_t *r_inds, uint32_t p_start_vert, bool p_use_hardware_transform, uint32_t p_item_index) {
@@ -1951,7 +1951,7 @@ void RasterizerSceneGLES2::batch_fill_multimesh_depth(const BatchType::BItemRef3
 
 	uint8_t *index_flip_ptr = !prevent_vertex_baking ? flip_dst : nullptr;
 	BatchType::_batch_apply_owner_winding_flip(index_flip_ptr, instances, p_use_hardware_transform, p_ref.flip_winding, p_surface->primitive);
-	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive);
+	_batch_fill_indices_multimesh(r_inds, indices, v_count, instances, p_start_vert, p_surface->primitive, index_flip_ptr);
 }
 
 void RasterizerSceneGLES2::batch_fill_mpi_template(const BatchType::BItemRef3D &p_ref, uint32_t p_palette_count, uint8_t *r_bvs, uint16_t *r_inds) {
@@ -5758,6 +5758,8 @@ RasterizerSceneGLES2::~RasterizerSceneGLES2() {
 
 	if (sky_globals.screen_triangle != 0) {
 		glDeleteBuffers(1, &sky_globals.screen_triangle);
+	}
+	if (GLES2_CONFIG->support_vao && sky_globals.screen_triangle_array != 0) {
 		glDeleteVertexArrays(1, &sky_globals.screen_triangle_array);
 	}
 }

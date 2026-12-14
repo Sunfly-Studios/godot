@@ -601,7 +601,7 @@ void bind_router_dispatch_table(Router::DispatchTable &r_table) {
 } // namespace
 
 void Router::initialize() {
-	if (GLES1_CONFIG->is_common_lite) {
+	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
 		bind_router_dispatch_table<true>(dispatch);
 	} else {
 		bind_router_dispatch_table<false>(dispatch);

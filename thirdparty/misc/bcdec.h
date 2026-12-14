@@ -108,16 +108,42 @@ BCDECDEF void bcdec_bc7(const void* compressedBlock, void* decompressedBlock, in
 
 #ifdef BCDEC_IMPLEMENTATION
 
+static unsigned short bcdec__read_u16_le(const void* ptr) {
+    const unsigned char* b = (const unsigned char*)ptr;
+    return (unsigned short)((unsigned int)b[0] | ((unsigned int)b[1] << 8));
+}
+
+static unsigned int bcdec__read_u32_le(const void* ptr) {
+    const unsigned char* b = (const unsigned char*)ptr;
+    return (unsigned int)b[0] |
+           ((unsigned int)b[1] << 8) |
+           ((unsigned int)b[2] << 16) |
+           ((unsigned int)b[3] << 24);
+}
+
+static unsigned long long bcdec__read_u64_le(const void* ptr) {
+    const unsigned char* b = (const unsigned char*)ptr;
+    return (unsigned long long)b[0] |
+           ((unsigned long long)b[1] << 8) |
+           ((unsigned long long)b[2] << 16) |
+           ((unsigned long long)b[3] << 24) |
+           ((unsigned long long)b[4] << 32) |
+           ((unsigned long long)b[5] << 40) |
+           ((unsigned long long)b[6] << 48) |
+           ((unsigned long long)b[7] << 56);
+}
+
 static void bcdec__color_block(const void* compressedBlock, void* decompressedBlock, int destinationPitch, int onlyOpaqueMode) {
+    const unsigned char* src = (const unsigned char*)compressedBlock;
     unsigned short c0, c1;
-    unsigned int refColors[4]; /* 0xAABBGGRR */
+    unsigned char refColors[4][4]; /* R, G, B, A */
     unsigned char* dstColors;
     unsigned int colorIndices;
     int i, j, idx;
     unsigned int r0, g0, b0, r1, g1, b1, r, g, b;
 
-    c0 = ((unsigned short*)compressedBlock)[0];
-    c1 = ((unsigned short*)compressedBlock)[1];
+    c0 = bcdec__read_u16_le(src);
+    c1 = bcdec__read_u16_le(src + 2);
 
     /* Unpack 565 ref colors */
     r0 = (c0 >> 11) & 0x1F;
@@ -132,12 +158,18 @@ static void bcdec__color_block(const void* compressedBlock, void* decompressedBl
     r = (r0 * 527 + 23) >> 6;
     g = (g0 * 259 + 33) >> 6;
     b = (b0 * 527 + 23) >> 6;
-    refColors[0] = 0xFF000000 | (b << 16) | (g << 8) | r;
+    refColors[0][0] = (unsigned char)r;
+    refColors[0][1] = (unsigned char)g;
+    refColors[0][2] = (unsigned char)b;
+    refColors[0][3] = 0xFF;
 
     r = (r1 * 527 + 23) >> 6;
     g = (g1 * 259 + 33) >> 6;
     b = (b1 * 527 + 23) >> 6;
-    refColors[1] = 0xFF000000 | (b << 16) | (g << 8) | r;
+    refColors[1][0] = (unsigned char)r;
+    refColors[1][1] = (unsigned char)g;
+    refColors[1][2] = (unsigned char)b;
+    refColors[1][3] = 0xFF;
 
     if (c0 > c1 || onlyOpaqueMode) {    /* Standard BC1 mode (also BC3 color block uses ONLY this mode) */
         /* color_2 = 2/3*color_0 + 1/3*color_1
@@ -145,31 +177,46 @@ static void bcdec__color_block(const void* compressedBlock, void* decompressedBl
         r = ((2 * r0 + r1) *  351 +   61) >>  7;
         g = ((2 * g0 + g1) * 2763 + 1039) >> 11;
         b = ((2 * b0 + b1) *  351 +   61) >>  7;
-        refColors[2] = 0xFF000000 | (b << 16) | (g << 8) | r;
+        refColors[2][0] = (unsigned char)r;
+        refColors[2][1] = (unsigned char)g;
+        refColors[2][2] = (unsigned char)b;
+        refColors[2][3] = 0xFF;
 
         r = ((r0 + r1 * 2) *  351 +   61) >>  7;
         g = ((g0 + g1 * 2) * 2763 + 1039) >> 11;
         b = ((b0 + b1 * 2) *  351 +   61) >>  7;
-        refColors[3] = 0xFF000000 | (b << 16) | (g << 8) | r;
+        refColors[3][0] = (unsigned char)r;
+        refColors[3][1] = (unsigned char)g;
+        refColors[3][2] = (unsigned char)b;
+        refColors[3][3] = 0xFF;
     } else {                            /* Quite rare BC1A mode */
         /* color_2 = 1/2*color_0 + 1/2*color_1;
            color_3 = 0;                         */
         r = ((r0 + r1) * 1053 +  125) >>  8;
         g = ((g0 + g1) * 4145 + 1019) >> 11;
         b = ((b0 + b1) * 1053 +  125) >>  8;
-        refColors[2] = 0xFF000000 | (b << 16) | (g << 8) | r;
+        refColors[2][0] = (unsigned char)r;
+        refColors[2][1] = (unsigned char)g;
+        refColors[2][2] = (unsigned char)b;
+        refColors[2][3] = 0xFF;
 
-        refColors[3] = 0x00000000;
+        refColors[3][0] = 0x00;
+        refColors[3][1] = 0x00;
+        refColors[3][2] = 0x00;
+        refColors[3][3] = 0x00;
     }
 
-    colorIndices = ((unsigned int*)compressedBlock)[1];
+    colorIndices = bcdec__read_u32_le(src + 4);
 
     /* Fill out the decompressed color block */
     dstColors = (unsigned char*)decompressedBlock;
     for (i = 0; i < 4; ++i) {
         for (j = 0; j < 4; ++j) {
             idx = colorIndices & 0x03;
-            ((unsigned int*)dstColors)[j] = refColors[idx];
+            dstColors[j * 4 + 0] = refColors[idx][0];
+            dstColors[j * 4 + 1] = refColors[idx][1];
+            dstColors[j * 4 + 2] = refColors[idx][2];
+            dstColors[j * 4 + 3] = refColors[idx][3];
             colorIndices >>= 2;
         }
 
@@ -178,16 +225,18 @@ static void bcdec__color_block(const void* compressedBlock, void* decompressedBl
 }
 
 static void bcdec__sharp_alpha_block(const void* compressedBlock, void* decompressedBlock, int destinationPitch) {
-    unsigned short* alpha;
+    const unsigned char* src;
     unsigned char* decompressed;
+    unsigned short row;
     int i, j;
 
-    alpha = (unsigned short*)compressedBlock;
+    src = (const unsigned char*)compressedBlock;
     decompressed = (unsigned char*)decompressedBlock;
 
     for (i = 0; i < 4; ++i) {
+        row = bcdec__read_u16_le(src + i * 2);
         for (j = 0; j < 4; ++j) {
-            decompressed[j * 4] = ((alpha[i] >> (4 * j)) & 0x0F) * 17;
+            decompressed[j * 4] = ((row >> (4 * j)) & 0x0F) * 17;
         }
 
         decompressed += destinationPitch;
@@ -200,7 +249,7 @@ static void bcdec__smooth_alpha_block(const void* compressedBlock, void* decompr
     int i, j;
     unsigned long long block, indices;
 
-    block = *(unsigned long long*)compressedBlock;
+    block = bcdec__read_u64_le(compressedBlock);
     decompressed = (unsigned char*)decompressedBlock;
 
     alpha[0] = block & 0xFF;
@@ -456,8 +505,8 @@ BCDECDEF void bcdec_bc6h_half(const void* compressedBlock, void* decompressedBlo
 
     decompressed = (unsigned short*)decompressedBlock;
 
-    bstream.low = ((unsigned long long*)compressedBlock)[0];
-    bstream.high = ((unsigned long long*)compressedBlock)[1];
+    bstream.low = bcdec__read_u64_le(compressedBlock);
+    bstream.high = bcdec__read_u64_le(((const unsigned char*)compressedBlock) + 8);
 
     r[0] = r[1] = r[2] = r[3] = 0;
     g[0] = g[1] = g[2] = g[3] = 0;
@@ -1093,8 +1142,8 @@ BCDECDEF void bcdec_bc7(const void* compressedBlock, void* decompressedBlock, in
 
     decompressed = (unsigned char*)decompressedBlock;
 
-    bstream.low = ((unsigned long long*)compressedBlock)[0];
-    bstream.high = ((unsigned long long*)compressedBlock)[1];
+    bstream.low = bcdec__read_u64_le(compressedBlock);
+    bstream.high = bcdec__read_u64_le(((const unsigned char*)compressedBlock) + 8);
 
     for (mode = 0; mode < 8 && (0 == bcdec__bitstream_read_bit(&bstream)); ++mode);
 

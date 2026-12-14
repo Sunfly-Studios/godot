@@ -2913,7 +2913,7 @@ bool RasterizerCanvasGLES2::render_batches(Item::Command *const *p_commands, Ite
 								GL_CHECK_ERROR("GLES2::RasterizerCanvasGLES2::render_batches: TYPE_MULTIMESH setup client pointers");
 
 								GLenum gl_primitive = _gl_get_primitive_type(s->primitive);
-								bool needs_32_bit = s->vertex_count >= (1 << 16);
+								bool needs_32_bit = s->vertex_count > 65536U;
 								GLenum index_type = needs_32_bit ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT;
 
 								for (int k = 0; k < amount; k++) {
@@ -3147,7 +3147,7 @@ bool RasterizerCanvasGLES2::render_batches(Item::Command *const *p_commands, Ite
 									// Draw call using the correct index count and vertex count
 									GLenum gl_primitive = _gl_get_primitive_type(s->primitive);
 									if (s->index_count > 0) {
-										bool needs_32_bit = s->vertex_count >= (1 << 16);
+										bool needs_32_bit = s->vertex_count > 65536U;
 
 										if (unlikely(needs_32_bit && !GLES2_CONFIG->support_32_bits_indices)) {
 											ERR_PRINT_ONCE("GLES2: Device does not support 32-bit indices for large 2D meshes. Skipping draw.");
@@ -3802,18 +3802,18 @@ RendererCanvasRender::PolygonID RasterizerCanvasGLES2::request_polygon(const Vec
 
 	if (p_indices.size()) {
 		Vector<uint8_t> index_buffer;
-		index_buffer.resize(p_indices.size() * sizeof(int32_t));
+		index_buffer.resize(p_indices.size() * sizeof(uint16_t));
 		{
 			uint8_t *w = index_buffer.ptrw();
 			const int32_t *indices_ptr = p_indices.ptr();
 			for (int i = 0; i < p_indices.size(); i++) {
-				unaligned_write<int32_t>(w + i * sizeof(int32_t), indices_ptr[i]);
+				unaligned_write<uint16_t>(w + i * sizeof(uint16_t), static_cast<uint16_t>(indices_ptr[i]));
 			}
 		}
 		glGenBuffers(1, &pb.index_buffer);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer);
 		// Multiply size by 2 (sizeof(uint16_t))
-		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * 2, index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
+		GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, p_indices.size() * sizeof(uint16_t), index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer");
 		pb.count = p_indices.size();
 	}
 

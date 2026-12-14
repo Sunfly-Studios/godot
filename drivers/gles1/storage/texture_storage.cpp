@@ -224,9 +224,31 @@ Ref<Image> TextureStorage::_get_gl_image_and_format(const Ref<Image> &p_image, I
 			r_gl_type = GL_UNSIGNED_SHORT_4_4_4_4;
 		} break;
 		case Image::FORMAT_RF: {
-			r_gl_internal_format = GL_ALPHA;
-			r_gl_format = GL_ALPHA;
-			r_gl_type = GL_UNSIGNED_BYTE;
+			if (GLES1_CONFIG->float_texture_supported) {
+				r_real_format = Image::FORMAT_RGBF;
+				if (image.is_valid()) {
+					if (image == p_image) {
+						image = image->duplicate();
+						ERR_FAIL_COND_V_MSG(image.is_null(), p_image, "GLES1: Out of memory during image duplication.");
+					}
+					image->convert(Image::FORMAT_RGBF);
+				}
+				r_gl_internal_format = GL_RGB;
+				r_gl_format = GL_RGB;
+				r_gl_type = GL_FLOAT;
+			} else {
+				if (image.is_valid()) {
+					if (image == p_image) {
+						image = image->duplicate();
+						ERR_FAIL_COND_V_MSG(image.is_null(), p_image, "GLES1: Out of memory during image duplication.");
+					}
+					image->convert(Image::FORMAT_L8);
+				}
+				r_real_format = Image::FORMAT_L8;
+				r_gl_internal_format = GL_ALPHA;
+				r_gl_format = GL_ALPHA;
+				r_gl_type = GL_UNSIGNED_BYTE;
+			}
 		} break;
 		case Image::FORMAT_RGF: {
 			if (GLES1_CONFIG->float_texture_supported) {
@@ -1072,7 +1094,12 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: matrix restore");
 
 	// Read the pixels back
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	if (GLES1_CONFIG->is_desktop_gl) {
+		glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+	}
 	glReadPixels(0, 0, tex->alloc_width, tex->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: glReadPixels");
 
 	// Cleanup
@@ -1194,7 +1221,11 @@ Ref<Image> TextureStorage::texture_2d_layer_get(RID p_texture, int p_layer) cons
 	}
 
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	if (GLES1_CONFIG->is_desktop_gl) {
+		glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+	}
 	glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
+	glPixelStorei(GL_PACK_ALIGNMENT, 4);
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_layer_get: glReadPixels");
 
 	bind_framebuffer(prev_fbo);
@@ -1501,21 +1532,19 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 
 	const uint8_t *read_ptr = read.ptr();
 
-#ifdef BIG_ENDIAN_ENABLED
-	if (compressed) {
-		// Call ptrw() to safely detach and allow modification of the byte array
+	if (compressed && GLES1_CONFIG->s3tc_swap_bytes) {
 		uint8_t *write_ptr = read.ptrw();
 		int total_size = read.size();
 		Image::Format img_format = img->get_format();
 
 		if (img_format == Image::FORMAT_DXT1) {
-			for (int i = 0; i < total_size; i += 8) {
+			for (int i = 0; i + 8 <= total_size; i += 8) {
 				unaligned_write<uint16_t>(&write_ptr[i], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i])));
 				unaligned_write<uint16_t>(&write_ptr[i + 2], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + 2])));
 				unaligned_write<uint32_t>(&write_ptr[i + 4], BSWAP32(unaligned_read<uint32_t>(&write_ptr[i + 4])));
 			}
 		} else if (img_format == Image::FORMAT_DXT3) {
-			for (int i = 0; i < total_size; i += 16) {
+			for (int i = 0; i + 16 <= total_size; i += 16) {
 				// DXT3 Alpha is 4x 16-bit words
 				for (int j = 0; j < 4; j++) {
 					unaligned_write<uint16_t>(&write_ptr[i + j * 2], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + j * 2])));
@@ -1527,15 +1556,14 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 				unaligned_write<uint32_t>(&write_ptr[i + 12], BSWAP32(unaligned_read<uint32_t>(&write_ptr[i + 12])));
 			}
 		} else if (img_format == Image::FORMAT_DXT5) {
-			for (int i = 0; i < total_size; i += 16) {
-				// The Alpha block (bytes 0-7) consists of 2 single-byte alphas and a 48-bit index.
-				// Big Endian GPUs universally expect these 8 bytes
-				// to be swapped as four 16-bit words.
-				for (int j = 0; j < 4; j++) {
+			for (int i = 0; i + 16 <= total_size; i += 16) {
+				// Bytes 0-1 are independent 8-bit alpha endpoints (alpha0, alpha1).
+				// Bytes 2-7 hold the 48-bit index payload (three 16-bit words).
+				for (int j = 1; j < 4; j++) {
 					unaligned_write<uint16_t>(&write_ptr[i + j * 2], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + j * 2])));
 				}
 
-				// The color block (bytes 8-15) is identical to DXT1
+				// Color block (bytes 8-15) matches DXT1
 				unaligned_write<uint16_t>(&write_ptr[i + 8], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + 8])));
 				unaligned_write<uint16_t>(&write_ptr[i + 10], BSWAP16(unaligned_read<uint16_t>(&write_ptr[i + 10])));
 				unaligned_write<uint32_t>(&write_ptr[i + 12], BSWAP32(unaligned_read<uint32_t>(&write_ptr[i + 12])));
@@ -1545,7 +1573,6 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		// triggered a memory reallocation
 		read_ptr = read.ptr();
 	}
-#endif
 
 	// Capture previous state
 	const bool can_query = GLES1_CONFIG->support_state_queries;
@@ -1581,6 +1608,11 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	int w = img->get_width();
 	int h = img->get_height();
 	int tsize = 0;
+
+	if (GLES1_CONFIG->is_desktop_gl) {
+		glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+		GL_CHECK_ERROR("GLES1::TextureStorage::_texture_set_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
+	}
 
 	for (int i = 0; i < mipmaps; i++) {
 		int64_t size, ofs;
@@ -2269,7 +2301,11 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(prev_active_tex);
 	}
-	bind_framebuffer(prev_fbo);
+	if (can_query) {
+		bind_framebuffer(prev_fbo);
+	} else {
+		bind_framebuffer_system();
+	}
 	GL_CHECK_ERROR("GLES1::TextureStorage::_create_render_target_backbuffer: state restore");
 }
 

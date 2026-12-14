@@ -77,6 +77,10 @@
 #define GL_COMPARE_R_TO_TEXTURE 0x884E
 #endif
 
+#ifndef GL_VERTEX_ARRAY_BINDING
+#define GL_VERTEX_ARRAY_BINDING 0x85B5
+#endif
+
 // Legacy Limits
 #ifndef GL_MAX_TEXTURE_UNITS
 #define GL_MAX_TEXTURE_UNITS 0x84E2
