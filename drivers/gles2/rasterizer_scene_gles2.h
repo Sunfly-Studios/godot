@@ -1065,6 +1065,7 @@ private:
 	void _batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, int p_instances, const MultiMeshInstanceData *p_mm, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_set_instancing_color, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, uint32_t p_index_offset = 0);
 	void _batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_promote_to_instancing, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, uint32_t p_index_offset = 0);
 	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type);
+	void _batch_util_draw_surface_instances_draw_call(bool &r_use_index_buffer, const void *p_index_client_ptr, GLenum p_primitive_gl, int p_drawn_count, GLenum &r_index_type);
 
 	/* BINDING */
 

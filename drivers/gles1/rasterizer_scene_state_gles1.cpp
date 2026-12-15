@@ -360,150 +360,150 @@ void RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors(const Geometry
 }
 
 void RasterizerSceneGLES1::_gl_setup_uv2_material_pass(GLES1::SceneMaterialData *p_material_data, uint64_t p_spec_constants) {
-    glDisable(GL_LIGHTING);
-    glDisable(GL_FOG);
-    glDisable(GL_COLOR_MATERIAL);
+	glDisable(GL_LIGHTING);
+	glDisable(GL_FOG);
+	glDisable(GL_COLOR_MATERIAL);
 
-    if (GLES1_CONFIG->max_texture_units > 1) {
-        glActiveTexture(GL_TEXTURE1);
-        glDisable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        glActiveTexture(GL_TEXTURE0);
-    }
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE1);
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(GL_TEXTURE0);
+	}
 
-    if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ALBEDO) {
-        if (p_material_data && p_material_data->texture_cache.size() > 0) {
-            glEnable(GL_TEXTURE_2D);
-            GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        } else {
-            glDisable(GL_TEXTURE_2D);
-            glBindTexture(GL_TEXTURE_2D, 0);
-        }
-        GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
-    } else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_NORMAL) {
-        glDisable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        // Flat tangent-space normal (0.5, 0.5, 1.0, 1.0)
-        GLES1::Router::color4(0.5f, 0.5f, 1.0f, 1.0f);
-    } else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ORM) {
-        glDisable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        // Default ORM (AO = 1.0, Roughness = 0.8, Metallic = 0.2)
-        GLES1::Router::color4(1.0f, 0.8f, 0.2f, 1.0f);
-    } else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_EMISSION) {
-        glDisable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, 0);
-        GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
-    }
+	if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ALBEDO) {
+		if (p_material_data && p_material_data->texture_cache.size() > 0) {
+			glEnable(GL_TEXTURE_2D);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		} else {
+			glDisable(GL_TEXTURE_2D);
+			glBindTexture(GL_TEXTURE_2D, 0);
+		}
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+	} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_NORMAL) {
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		// Flat tangent-space normal (0.5, 0.5, 1.0, 1.0)
+		GLES1::Router::color4(0.5f, 0.5f, 1.0f, 1.0f);
+	} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ORM) {
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		// Default ORM (AO = 1.0, Roughness = 0.8, Metallic = 0.2)
+		GLES1::Router::color4(1.0f, 0.8f, 0.2f, 1.0f);
+	} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_EMISSION) {
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
+	}
 }
 
 void RasterizerSceneGLES1::_gl_setup_light(bool p_two_sided) {
-    glEnable(GL_LIGHTING);
-    glEnable(GL_NORMALIZE);
-    glShadeModel(GL_SMOOTH);
+	glEnable(GL_LIGHTING);
+	glEnable(GL_NORMALIZE);
+	glShadeModel(GL_SMOOTH);
 
-    const GLfloat two_side[] = { p_two_sided ? 1.0f : 0.0f };
-    GLES1::Router::light_modelv(GL_LIGHT_MODEL_TWO_SIDE, two_side);
+	const GLfloat two_side[] = { p_two_sided ? 1.0f : 0.0f };
+	GLES1::Router::light_modelv(GL_LIGHT_MODEL_TWO_SIDE, two_side);
 }
 
 void RasterizerSceneGLES1::_gl_setup_sky_fill_light(const Color &p_sky_top, const Color &p_ground_bottom) {
-    const GLfloat sky_fill_col[] = {
-        MAX(0.0f, p_sky_top.r - p_ground_bottom.r),
-        MAX(0.0f, p_sky_top.g - p_ground_bottom.g),
-        MAX(0.0f, p_sky_top.b - p_ground_bottom.b),
-        1.0f
-    };
-    constexpr GLfloat zero_col[] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    constexpr GLfloat top_pos[] = { 0.0f, 1.0f, 0.0f, 0.0f };
+	const GLfloat sky_fill_col[] = {
+		MAX(0.0f, p_sky_top.r - p_ground_bottom.r),
+		MAX(0.0f, p_sky_top.g - p_ground_bottom.g),
+		MAX(0.0f, p_sky_top.b - p_ground_bottom.b),
+		1.0f
+	};
+	constexpr GLfloat zero_col[] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	constexpr GLfloat top_pos[] = { 0.0f, 1.0f, 0.0f, 0.0f };
 
-    int max_lights = GLES1_CONFIG->max_lights;
-    int sky_light_idx = GL_LIGHT0 + (max_lights - 1);
+	int max_lights = GLES1_CONFIG->max_lights;
+	int sky_light_idx = GL_LIGHT0 + (max_lights - 1);
 
-    glEnable(sky_light_idx);
-    GLES1::Router::lightv(sky_light_idx, GL_AMBIENT, zero_col);
-    GLES1::Router::lightv(sky_light_idx, GL_DIFFUSE, sky_fill_col);
-    GLES1::Router::lightv(sky_light_idx, GL_SPECULAR, zero_col);
-    GLES1::Router::lightv(sky_light_idx, GL_POSITION, top_pos);
-    GLES1::Router::light(sky_light_idx, GL_CONSTANT_ATTENUATION, 1.0f);
-    GLES1::Router::light(sky_light_idx, GL_LINEAR_ATTENUATION, 0.0f);
-    GLES1::Router::light(sky_light_idx, GL_QUADRATIC_ATTENUATION, 0.0f);
-    GLES1::Router::light(sky_light_idx, GL_SPOT_CUTOFF, 180.0f);
-    GLES1::Router::light(sky_light_idx, GL_SPOT_EXPONENT, 0.0f);
+	glEnable(sky_light_idx);
+	GLES1::Router::lightv(sky_light_idx, GL_AMBIENT, zero_col);
+	GLES1::Router::lightv(sky_light_idx, GL_DIFFUSE, sky_fill_col);
+	GLES1::Router::lightv(sky_light_idx, GL_SPECULAR, zero_col);
+	GLES1::Router::lightv(sky_light_idx, GL_POSITION, top_pos);
+	GLES1::Router::light(sky_light_idx, GL_CONSTANT_ATTENUATION, 1.0f);
+	GLES1::Router::light(sky_light_idx, GL_LINEAR_ATTENUATION, 0.0f);
+	GLES1::Router::light(sky_light_idx, GL_QUADRATIC_ATTENUATION, 0.0f);
+	GLES1::Router::light(sky_light_idx, GL_SPOT_CUTOFF, 180.0f);
+	GLES1::Router::light(sky_light_idx, GL_SPOT_EXPONENT, 0.0f);
 
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_sky_fill_light");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_sky_fill_light");
 }
 
 void RasterizerSceneGLES1::_gl_setup_ambient_model(const Color &p_color) {
-    const GLfloat ambient_col[] = { p_color.r, p_color.g, p_color.b, p_color.a };
-    GLES1::Router::light_modelv(GL_LIGHT_MODEL_AMBIENT, ambient_col);
+	const GLfloat ambient_col[] = { p_color.r, p_color.g, p_color.b, p_color.a };
+	GLES1::Router::light_modelv(GL_LIGHT_MODEL_AMBIENT, ambient_col);
 }
 
 int RasterizerSceneGLES1::_get_light_chunk_capacity() const {
-    return MAX(0, MIN(GLES1_CONFIG->max_lights - 1, static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)));
+	return MAX(0, MIN(GLES1_CONFIG->max_lights - 1, static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)));
 }
 
 void RasterizerSceneGLES1::_gl_set_light_chunk_state(int p_active_count) {
-    const int max_lights = GLES1_CONFIG->max_lights;
-    const int limit = _get_light_chunk_capacity();
-    const int clamped = CLAMP(p_active_count, 0, limit);
-    uint32_t mask = 0;
-    for (int i = 0; i < max_lights - 1; i++) {
-        if (i < clamped) {
-            glEnable(GL_LIGHT0 + i);
-            mask |= (1U << i);
-        } else {
-            glDisable(GL_LIGHT0 + i);
-        }
-    }
-    scene_state.active_light_enable_mask = mask;
+	const int max_lights = GLES1_CONFIG->max_lights;
+	const int limit = _get_light_chunk_capacity();
+	const int clamped = CLAMP(p_active_count, 0, limit);
+	uint32_t mask = 0;
+	for (int i = 0; i < max_lights - 1; i++) {
+		if (i < clamped) {
+			glEnable(GL_LIGHT0 + i);
+			mask |= (1U << i);
+		} else {
+			glDisable(GL_LIGHT0 + i);
+		}
+	}
+	scene_state.active_light_enable_mask = mask;
 }
 
 void RasterizerSceneGLES1::_gl_setup_common_light_params(int p_gl_light, const float p_pos_or_dir[4], const float p_color[3], float p_linear_attenuation, float p_quadratic_attenuation, float p_spot_cutoff, float p_spot_exponent) {
-    constexpr float light_amb[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-    GLES1::Router::lightv(p_gl_light, GL_AMBIENT, light_amb);
-    GLES1::Router::lightv(p_gl_light, GL_POSITION, p_pos_or_dir);
+	constexpr float light_amb[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	GLES1::Router::lightv(p_gl_light, GL_AMBIENT, light_amb);
+	GLES1::Router::lightv(p_gl_light, GL_POSITION, p_pos_or_dir);
 
-    const float light_col[4] = { p_color[0], p_color[1], p_color[2], 1.0f };
-    GLES1::Router::lightv(p_gl_light, GL_DIFFUSE, light_col);
-    GLES1::Router::lightv(p_gl_light, GL_SPECULAR, light_col);
+	const float light_col[4] = { p_color[0], p_color[1], p_color[2], 1.0f };
+	GLES1::Router::lightv(p_gl_light, GL_DIFFUSE, light_col);
+	GLES1::Router::lightv(p_gl_light, GL_SPECULAR, light_col);
 
-    GLES1::Router::light(p_gl_light, GL_CONSTANT_ATTENUATION, 1.0f);
-    GLES1::Router::light(p_gl_light, GL_LINEAR_ATTENUATION, p_linear_attenuation);
-    GLES1::Router::light(p_gl_light, GL_QUADRATIC_ATTENUATION, p_quadratic_attenuation);
-    GLES1::Router::light(p_gl_light, GL_SPOT_CUTOFF, p_spot_cutoff);
-    GLES1::Router::light(p_gl_light, GL_SPOT_EXPONENT, p_spot_exponent);
+	GLES1::Router::light(p_gl_light, GL_CONSTANT_ATTENUATION, 1.0f);
+	GLES1::Router::light(p_gl_light, GL_LINEAR_ATTENUATION, p_linear_attenuation);
+	GLES1::Router::light(p_gl_light, GL_QUADRATIC_ATTENUATION, p_quadratic_attenuation);
+	GLES1::Router::light(p_gl_light, GL_SPOT_CUTOFF, p_spot_cutoff);
+	GLES1::Router::light(p_gl_light, GL_SPOT_EXPONENT, p_spot_exponent);
 }
 
 void RasterizerSceneGLES1::_gl_setup_directional_light(const DirectionalLightData &p_light, int p_light_idx) {
-    const int gl_light = GL_LIGHT0 + p_light_idx;
-    const float light_dir[4] = { p_light.direction[0], p_light.direction[1], p_light.direction[2], 0.0f };
-    _gl_setup_common_light_params(gl_light, light_dir, p_light.color, 0.0f, 0.0f);
+	const int gl_light = GL_LIGHT0 + p_light_idx;
+	const float light_dir[4] = { p_light.direction[0], p_light.direction[1], p_light.direction[2], 0.0f };
+	_gl_setup_common_light_params(gl_light, light_dir, p_light.color, 0.0f, 0.0f);
 
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_directional_light: setup directional light");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_directional_light: setup directional light");
 }
 
 void RasterizerSceneGLES1::_gl_setup_omni_light(const LightData &p_light, int p_light_idx) {
-    const int gl_light = GL_LIGHT0 + p_light_idx;
-    const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
-    const float lin_att = p_light.attenuation * p_light.inv_radius;
-    const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
-    _gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att);
+	const int gl_light = GL_LIGHT0 + p_light_idx;
+	const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
+	const float lin_att = p_light.attenuation * p_light.inv_radius;
+	const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
+	_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att);
 
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_omni_light: setup omni light");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_omni_light: setup omni light");
 }
 
 void RasterizerSceneGLES1::_gl_setup_spot_light(const LightData &p_light, int p_light_idx) {
-    const int gl_light = GL_LIGHT0 + p_light_idx;
-    const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
-    const float spot_dir[3] = { -p_light.direction[0], -p_light.direction[1], -p_light.direction[2] };
-    GLES1::Router::lightv(gl_light, GL_SPOT_DIRECTION, spot_dir);
+	const int gl_light = GL_LIGHT0 + p_light_idx;
+	const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
+	const float spot_dir[3] = { -p_light.direction[0], -p_light.direction[1], -p_light.direction[2] };
+	GLES1::Router::lightv(gl_light, GL_SPOT_DIRECTION, spot_dir);
 
-    const float cutoff = Math::rad_to_deg(Math::acos(p_light.cos_spot_angle));
-    const float lin_att = p_light.attenuation * p_light.inv_radius;
-    const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
-    _gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att, cutoff, p_light.inv_spot_attenuation * 128.0f);
+	const float cutoff = Math::rad_to_deg(Math::acos(p_light.cos_spot_angle));
+	const float lin_att = p_light.attenuation * p_light.inv_radius;
+	const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
+	_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att, cutoff, p_light.inv_spot_attenuation * 128.0f);
 
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_spot_light: setup spot light");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_spot_light: setup spot light");
 }
 
 void RasterizerSceneGLES1::_gl_setup_active_light_and_bounds(const GlActiveLight &p_light, int p_slot_idx, bool &r_has_directional, bool &r_bounds_init, AABB &r_bounds) {
@@ -541,97 +541,97 @@ void RasterizerSceneGLES1::_gl_setup_active_light_and_bounds(const GlActiveLight
 }
 
 void RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows() {
-    // TU1
-    glActiveTexture(GL_TEXTURE1);
-    glEnable(GL_TEXTURE_2D);
-    glBindTexture(GL_TEXTURE_2D, scene_state.current_shadow_texture);
-    GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows: GL_TEXTURE1 projective texture restore");
+	// TU1
+	glActiveTexture(GL_TEXTURE1);
+	glEnable(GL_TEXTURE_2D);
+	glBindTexture(GL_TEXTURE_2D, scene_state.current_shadow_texture);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows: GL_TEXTURE1 projective texture restore");
 
-    if (GLES1_CONFIG->max_texture_units > 2) {
-        // TU2
-        glActiveTexture(GL_TEXTURE2);
-        glEnable(GL_TEXTURE_2D);
-        glBindTexture(GL_TEXTURE_2D, scene_state.z_bound_texture);
-        GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows: GL_TEXTURE2 projective texture restore");
-    }
+	if (GLES1_CONFIG->max_texture_units > 2) {
+		// TU2
+		glActiveTexture(GL_TEXTURE2);
+		glEnable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, scene_state.z_bound_texture);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows: GL_TEXTURE2 projective texture restore");
+	}
 
-    glActiveTexture(GL_TEXTURE0);
+	glActiveTexture(GL_TEXTURE0);
 }
 
 void RasterizerSceneGLES1::_gl_push_shadow_projection_matrices(const Transform3D &p_world_xform) {
-    if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
-        return;
-    }
-    if (GLES1_CONFIG->max_texture_units > 1) {
-        glActiveTexture(GL_TEXTURE1);
-        glMatrixMode(GL_TEXTURE);
-        glPushMatrix();
-        GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
-    }
-    if (GLES1_CONFIG->max_texture_units > 2) {
-        glActiveTexture(GL_TEXTURE2);
-        glMatrixMode(GL_TEXTURE);
-        glPushMatrix();
-        GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
-    }
-    if (GLES1_CONFIG->max_texture_units > 1) {
-        glActiveTexture(GL_TEXTURE0);
-        glMatrixMode(GL_MODELVIEW);
-        GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_push_shadow_projection_matrices: push texture matrices");
-    }
+	if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		return;
+	}
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE1);
+		glMatrixMode(GL_TEXTURE);
+		glPushMatrix();
+		GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
+	}
+	if (GLES1_CONFIG->max_texture_units > 2) {
+		glActiveTexture(GL_TEXTURE2);
+		glMatrixMode(GL_TEXTURE);
+		glPushMatrix();
+		GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
+	}
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+		glMatrixMode(GL_MODELVIEW);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_push_shadow_projection_matrices: push texture matrices");
+	}
 }
 
 void RasterizerSceneGLES1::_gl_pop_shadow_projection_matrices() {
-    if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
-        return;
-    }
-    if (GLES1_CONFIG->max_texture_units > 1) {
-        glActiveTexture(GL_TEXTURE1);
-        glMatrixMode(GL_TEXTURE);
-        glPopMatrix();
-    }
-    if (GLES1_CONFIG->max_texture_units > 2) {
-        glActiveTexture(GL_TEXTURE2);
-        glMatrixMode(GL_TEXTURE);
-        glPopMatrix();
-    }
-    if (GLES1_CONFIG->max_texture_units > 1) {
-        glActiveTexture(GL_TEXTURE0);
-        glMatrixMode(GL_MODELVIEW);
-        GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_pop_shadow_projection_matrices: pop texture matrices");
-    }
+	if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		return;
+	}
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE1);
+		glMatrixMode(GL_TEXTURE);
+		glPopMatrix();
+	}
+	if (GLES1_CONFIG->max_texture_units > 2) {
+		glActiveTexture(GL_TEXTURE2);
+		glMatrixMode(GL_TEXTURE);
+		glPopMatrix();
+	}
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+		glMatrixMode(GL_MODELVIEW);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_pop_shadow_projection_matrices: pop texture matrices");
+	}
 }
 
 void RasterizerSceneGLES1::_gl_cleanup_batch_draw_state(bool p_use_palette) {
-    _gl_set_client_states(0);
+	_gl_set_client_states(0);
 
-    if (GLES1_CONFIG->max_texture_units > 1) {
-        if (GLES1_CONFIG->max_texture_units > 2) {
-            glClientActiveTexture(GL_TEXTURE2);
-            glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-        }
-        glClientActiveTexture(GL_TEXTURE1);
-        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-        glClientActiveTexture(GL_TEXTURE0);
-    }
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Texture unit state cleanup");
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		if (GLES1_CONFIG->max_texture_units > 2) {
+			glClientActiveTexture(GL_TEXTURE2);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		glClientActiveTexture(GL_TEXTURE1);
+		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		glClientActiveTexture(GL_TEXTURE0);
+	}
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Texture unit state cleanup");
 
-    if (p_use_palette) {
-        glDisableClientState(GL_MATRIX_INDEX_ARRAY_OES);
-        glDisableClientState(GL_WEIGHT_ARRAY_OES);
-    }
+	if (p_use_palette) {
+		glDisableClientState(GL_MATRIX_INDEX_ARRAY_OES);
+		glDisableClientState(GL_WEIGHT_ARRAY_OES);
+	}
 
-    if (GLES1_CONFIG->support_vbo) {
-        glBindBuffer(GL_ARRAY_BUFFER, 0);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-    }
+	if (GLES1_CONFIG->support_vbo) {
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	}
 
-    if (bdata.pass_mode != PASS_MODE_SHADOW && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
-        GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
-    }
-    GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Unbind state");
+	if (bdata.pass_mode != PASS_MODE_SHADOW && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+	}
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Unbind state");
 }
 
 /* POSITIONAL LIGHT SPATIAL CLUSTERING */
@@ -769,293 +769,6 @@ bool RasterizerSceneGLES1::_apply_active_light_mask_for_aabb(const AABB &p_aabb)
 	}
 	_set_active_light_enable_mask(desired_mask);
 	return true;
-}
-
-/* BATCH */
-
-RasterizerSceneGLES1::PassSurfaceState RasterizerSceneGLES1::_batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const {
-	PassSurfaceState state;
-	if (!p_surface) {
-		return state;
-	}
-
-	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
-	state.material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
-	state.shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
-
-	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
-		state.cull_mode = RS::CULL_MODE_DISABLED;
-	} else if (p_surface->shader) {
-		state.cull_mode = p_surface->shader->cull_mode;
-	} else if (state.shader) {
-		state.cull_mode = state.shader->cull_mode;
-	}
-
-	return state;
-}
-
-bool RasterizerSceneGLES1::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain) {
-	if (!GLES1_CONFIG->support_vbo) {
-		return false;
-	}
-
-	const uint64_t slab_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
-	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-
-	// Ensure no half-allocated buffer handles leak before generating a fresh pair.
-	if (r_pool.gl_vertex_buffer != 0) {
-		glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
-		r_pool.gl_vertex_buffer = 0;
-	}
-	if (r_pool.gl_index_buffer != 0) {
-		glDeleteBuffers(1, &r_pool.gl_index_buffer);
-		r_pool.gl_index_buffer = 0;
-	}
-
-	glGenBuffers(1, &r_pool.gl_vertex_buffer);
-	glGenBuffers(1, &r_pool.gl_index_buffer);
-
-	bool alloc_ok = (r_pool.gl_vertex_buffer != 0 && r_pool.gl_index_buffer != 0);
-	bool hit_oom = false;
-	if (alloc_ok) {
-		glBindBuffer(GL_ARRAY_BUFFER, r_pool.gl_vertex_buffer);
-		glBufferData(GL_ARRAY_BUFFER, p_vbo_bytes, nullptr, GL_DYNAMIC_DRAW);
-		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-			alloc_ok = false;
-			hit_oom = true;
-		}
-	}
-	if (alloc_ok) {
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r_pool.gl_index_buffer);
-		glBufferData(GL_ELEMENT_ARRAY_BUFFER, p_ibo_bytes, nullptr, GL_DYNAMIC_DRAW);
-		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-			alloc_ok = false;
-			hit_oom = true;
-		}
-	}
-
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-
-	if (unlikely(!alloc_ok)) {
-		if (r_pool.gl_vertex_buffer != 0) {
-			glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
-			r_pool.gl_vertex_buffer = 0;
-		}
-		if (r_pool.gl_index_buffer != 0) {
-			glDeleteBuffers(1, &r_pool.gl_index_buffer);
-			r_pool.gl_index_buffer = 0;
-		}
-		if (hit_oom) {
-			utils->vram_gov_report_oom(slab_bytes, slab_bytes);
-		}
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_allocate_vbo_pool: oom_cleanup");
-		return false;
-	}
-
-	utils->vram_gov_record_alloc(p_domain, slab_bytes);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_allocate_vbo_pool: pool_allocation");
-	return true;
-}
-
-bool RasterizerSceneGLES1::_batch_util_resolve_batch_buffers(const BatchType::Batch3D *p_batch, GLuint &r_gl_vbo, GLuint &r_gl_ibo) {
-	const bool use_transient = (p_batch != nullptr && p_batch->use_transient_vbo);
-	const uint32_t vbo_idx = (p_batch != nullptr) ? p_batch->vbo_index : 0;
-	r_gl_vbo = 0;
-	r_gl_ibo = 0;
-
-	if (GLES1_CONFIG->support_vbo) {
-		if (use_transient) {
-			if (vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-				r_gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
-				r_gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
-			} else {
-				const uint32_t ovf_idx = vbo_idx - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
-				if (ovf_idx < bdata.transient_overflow_pools.size()) {
-					r_gl_vbo = bdata.transient_overflow_pools[ovf_idx].gl_vertex_buffer;
-					r_gl_ibo = bdata.transient_overflow_pools[ovf_idx].gl_index_buffer;
-				}
-			}
-		} else if (bdata.vbo_pool.size() > vbo_idx) {
-			r_gl_vbo = bdata.vbo_pool[vbo_idx].gl_vertex_buffer;
-			r_gl_ibo = bdata.vbo_pool[vbo_idx].gl_index_buffer;
-		}
-	}
-
-	if (r_gl_vbo == 0 || r_gl_ibo == 0) {
-		const uint64_t vbo_byte_ofs = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->vbo_byte_offset) : 0ULL;
-		const uint64_t ibo_byte_ofs = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->ibo_byte_offset) : 0ULL;
-		const uint64_t vert_count = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->num_verts) : 0ULL;
-		const uint64_t idx_count = (p_batch != nullptr) ? static_cast<uint64_t>(p_batch->num_indices) : 0ULL;
-
-		const uint64_t required_vbo_bytes = vbo_byte_ofs + (vert_count * static_cast<uint64_t>(bdata.unit_vertices.get_unit_size_bytes()));
-		const uint64_t required_ibo_bytes = ibo_byte_ofs + (idx_count * sizeof(uint16_t));
-
-		if (r_gl_vbo == 0 && (bdata.client_vbo_retain.is_empty() || required_vbo_bytes > static_cast<uint64_t>(bdata.client_vbo_retain.size()))) {
-			return false;
-		}
-		if (r_gl_ibo == 0 && (bdata.client_ibo_retain.is_empty() || required_ibo_bytes > static_cast<uint64_t>(bdata.client_ibo_retain.size()))) {
-			return false;
-		}
-	}
-	return true;
-}
-
-const uint8_t* RasterizerSceneGLES1::_batch_util_resolve_base_ptr(GLuint &r_gl_vbo, const uint32_t &r_offset) {
-	const uint8_t *ptr = nullptr;
-	if (r_gl_vbo != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, r_gl_vbo);
-		ptr = reinterpret_cast<const uint8_t *>(static_cast<uintptr_t>(r_offset));
-	} else {
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-		ptr = bdata.client_vbo_retain.ptr() + r_offset;
-	}
-	return ptr;
-}
-
-void RasterizerSceneGLES1::_batch_util_cleanup_transient_pools() {
-	if (GLES1_CONFIG->support_vbo && !bdata.transient_overflow_pools.is_empty()) {
-		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-		const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
-		for (uint32_t i = 0; i < bdata.transient_overflow_pools.size(); i++) {
-			const bool had_buffers = (
-				bdata.transient_overflow_pools[i].gl_vertex_buffer != 0 ||
-				bdata.transient_overflow_pools[i].gl_index_buffer != 0
-			);
-			if (bdata.transient_overflow_pools[i].gl_vertex_buffer != 0) {
-				glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_vertex_buffer);
-			}
-			if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
-				glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
-			}
-			if (had_buffers) {
-				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
-			}
-		}
-		bdata.transient_overflow_pools.clear();
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_cleanup_transient_pools: glDeleteBuffers");
-	}
-}
-
-void RasterizerSceneGLES1::_batch_util_reset_vbo_pools() {
-	// Reset VBO index and sub-allocation cursors. We require this to
-	// preserve full-scene VBO caching for our multi-pass lighting replays
-	// while retaining cached_slots for frame N+1.
-	if (GLES1_CONFIG->support_vbo && bdata.vbo_pool.size() > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
-		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-		const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
-		const uint64_t current_frame = RSG::rasterizer->get_frame_number();
-		uint32_t live_pools = bdata.vbo_pool.size();
-		for (uint32_t i = 0; i < bdata.vbo_pool.size() && live_pools > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS; i++) {
-			BatchType::VBOPool &pool = bdata.vbo_pool[i];
-			if (
-				pool.gl_vertex_buffer != 0 &&
-				current_frame > pool.last_used_frame &&
-				(current_frame - pool.last_used_frame) >= BatchType::BatchData3D::PERSISTENT_POOL_EVICT_AGE_FRAMES
-			) {
-				bdata.clear_pool_cached_slots(i);
-				glDeleteBuffers(1, &pool.gl_vertex_buffer);
-				pool.gl_vertex_buffer = 0;
-				if (pool.gl_index_buffer != 0) {
-					glDeleteBuffers(1, &pool.gl_index_buffer);
-					pool.gl_index_buffer = 0;
-				}
-				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_PERSISTENT, slab_bytes);
-				live_pools--;
-			}
-		}
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_reset_vbo_pools: stale_pool_shrink");
-	}
-
-	bdata.advance_persistent_admission_frame();
-	bdata.advance_transient_ring();
-	bdata.current_vbo_index = 0;
-	bdata.current_vbo_byte_offset = 0;
-	bdata.current_ibo_byte_offset = 0;
-	bdata.current_vbo_slot_index = 0;
-}
-
-bool RasterizerSceneGLES1::_batch_util_is_depth_pass() const {
-    return bdata.pass_mode == PASS_MODE_SHADOW || bdata.pass_mode == PASS_MODE_DEPTH;
-}
-
-bool RasterizerSceneGLES1::_batch_util_is_depth_only_flags(uint32_t p_flags) const {
-    return _batch_util_is_depth_pass() && !(p_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP);
-}
-
-bool RasterizerSceneGLES1::_batch_util_is_depth_alpha_flags(uint32_t p_flags) const {
-    return _batch_util_is_depth_pass() && (p_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP) != 0;
-}
-
-bool RasterizerSceneGLES1::_batch_util_is_depth_only_fvf(BatcherEnums::FVF p_fvf) {
-    return p_fvf == BatcherEnums::FVF_3D_DEPTH_MINIMAL || p_fvf == BatcherEnums::FVF_DEPTH_ONLY;
-}
-
-bool RasterizerSceneGLES1::_batch_util_is_depth_alpha_fvf(BatcherEnums::FVF p_fvf) {
-    return p_fvf == BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL || p_fvf == BatcherEnums::FVF_DEPTH_ALPHA;
-}
-
-bool RasterizerSceneGLES1::_batch_util_is_colored_tier_fvf(BatcherEnums::FVF p_fvf) {
-    return (
-        p_fvf == BatcherEnums::FVF_3D_TIER2_COLOR ||
-        p_fvf == BatcherEnums::FVF_3D_TIER3_TANGENT ||
-        p_fvf == BatcherEnums::FVF_3D_TIER4_PALETTE ||
-        p_fvf == BatcherEnums::FVF_3D_PALETTE_INSTANCED ||
-        p_fvf == BatcherEnums::FVF_REGULAR ||
-        p_fvf == BatcherEnums::FVF_INSTANCED
-    );
-}
-
-RasterizerSceneGLES1::BatchFVFOffsetsGLES1 RasterizerSceneGLES1::_batch_util_get_fvf_offsets(BatcherEnums::FVF p_fvf) {
-    BatchFVFOffsetsGLES1 ofs{};
-    if (_batch_util_is_depth_only_fvf(p_fvf)) {
-        ofs.pos = offsetof(BatchType::BatchVertex3DDepthMinimal, pos);
-        ofs.m_idx = offsetof(BatchType::BatchVertex3DDepthMinimal, matrix_index);
-    } else if (_batch_util_is_depth_alpha_fvf(p_fvf)) {
-        ofs.pos = offsetof(BatchType::BatchVertex3DDepthAlphaMinimal, pos);
-        ofs.uv = offsetof(BatchType::BatchVertex3DDepthAlphaMinimal, uv);
-        ofs.col = offsetof(BatchType::BatchVertex3DDepthAlphaMinimal, color);
-        ofs.m_idx = offsetof(BatchType::BatchVertex3DDepthAlphaMinimal, matrix_index);
-        ofs.weight = offsetof(BatchType::BatchVertex3DDepthAlphaMinimal, weight);
-    } else if (p_fvf == BatcherEnums::FVF_3D_TIER1_BASE) {
-        ofs.pos = offsetof(BatchType::BatchVertex3DTier1, pos);
-        ofs.norm = offsetof(BatchType::BatchVertex3DTier1, normal);
-        ofs.uv = offsetof(BatchType::BatchVertex3DTier1, uv);
-    } else if (p_fvf == BatcherEnums::FVF_3D_TIER2_COLOR) {
-        ofs.pos = offsetof(BatchType::BatchVertex3DTier2, pos);
-        ofs.col = offsetof(BatchType::BatchVertex3DTier2, color);
-        ofs.norm = offsetof(BatchType::BatchVertex3DTier2, normal);
-        ofs.uv = offsetof(BatchType::BatchVertex3DTier2, uv);
-    } else if (p_fvf == BatcherEnums::FVF_3D_TIER3_TANGENT) {
-        ofs.pos = offsetof(BatchType::BatchVertex3DTier3, pos);
-        ofs.col = offsetof(BatchType::BatchVertex3DTier3, color);
-        ofs.norm = offsetof(BatchType::BatchVertex3DTier3, normal);
-        ofs.uv = offsetof(BatchType::BatchVertex3DTier3, uv);
-    } else {
-        ofs.pos = offsetof(BatchType::BatchVertex3DTier4, pos);
-        ofs.col = offsetof(BatchType::BatchVertex3DTier4, color);
-        ofs.norm = offsetof(BatchType::BatchVertex3DTier4, normal);
-        ofs.m_idx = offsetof(BatchType::BatchVertex3DTier4, matrix_index);
-        ofs.uv = offsetof(BatchType::BatchVertex3DTier4, uv);
-        ofs.weight = offsetof(BatchType::BatchVertex3DTier4, weights);
-    }
-    return ofs;
-}
-
-void  RasterizerSceneGLES1::_batch_util_draw_surface_instances_draw_call(bool &r_has_indices, bool &r_use_index_buffer, const uint8_t *p_index_client_ptr, GLenum p_primitive_gl, int p_drawn_count, GLenum &r_index_type, const size_t &r_index_byte_offset) {
-    if (r_has_indices) {
-        if (r_use_index_buffer && GLES1_CONFIG->support_vbo) {
-            glDrawElements(p_primitive_gl, p_drawn_count, r_index_type, reinterpret_cast<const void *>(static_cast<uintptr_t>(r_index_byte_offset)));
-        } else if (p_index_client_ptr) {
-            glDrawElements(p_primitive_gl, p_drawn_count, r_index_type, p_index_client_ptr + r_index_byte_offset);
-        }
-        GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances_draw_call: glDrawElements");
-    } else {
-        glDrawArrays(p_primitive_gl, 0, p_drawn_count);
-        GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_draw_surface_instances_draw_call: glDrawArrays");
-    }
 }
 
 /* SCENE STATE RESET */
