@@ -64,22 +64,22 @@
  *          |    Strategy: CPU-baked world-space geometry packed into a dynamic VBO pool.
  *          |    Target:   Multiple static small/medium meshes sharing material and shader state.
  *          |    Why:      When objects stay still, both the CPU world-space vertex cache and the GPU VBO slot
- *          |              cache hit every frame; merging many distinct meshes into a single draw call with zero
+ *          |              cache hit every frame. Merging many distinct meshes into a single draw call with zero
  *          |              per-frame transforms or uploads, using the smallest vertex layout tier the batch needs.
  *          |
  *          +--> [ LANE 2: SMDD (Single Mesh Direct Draw - Isolated Singletons) ]
  *          |    Strategy: Direct native static VBO/IBO bind with a single hardware-transformed draw call.
  *          |    Target:   Isolated single-instance meshes (static or moving) that cannot join with neighbours.
  *          |    Why:      Acts as the shock absorber for BRI and MPI. Copying an isolated mesh into a staging
- *          |              buffer or replicating it into a palette template wastes CPU and VRAM; drawing its
+ *          |              buffer or replicating it into a palette template wastes CPU and VRAM. Drawing its
  *          |              native buffer directly pays zero staging cost.
  *          |
  *          +--> [ LANE 4: SMSG (Same Mesh State Grouping - Heavy Repeated Meshes) ]
- *          |    Strategy: Bind material, shader, and native static buffers once; loop hardware transforms.
+ *          |    Strategy: Bind material, shader, and native static buffers once. The loop hardware transforms.
  *          |    Target:   Repeated heavy meshes above the dynamic vertex limit, coloured MultiMeshes, and
  *          |              MPI fallbacks (for GLES1) on hardware without matrix palette support.
  *          |    Why:      Acts as the shock absorber for RSII. Replicating heavy geometry multiple times into
- *          |              a VBO wastes VRAM; keeping the mesh bound once while streaming per-instance transforms
+ *          |              a VBO wastes VRAM. Keeping the mesh bound once while streaming per-instance transforms
  *          |              eliminates redundant state and buffer binds.
  *          |
  *          +--> [ LANE 5: MPI (Matrix Palette Instancing - Pseudo-Hardware Instancing) ]
@@ -115,6 +115,40 @@
  * - Bit  31   : Texture presence flag (1 bit).
  * - Bits 30-16: Instance base type (masked out during heterogeneous BRI joining) (15 bits).
  * - Bits 15-0 : Primitive topology (16 bits).
+ *
+ * DESIGNED FOR FAILURE:
+ * No, this does not mean the batcher is built to not work. Instead, it means every optimization tier is
+ * treated as a revocable privilege rather than a mandatory invariant. Graphics drivers (especially older ones)
+ * fails in many ways all unpredictable: missing extensions, silent out-of-memory errors, tight
+ * vertex-attribute or element ceilings, and exhausted staging pools. Rather than crashing, leaking state,
+ * or dropping geometry when a constraint is hit, the batcher enforces transactional rollbacks and steps
+ * down a deterministic demotion ladder until the draw succeeds:
+ *
+ *    [ LANE 5: MPI ]
+ *           |
+ *           +--> Palette unsupported, capacity < 2, staging full, or OOM?
+ *           v
+ *    [ LANE 1: BRI ]
+ *           |
+ *           +--> Dynamic vertex cap exceeded, VRAM budget full, or upload/draw failure?
+ *           v
+ *    [ LANE 4: SMSG ] / [ LANE 2: SMDD ]
+ *           |
+ *           +--> Static buffers unavailable, unsupported index width, or draw failure?
+ *           v
+ *    [ LANE 3: RSII ] (Guaranteed baseline)
+ *
+ * At each rung, failure is contained locally:
+ * - Pre-flight admission filters out deformed geometry, extreme bounds, and uninitialized
+ *   staging states before any GPU memory is touched.
+ * - Stage 1 pool exhaustion rolls back the in-progress group to its last consistent boundary
+ *   and hands remaining items to the immediate lane.
+ * - Persistent VRAM caches require multi-frame stability before admission and recycle stale
+ *   slabs under pressure. Transient overflow never corrupts persistent state, and client-memory
+ *   wraparound automatically invalidates multi-pass replays.
+ * - Demoted instanced or chunked surfaces are deduplicated on entry to the immediate lane so a
+ *   fallback never results in double-drawn geometry.
+ *
  */
 
 #ifndef RASTERIZER_SCENE_BATCHER_COMMON_H
