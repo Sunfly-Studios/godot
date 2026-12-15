@@ -440,14 +440,14 @@ public:
 					}
 
 					CommandBlock *c = &blocks.write[current_block];
-					size_t space_left = CommandBlock::MAX_SIZE - c->usage;
-					if (space_left < sizeof(T)) {
+					size_t aligned_usage = Memory::get_aligned_address(c->usage, alignof(T));
+					if (aligned_usage + sizeof(T) > CommandBlock::MAX_SIZE) {
 						current_block++;
 						continue;
 					}
 
 					//allocate block and add to the linked list
-					void *memory = c->memory + c->usage;
+					void *memory = c->memory + aligned_usage;
 					unaligned_construct<T>(memory);
 					command = std::launder(reinterpret_cast<T *>(memory));
 					command->next = nullptr;
@@ -455,7 +455,7 @@ public:
 						last_command->next = command;
 					}
 					last_command = command;
-					c->usage += sizeof(T);
+					c->usage = aligned_usage + sizeof(T);
 					break;
 				}
 			}
