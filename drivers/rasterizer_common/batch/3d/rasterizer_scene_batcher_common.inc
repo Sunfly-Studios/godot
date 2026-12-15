@@ -51,7 +51,7 @@ void RasterizerSceneBatcherCommon<T_API>::batch_initialize() {
 	bdata.settings_bri_spatial_cell_inv_size = 1.0f / bdata.settings_bri_spatial_cell_size;
 	bdata.settings_max_bri_group_verts = static_cast<uint32_t>(GLOBAL_GET("rendering/limits/opengl/max_bri_group_vertices"));
 	bdata.settings_item_reordering_lookahead = 4;
-	bdata.settings_use_single_mesh_fallback = true;
+	bdata.settings_use_single_mesh_draw = true;
 	bdata.settings_colored_vertex_format_threshold = 0.25f;
 
 	uint32_t threshold_bytes = static_cast<uint32_t>(GLOBAL_GET("rendering/limits/opengl/dynamic_buffer_flush_threshold_kb")) * 1024;
@@ -253,8 +253,8 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		const bool is_dynamic = surface->is_dynamic_frame;
 		const bool wants_mpi = _should_use_mpi(base_verts, base_indices, instances, is_multimesh, is_strip, is_dynamic, surf_flags);
 		const bool can_use_static_lane = (
-			bdata.settings_use_single_mesh_fallback &&
-			get_this()->batch_can_use_single_mesh_fallback(surface)
+			bdata.settings_use_single_mesh_draw &&
+			get_this()->batch_can_use_single_mesh_draw(surface)
 		);
 		const bool wants_static_lane = !wants_mpi && _should_use_static_vbo_loop(base_verts, base_indices, instances, is_multimesh, is_strip, surf_flags);
 
@@ -864,7 +864,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 				!(effective_flags & BatcherEnums::BTF_3D_USES_INSTANCING)
 			);
 
-			if (is_isolated_single && bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
+			if (is_isolated_single && bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
 				// Isolated single dynamic mesh avoids VBO replication.
 				batch->fvf = BatcherEnums::FVF_UNBATCHED;
 				batch->num_verts = first_ref.base_verts;
@@ -914,7 +914,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 					batch->mpi_palette_capacity = palette_cap;
 					if (unlikely(!get_this()->batch_render_items(material, primitive, *batch, p_transparent))) {
 						batch->mpi_palette_capacity = 0;
-						if (bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
+						if (bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
 							batch->fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
 							batch->num_verts = first_ref.base_verts;
 							batch->num_indices = first_ref.base_indices;
@@ -957,7 +957,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 				} else {
 					bdata.reset_flush();
 					batch->mpi_palette_capacity = 0;
-					if (bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
+					if (bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
 						batch->fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
 						batch->num_verts = first_ref.base_verts;
 						batch->num_indices = first_ref.base_indices;
@@ -970,7 +970,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 					}
 				}
 				continue;
-			} else if (bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
+			} else if (bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
 				// Fallback when matrix palette hardware is unavailable: demote to SMSG.
 				batch->fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
 				batch->num_verts = first_ref.base_verts;
@@ -983,8 +983,8 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 
 		if (
 			joined.use_static_vbo_loop &&
-			bdata.settings_use_single_mesh_fallback &&
-			get_this()->batch_can_use_single_mesh_fallback(first_surface)
+			bdata.settings_use_single_mesh_draw &&
+			get_this()->batch_can_use_single_mesh_draw(first_surface)
 		) {
 			// Single non-instanced static mesh uses FVF_UNBATCHED;
 			// multi-item static mesh runs and all MultiMesh items use FVF_3D_SAME_MESH_LOOP.
@@ -1007,10 +1007,10 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 		// unit_vertices and skip dynamic VBO upload. Tag the batch as FVF_UNBATCHED so both
 		// the current flush and any subsequent replay passes bind the mesh's native static VBO.
 		if (
-			bdata.settings_use_single_mesh_fallback &&
+			bdata.settings_use_single_mesh_draw &&
 			use_hardware_transform &&
 			!(effective_flags & BatcherEnums::BTF_3D_USES_INSTANCING) &&
-			get_this()->batch_can_use_single_mesh_fallback(first_surface)
+			get_this()->batch_can_use_single_mesh_draw(first_surface)
 		) {
 			batch->fvf = BatcherEnums::FVF_UNBATCHED;
 			batch->num_verts = joined.total_verts;
@@ -1394,7 +1394,7 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batc
 
 	if (p_batch.mpi_palette_capacity >= 2) {
 		p_batch.mpi_palette_capacity = 0;
-		if (first_surface && bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(first_surface)) {
+		if (first_surface && bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
 			p_batch.fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
 			p_batch.num_verts = first_ref.base_verts;
 			p_batch.num_indices = first_ref.base_indices;
@@ -1417,7 +1417,7 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batc
 		if (!surf || !surf->owner) {
 			continue;
 		}
-		if (bdata.settings_use_single_mesh_fallback && get_this()->batch_can_use_single_mesh_fallback(surf)) {
+		if (bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(surf)) {
 			Batch3D static_batch{};
 			static_batch.first_item_ref = r;
 			static_batch.num_item_refs = 1;

@@ -201,7 +201,7 @@ public:
 			replay_valid = false;
 			client_buffer_wrapped = false;
 			settings_use_batching = true;
-			settings_use_single_mesh_fallback = true;
+			settings_use_single_mesh_draw = true;
 			settings_dynamic_vertex_limit = 1024;
 			settings_bri_spatial_cell_size = BRI_SPATIAL_CELL_SIZE;
 			settings_bri_spatial_cell_inv_size = BRI_SPATIAL_CELL_INV_SIZE;
@@ -394,7 +394,7 @@ public:
 		// Controls whether single-item 3D batches bypass dynamic VBO staging
 		// and draw directly from the mesh's static buffers inside the batcher.
 		// Default: true
-		bool settings_use_single_mesh_fallback;
+		bool settings_use_single_mesh_draw;
 
 		// Ratio of colour state changes to joined items above which Tier 1 batches
 		// dynamically promote to tier 2 colour or FVF_3D_TIER2_COLOR.

@@ -2640,7 +2640,7 @@ GLES1::SceneMaterialData *RasterizerSceneGLES1::batch_get_material_data(const Ge
 	return active_mat;
 }
 
-bool RasterizerSceneGLES1::batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const {
+bool RasterizerSceneGLES1::batch_can_use_single_mesh_draw(const GeometryInstanceSurface *p_surface) const {
 	if (!p_surface || !p_surface->surface || !p_surface->owner) {
 		return false;
 	}
@@ -3756,7 +3756,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 
 bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
 	if (bdata.fvf == BatcherEnums::FVF_UNBATCHED) {
-		return _batch_render_single_mesh_fallback(p_primitive, p_offset, p_count, p_has_color);
+		return _batch_render_single_mesh_draw(p_primitive, p_offset, p_count, p_has_color);
 	}
 
 	// Resolve the pooled VBO and IBO handles assigned to the active batch.
@@ -3930,8 +3930,8 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	return true;
 }
 
-bool RasterizerSceneGLES1::_batch_render_single_mesh_fallback(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
-	// Executes a single-mesh direct draw fallback (SMDDF, FVF_UNBATCHED) directly from the mesh's
+bool RasterizerSceneGLES1::_batch_render_single_mesh_draw(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
+	// Executes a single-mesh direct draw (SMDD, FVF_UNBATCHED) directly from the mesh's
 	// native static VBO/IBO (or client arrays when VBOs are unsupported).
 	if (!_render_item_state.curr_batch) {
 		return false;

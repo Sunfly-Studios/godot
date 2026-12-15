@@ -1017,7 +1017,7 @@ private:
 		}
 		return GLES2_CONFIG->max_mpi_instances;
 	}
-	bool batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const;
+	bool batch_can_use_single_mesh_draw(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool _batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const;
 	GLES2::SceneMaterialData *batch_get_material_data(const GeometryInstanceSurface *p_surface);
 
@@ -1029,7 +1029,7 @@ private:
 	void batch_fill_mpi_template(const BatchType::BItemRef3D &p_ref, uint32_t p_palette_count, uint8_t *r_bvs, uint16_t *r_inds);
 	void batch_fill_mpi_depth_template(const BatchType::BItemRef3D &p_ref, uint32_t p_palette_count, uint8_t *r_bvs, uint16_t *r_inds);
 
-	bool _batch_bind_single_mesh_fallback_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state, uint32_t p_vertex_offset = 0);
+	bool _batch_bind_single_mesh_draw_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state, uint32_t p_vertex_offset = 0);
 	
 	bool _batch_upload_buffers_3d(BatchType::Batch3D &r_batch, uint64_t p_content_hash);
 	bool batch_try_reuse_cached_vbo_slot_3d(RasterizerSceneBatcherCommon<BatcherAPISceneGLES2>::Batch3D &r_batch, uint64_t p_content_hash);
@@ -1044,7 +1044,7 @@ private:
 	bool batch_render_items(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent);
 
 	// Lane 2: SMDD
-	void _batch_render_single_mesh_fallback(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color);
+	void _batch_render_single_mesh_draw(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color);
 
 	// Lane 4: SMSG
 	bool _batch_render_same_mesh_group(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent);

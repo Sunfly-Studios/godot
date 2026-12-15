@@ -1647,7 +1647,7 @@ GLES2::SceneMaterialData *RasterizerSceneGLES2::batch_get_material_data(const Ge
 	return active_mat;
 }
 
-bool RasterizerSceneGLES2::batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const {
+bool RasterizerSceneGLES2::batch_can_use_single_mesh_draw(const GeometryInstanceSurface *p_surface) const {
 	if (!p_surface || !p_surface->surface || !p_surface->owner) {
 		return false;
 	}
@@ -2484,7 +2484,7 @@ bool RasterizerSceneGLES2::_batch_bind_material(GLES2::SceneMaterialData *p_mate
 	return true;
 }
 
-bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state, uint32_t p_vertex_offset) {
+bool RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state, uint32_t p_vertex_offset) {
 	r_state = BatchBoundGeometryStateGLES2();
 	if (!_render_item_state.curr_batch) {
 		return false;
@@ -2518,7 +2518,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 
 	// Bind interleaved vertex buffer (position, normal, tangent)
 	scene_state.bind_gl_array_buffer(gl_vbo);
-	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers: glBindBuffer vertex");
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers: glBindBuffer vertex");
 
 #define GL_SMDD_OFFSET_PTR(offset, stride) (reinterpret_cast<const void *>(static_cast<uintptr_t>(offset) + (static_cast<uintptr_t>(p_vertex_offset) * static_cast<uintptr_t>(stride))))
 
@@ -2566,7 +2566,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 	const GLuint gl_abo = mesh_storage->mesh_surface_get_attribute_buffer(surf->surface);
 	if (gl_abo != 0) {
 		scene_state.bind_gl_array_buffer(gl_abo);
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers: glBindBuffer attribute");
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers: glBindBuffer attribute");
 	}
 
 	if (
@@ -2637,7 +2637,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 
 	// Sterilise instancing slots (12-15)
 	_gl_reset_instancing_attributes();
-	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers: glVertexAttribPointers setup");
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers: glVertexAttribPointers setup");
 
 	const uint32_t index_count = mesh_storage->mesh_surface_get_index_count(surf->surface, surf->lod_index);
 	r_state.valid = true;
@@ -2648,7 +2648,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers(bool p_has_c
 		const GLuint gl_ibo = mesh_storage->mesh_surface_get_index_buffer(surf->surface, surf->lod_index);
 		const GLenum index_type = mesh_storage->mesh_surface_get_index_type(surf->surface);
 		scene_state.bind_gl_element_array_buffer(gl_ibo);
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_fallback_buffers: glBindBuffer ELEMENT_ARRAY_BUFFER");
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers: glBindBuffer ELEMENT_ARRAY_BUFFER");
 
 		r_state.use_index_buffer = true;
 		r_state.index_type = index_type;
@@ -2697,7 +2697,7 @@ bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_materi
 
 	const bool use_hardware_transform = (p_batch.num_item_refs == 1);
 	// Include FVF_UNBATCHED batches that flagged BTF_3D_USES_COLORS so their static
-	// color attribute stream is enabled during the SMDDF call.
+	// color attribute stream is enabled during the SMDD call.
 	const bool has_vertex_colors = _batch_util_has_vertex_colors(bdata.fvf, p_batch.flags);
 
 	Transform3D world_xform;
@@ -2707,7 +2707,7 @@ bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_materi
 
 	BatchBoundGeometryStateGLES2 bound_state{};
 	const bool bound_ok = (bdata.fvf == BatcherEnums::FVF_UNBATCHED)
-			? _batch_bind_single_mesh_fallback_buffers(has_vertex_colors, bound_state)
+			? _batch_bind_single_mesh_draw_buffers(has_vertex_colors, bound_state)
 			: _batch_util_batch_bind_generic_buffers(has_vertex_colors, bound_state);
 
 	if (!bound_ok) {
@@ -2740,7 +2740,7 @@ bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_materi
 
 void RasterizerSceneGLES2::_batch_render_generic(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
 	if (bdata.fvf == BatcherEnums::FVF_UNBATCHED) {
-		_batch_render_single_mesh_fallback(p_primitive, p_offset, p_count, p_has_color);
+		_batch_render_single_mesh_draw(p_primitive, p_offset, p_count, p_has_color);
 		return;
 	}
 
@@ -2750,18 +2750,18 @@ void RasterizerSceneGLES2::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	}
 }
 
-void RasterizerSceneGLES2::_batch_render_single_mesh_fallback(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
-	// Executes a single-mesh direct draw fallback (SMDDF, FVF_UNBATCHED) directly from the mesh's
+void RasterizerSceneGLES2::_batch_render_single_mesh_draw(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
+	// Executes single-mesh direct draw (SMDD, FVF_UNBATCHED) directly from the mesh's
 	// native static VBO, ABO, and IBO while maintaining identical
 	// default vertex attribute constants and state sterilisation.
 	BatchBoundGeometryStateGLES2 state{};
-	if (_batch_bind_single_mesh_fallback_buffers(p_has_color, state)) {
+	if (_batch_bind_single_mesh_draw_buffers(p_has_color, state)) {
 		_batch_util_batch_draw_bound_buffers(p_primitive, p_offset, p_count, state);
 	}
 }
 
 bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent) {
-	// Executes the static-mesh state grouping lane (FVF_3D_SAME_MESH_LOOP) for repeated
+	// Executes same-mesh state grouping (FVF_3D_SAME_MESH_LOOP) for repeated
 	// heavy meshes (> 1024 vertices) and MultiMesh instances. Binds the shader, material
 	// uniforms, and the mesh's native static VBO, ABO, and IBO once for the entire
 	// contiguous run, then loops over each reference/instance updating only the
@@ -2987,7 +2987,7 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_ranges(const LaneDrawContext
 		if constexpr (p_lane == LANE_BRI_SMDD) {
 			if (use_ranges) {
 				BatchBoundGeometryStateGLES2 range_state = *p_ctx.bound_state;
-				if (!_batch_bind_single_mesh_fallback_buffers(p_ctx.has_vertex_colors, range_state, range->vertex_offset)) {
+				if (!_batch_bind_single_mesh_draw_buffers(p_ctx.has_vertex_colors, range_state, range->vertex_offset)) {
 					continue;
 				}
 				const uint32_t draw_cnt = (range->index_count > 0) ? range->index_count : range->vertex_count;

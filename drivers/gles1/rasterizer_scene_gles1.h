@@ -1127,7 +1127,7 @@ private:
 		}
 		return 0U;
 	}
-	bool batch_can_use_single_mesh_fallback(const GeometryInstanceSurface *p_surface) const;
+	bool batch_can_use_single_mesh_draw(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool _batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const;
 
 	GLES1::SceneMaterialData *batch_get_material_data(const GeometryInstanceSurface *p_surface);
@@ -1152,7 +1152,7 @@ private:
 	bool batch_render_items(GLES1::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent);
 
 	// Lane 2: SMDD
-	bool _batch_render_single_mesh_fallback(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color);
+	bool _batch_render_single_mesh_draw(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color);
 
 	// Lane 4: SMSG
 	bool _batch_render_same_mesh_group(GLES1::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent);
