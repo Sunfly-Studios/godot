@@ -175,8 +175,6 @@ private:
 		mutable bool children_cache_dirty = false;
 		mutable LocalVector<Node *> children_cache;
 		HashMap<StringName, Node *> owned_unique_nodes;
-		bool unique_name_in_owner = false;
-		InternalMode internal_mode = INTERNAL_MODE_DISABLED;
 		mutable int internal_children_front_count_cache = 0;
 		mutable int internal_children_back_count_cache = 0;
 		mutable int external_children_count_cache = 0;
@@ -198,7 +196,6 @@ private:
 		List<Node *> owned;
 
 		Node *process_owner = nullptr;
-		ProcessThreadGroup process_thread_group = PROCESS_THREAD_GROUP_INHERIT;
 		Node *process_thread_group_owner = nullptr;
 		int process_thread_group_order = 0;
 		BitField<ProcessThreadMessages> process_thread_messages;
@@ -256,6 +253,10 @@ private:
 		bool inside_tree : 1;
 		bool ready_notified : 1;
 		bool ready_first : 1;
+
+		bool unique_name_in_owner : 1;
+		InternalMode internal_mode : 2;
+		ProcessThreadGroup process_thread_group : 2;
 
 		AutoTranslateMode auto_translate_mode = AUTO_TRANSLATE_MODE_INHERIT;
 		mutable bool is_auto_translating = true;

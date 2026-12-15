@@ -4076,6 +4076,10 @@ Node::Node() {
 	data.inside_tree = false;
 	data.ready_notified = false; // This is a small hack, so if a node is added during _ready() to the tree, it correctly gets the _ready() notification.
 	data.ready_first = true;
+
+	data.unique_name_in_owner = false;
+	data.internal_mode = INTERNAL_MODE_DISABLED;
+	data.process_thread_group = PROCESS_THREAD_GROUP_INHERIT;
 }
 
 Node::~Node() {
