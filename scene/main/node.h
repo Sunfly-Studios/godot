@@ -171,10 +171,10 @@ private:
 
 		Node *parent = nullptr;
 		Node *owner = nullptr;
-		HashMap<StringName, Node *> children;
+		AHashMap<StringName, Node *> children;
 		mutable bool children_cache_dirty = false;
 		mutable LocalVector<Node *> children_cache;
-		HashMap<StringName, Node *> owned_unique_nodes;
+		AHashMap<StringName, Node *> owned_unique_nodes;
 		mutable int internal_children_front_count_cache = 0;
 		mutable int internal_children_back_count_cache = 0;
 		mutable int external_children_count_cache = 0;
@@ -191,7 +191,7 @@ private:
 
 		Viewport *viewport = nullptr;
 
-		HashMap<StringName, GroupData> grouped;
+		AHashMap<StringName, GroupData> grouped;
 		List<Node *>::Element *OW = nullptr; // Owned element.
 		List<Node *> owned;
 
