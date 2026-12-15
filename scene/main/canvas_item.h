@@ -31,6 +31,7 @@
 #ifndef CANVAS_ITEM_H
 #define CANVAS_ITEM_H
 
+#include "core/templates/a_hash_map.h"
 #include "scene/main/node.h"
 #include "scene/resources/font.h"
 

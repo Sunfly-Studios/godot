@@ -344,7 +344,7 @@ void Node::_propagate_after_exit_tree() {
 
 	data.blocked++;
 
-	for (HashMap<StringName, Node *>::Iterator I = data.children.last(); I; --I) {
+	for (AHashMap<StringName, Node *>::Iterator I = data.children.last(); I; --I) {
 		I->value->_propagate_after_exit_tree();
 	}
 
@@ -364,7 +364,7 @@ void Node::_propagate_exit_tree() {
 #endif
 	data.blocked++;
 
-	for (HashMap<StringName, Node *>::Iterator I = data.children.last(); I; --I) {
+	for (AHashMap<StringName, Node *>::Iterator I = data.children.last(); I; --I) {
 		I->value->_propagate_exit_tree();
 	}
 
@@ -2580,7 +2580,7 @@ String Node::get_tree_string() {
 void Node::_propagate_reverse_notification(int p_notification) {
 	data.blocked++;
 
-	for (HashMap<StringName, Node *>::Iterator I = data.children.last(); I; --I) {
+	for (AHashMap<StringName, Node *>::Iterator I = data.children.last(); I; --I) {
 		I->value->_propagate_reverse_notification(p_notification);
 	}
 

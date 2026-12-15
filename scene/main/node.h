@@ -32,6 +32,7 @@
 #define NODE_H
 
 #include "core/string/node_path.h"
+#include "core/templates/a_hash_map.h"
 #include "core/variant/typed_array.h"
 #include "scene/main/scene_tree.h"
 #include "scene/scene_string_names.h"
@@ -76,7 +77,7 @@ public:
 		PROCESS_MODE_DISABLED, // never process
 	};
 
-	enum ProcessThreadGroup {
+	enum ProcessThreadGroup : unsigned int {
 		PROCESS_THREAD_GROUP_INHERIT,
 		PROCESS_THREAD_GROUP_MAIN_THREAD,
 		PROCESS_THREAD_GROUP_SUB_THREAD,
@@ -110,7 +111,7 @@ public:
 		NAME_CASING_SNAKE_CASE
 	};
 
-	enum InternalMode {
+	enum InternalMode : unsigned int {
 		INTERNAL_MODE_DISABLED,
 		INTERNAL_MODE_FRONT,
 		INTERNAL_MODE_BACK,
