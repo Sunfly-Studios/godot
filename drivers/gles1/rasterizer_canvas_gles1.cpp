@@ -2514,13 +2514,12 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
 
-							const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-							const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+							const GLenum coord_type = RasterizerGLES1::is_cl() ? GL_FIXED : GL_FLOAT;
 							constexpr GLsizei NP_STRIDE = 4 * sizeof(float);
 
 							float buffer[16 * 2 + 16 * 2] = {};
 							CanvasBatcher2D::_build_ninepatch_vertex_buffer(np, state.texpixel_size, state.texture_size, bdata.settings_ninepatch_mode, buffer);
-							if (is_cl) {
+							if (RasterizerGLES1::is_cl()) {
 								_convert_floats_to_fixed(buffer, reinterpret_cast<GLES1::GLfixed_t *>(buffer), 64);
 							}
 

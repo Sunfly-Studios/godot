@@ -117,6 +117,9 @@ public:
 	}
 
 	static bool is_gles_over_gl() { return gles_over_gl; }
+	static bool is_cl() {
+		return GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
+	}
 	
 	static void make_current(bool p_gles_over_gl, bool p_use_egl = true) {
 		gles_over_gl = p_gles_over_gl;

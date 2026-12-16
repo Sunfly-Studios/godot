@@ -29,6 +29,7 @@
 /**************************************************************************/
 
 #include "rasterizer_canvas_gles1.h"
+#include "rasterizer_gles1.h"
 
 #ifdef GLES1_ENABLED
 
@@ -49,12 +50,11 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 	ERR_FAIL_NULL(p_vertices);
 	ERR_FAIL_NULL(p_uvs);
 
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
-	const GLenum color_type = is_cl ? GL_UNSIGNED_BYTE : GL_FLOAT;
+	const GLenum coord_type = RasterizerGLES1::is_cl() ? GL_FIXED : GL_FLOAT;
+	const GLenum color_type = RasterizerGLES1::is_cl() ? GL_UNSIGNED_BYTE : GL_FLOAT;
 
 	const uint32_t vertex_size = p_points * 2 * sizeof(float);
-	const uint32_t color_size = p_colors ? (is_cl ? (p_points * 4) : (p_points * sizeof(Color))) : 0;
+	const uint32_t color_size = p_colors ? (RasterizerGLES1::is_cl() ? (p_points * 4) : (p_points * sizeof(Color))) : 0;
 	const uint32_t uv_size = p_uvs ? p_points * 2 * sizeof(float) : 0;
 	const uint32_t total_size = vertex_size + color_size + uv_size;
 
@@ -62,7 +62,7 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 	const void *uv_src_ptr = p_uvs;
 	const void *col_src_ptr = p_colors;
 
-	if (is_cl) {
+	if (RasterizerGLES1::is_cl()) {
 		GLES1::GLfixed_t *vtx_x = SAFE_ALLOCA_ARRAY(GLES1::GLfixed_t, p_points * 2);
 		_convert_vec2_to_fixed(p_vertices, vtx_x, p_points);
 		vtx_src_ptr = vtx_x;
@@ -347,9 +347,8 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 	state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
 	glEnable(GL_TEXTURE_2D);
 
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
-	const GLenum color_type = is_cl ? GL_UNSIGNED_BYTE : GL_FLOAT;
+	const GLenum coord_type = RasterizerGLES1::is_cl() ? GL_FIXED : GL_FLOAT;
+	const GLenum color_type = RasterizerGLES1::is_cl() ? GL_UNSIGNED_BYTE : GL_FLOAT;
 
 	const uint32_t points_count = pd.points.size();
 	const uint32_t points_size = points_count * 2 * sizeof(float);
@@ -357,7 +356,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 
 	// Only allocate VBO space for colors if there is actually one color per vertex
 	const bool use_vertex_colors = pd.colors.size() > 1;
-	const uint32_t colors_size = use_vertex_colors ? (is_cl ? (points_count * 4) : (points_count * sizeof(Color))) : 0;
+	const uint32_t colors_size = use_vertex_colors ? (RasterizerGLES1::is_cl() ? (points_count * 4) : (points_count * sizeof(Color))) : 0;
 	const uint32_t bones_size = pd.bones.size() * sizeof(float);
 	const uint32_t weights_size = pd.weights.size() * sizeof(float);
 
@@ -370,7 +369,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 	const void *uv_src_ptr = (uvs_size > 0) ? pd.uvs.ptr() : nullptr;
 	const void *col_src_ptr = nullptr;
 
-	if (is_cl) {
+	if (RasterizerGLES1::is_cl()) {
 		pts_x.resize(points_count * 2);
 		_convert_vec2_to_fixed(pd.points.ptr(), pts_x.ptr(), points_count);
 		pts_src_ptr = pts_x.ptr();
@@ -416,7 +415,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 			precalced_colors[n] = vcol;
 		}
 
-		if (is_cl) {
+		if (RasterizerGLES1::is_cl()) {
 			col_u8.resize(points_count * 4);
 			_convert_colors_to_rgba8(precalced_colors, col_u8.ptr(), points_count);
 			col_src_ptr = col_u8.ptr();
@@ -665,8 +664,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 /* BIND BUFFERS */
 
 void RasterizerCanvasGLES1::_bind_quad_buffer() const {
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
+	const GLenum coord_type = RasterizerGLES1::is_cl() ? GL_FIXED : GL_FLOAT;
 	const bool use_vbo = (data.canvas_quad_vertices != 0);
 	const void *quad_ptr = nullptr;
 
@@ -677,7 +675,11 @@ void RasterizerCanvasGLES1::_bind_quad_buffer() const {
 			glBindBuffer(GL_ARRAY_BUFFER, 0);
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 		}
-		quad_ptr = is_cl ? static_cast<const void *>(QUAD_VERTICES_X) : static_cast<const void *>(CanvasBatcher2D::QUAD_VERTICES);
+		if (RasterizerGLES1::is_cl()) {
+			quad_ptr = static_cast<const void *>(QUAD_VERTICES_X);
+		} else {
+			quad_ptr = static_cast<const void *>(CanvasBatcher2D::QUAD_VERTICES);
+		}
 	}
 
 	glEnableClientState(GL_VERTEX_ARRAY);

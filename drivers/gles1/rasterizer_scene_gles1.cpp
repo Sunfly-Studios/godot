@@ -1509,11 +1509,10 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		// Unbind VBOs
 		GLuint uvw_vbo = sky ? sky->sky_uvw_vbo : sky_globals.fallback_sky_uvw_vbo;
 
-		const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 		const GLenum coord_type = _gl_is_fixed_coord_type();
 		GLES1::GLfixed_t uvw_x[12] = {};
 		const void *uvw_upload_ptr = uvw_ptr;
-		if (is_cl) {
+		if (RasterizerGLES1::is_cl()) {
 			for (int i = 0; i < 12; i++) {
 				uvw_x[i] = _gl_float_to_fixed16(uvw_ptr[i]);
 			}
@@ -1545,7 +1544,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
 			}
 
-			glVertexPointer(3, coord_type, 0, is_cl ? (const void *)QV_FALLBACK_X : (const void *)QV_FALLBACK);
+			glVertexPointer(3, coord_type, 0, RasterizerGLES1::is_cl() ? (const void *)QV_FALLBACK_X : (const void *)QV_FALLBACK);
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glVertexPointer client array");
 
 			glTexCoordPointer(3, coord_type, 0, uvw_upload_ptr);
@@ -1578,7 +1577,6 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		GLES1::Router::load_matrix(_gl_load_transform(sky_matrix));
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: Sky matrix setup (Dome)");
 
-		const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 		const GLenum coord_type = _gl_is_fixed_coord_type();
 		LocalVector<GLES1::GLfixed_t> dome_uvw_x;
 
@@ -1598,7 +1596,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 			if (GLES1_CONFIG->support_vbo) {
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
 			}
-			if (is_cl) {
+			if (RasterizerGLES1::is_cl()) {
 				const int total_floats = 6 * NUM_VERTICES * 3;
 				dome_uvw_x.resize(total_floats);
 				for (int i = 0; i < total_floats; i++) {
@@ -1790,7 +1788,6 @@ void RasterizerSceneGLES1::_draw_sky_suns(Sky *p_sky, float p_scale, float p_ene
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 	static constexpr float SUN_UVS[8] = {
 		0.0f, 0.0f,
 		1.0f, 0.0f,
@@ -1803,7 +1800,7 @@ void RasterizerSceneGLES1::_draw_sky_suns(Sky *p_sky, float p_scale, float p_ene
 		0, 65536,
 		65536, 65536,
 	};
-	if (is_cl) {
+	if (RasterizerGLES1::is_cl()) {
 		glTexCoordPointer(2, GL_FIXED, 0, SUN_UVS_X);
 	} else {
 		glTexCoordPointer(2, GL_FLOAT, 0, SUN_UVS);
@@ -1849,7 +1846,7 @@ void RasterizerSceneGLES1::_draw_sky_suns(Sky *p_sky, float p_scale, float p_ene
 		const float b = CLAMP(light.color[2] * light.energy * exposure, 0.0f, 1.0f);
 		GLES1::Router::color4(r, g, b, 1.0f);
 
-		if (is_cl) {
+		if (RasterizerGLES1::is_cl()) {
 			GLES1::GLfixed_t sun_verts_x[12] = {};
 			for (int k = 0; k < 12; k++) {
 				sun_verts_x[k] = _gl_float_to_fixed16(sun_verts[k]);
@@ -2092,7 +2089,6 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 						break;
 					}
 
-					const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 					const GLenum coord_type = _gl_is_fixed_coord_type();
 					LocalVector<GLES1::GLfixed_t> face_verts_x;
 					LocalVector<GLES1::GLfixed_t> face_uvw_x;
@@ -2107,7 +2103,7 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 						glBindBuffer(GL_ARRAY_BUFFER, sky_globals.radiance_colors_vbo);
 						glColorPointer(4, GL_UNSIGNED_BYTE, 0, (void *)(uintptr_t)(i * NUM_VERTICES * 4 * sizeof(uint8_t)));
 					} else {
-						if (is_cl) {
+						if (RasterizerGLES1::is_cl()) {
 							face_verts_x.resize(NUM_VERTICES * 2);
 							const float *src_v = sky_globals.radiance_verts + (i * NUM_VERTICES * 2);
 							for (int k = 0; k < NUM_VERTICES * 2; k++) {
