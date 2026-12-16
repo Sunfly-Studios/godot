@@ -2654,8 +2654,6 @@ void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_render_items_implementat
 		RendererCanvasRender::Item *ci = p_item_list;
 		RendererCanvasRender::Item *canvas_group_owner = nullptr;
 		bool backbuffer_cleared = false;
-		LocalVector<RendererCanvasRender::Item *> group_restore_owners;
-		LocalVector<RendererCanvasRender::Item *> group_restore_targets;
 
 		while (ci) {
 			bool skip_item = false;
@@ -2672,7 +2670,7 @@ void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_render_items_implementat
 					}
 					RendererCanvasRender::Item::CanvasGroup *canvas_group = ci->canvas_group_owner->canvas_group;
 
-					if (canvas_group && canvas_group->mode != RS::CANVAS_GROUP_MODE_TRANSPARENT) {
+					if (canvas_group->mode != RS::CANVAS_GROUP_MODE_TRANSPARENT) {
 						// Copy the clean scene background from the main framebuffer into the backbuffer first,
 						// before drawing the owner item.
 						Rect2i group_rect = ci->canvas_group_owner->global_rect_cache;
@@ -2738,9 +2736,7 @@ void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_render_items_implementat
 					canvas_group_owner = ci->canvas_group_owner; // continue until owner found
 				}
 
-				group_restore_owners.push_back(ci);
-				group_restore_targets.push_back(ci->canvas_group_owner);
-				ci->canvas_group_owner = nullptr; // temporarily cleared for current pass
+				ci->canvas_group_owner = nullptr; // must be cleared after use
 			}
 
 			if (canvas_group_owner == nullptr && ci->canvas_group != nullptr && ci->canvas_group->mode != RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
@@ -2810,10 +2806,6 @@ void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_render_items_implementat
 			}
 
 			ci = ci->next;
-		}
-
-		for (uint32_t i = 0; i < group_restore_owners.size(); i++) {
-			group_restore_owners[i]->canvas_group_owner = group_restore_targets[i];
 		}
 	}
 

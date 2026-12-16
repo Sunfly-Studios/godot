@@ -2502,15 +2502,15 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							_set_canvas_uniforms();
 
+							if (state.texpixel_size == Size2(0.0, 0.0)) {
+								continue;
+							}
+
 							if (rebind && p_material) {
 								p_material->bind_uniforms();
 							}
 							_setup_canvas_group_combiners();
 							glEnable(GL_TEXTURE_2D);
-
-							if (state.texpixel_size == Size2(0.0, 0.0)) {
-								continue;
-							}
 
 							state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
 
@@ -2628,7 +2628,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH client states");
 
 							const GLsizei np_elem_count = 18 * 3 - (np->draw_center ? 0 : 6);
-							glDrawElements(GL_TRIANGLES, np_elem_count, GL_UNSIGNED_SHORT, use_ninepatch_vbo ? nullptr : CanvasBatcher2D::NINEPATCH_ELEMENTS);
+							glDrawElements(GL_TRIANGLES, np_elem_count, GL_UNSIGNED_BYTE, use_ninepatch_vbo ? nullptr : CanvasBatcher2D::NINEPATCH_ELEMENTS);
 							record_render_info(GL_TRIANGLES, np_elem_count / 3);
 							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH glDrawElements");
 
