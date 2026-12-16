@@ -65,6 +65,7 @@ private:
 		String name;
 #endif
 		uint32_t size = 0;
+		VRAMDomain domain = VRAM_DOMAIN_SCENE_PERSISTENT;
 		Vector<uint8_t> shadow_data;
 	};
 	HashMap<GLuint, ResourceAllocation> buffer_allocs_cache;
@@ -85,21 +86,42 @@ public:
 	static Vector<uint8_t> buffer_get_data(GLenum p_target, GLuint p_buffer, uint32_t p_buffer_size);
 
 	// Allocate memory with glBufferData. Does not handle resizing.
-	_FORCE_INLINE_ void buffer_allocate_data(GLenum p_target, GLuint p_id, uint32_t p_size, const void *p_data, GLenum p_usage, String p_name = "") {
+	_FORCE_INLINE_ bool buffer_allocate_data(GLenum p_target, GLuint p_id, uint32_t p_size, const void *p_data, GLenum p_usage, String p_name = "", VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT, bool p_revocable = false) {
 		if (p_id == 0) {
-			return;
+			return false;
+		}
+
+		if (p_size > 0) {
+			if (p_revocable) {
+				if (!vram_gov_can_allocate(p_domain, p_size)) {
+					return false;
+				}
+			} else if (vram_gov_is_oom_locked()) {
+				return false;
+			}
 		}
 
 		glBufferData(p_target, p_size, p_data, p_usage);
-		GL_CHECK_ERROR("GLES2::Utilities::buffer_allocate_data");
+		const GLenum err = glGetError();
+		if (unlikely(err == GL_OUT_OF_MEMORY)) {
+			vram_gov_report_oom(p_size, p_size);
+			return false;
+		}
+		if (unlikely(err != GL_NO_ERROR)) {
+			ERR_PRINT(vformat("GLES2::Utilities::buffer_allocate_data: GL error 0x%x", static_cast<uint32_t>(err)));
+			return false;
+		}
+
 		buffer_mem_cache += p_size;
+		vram_gov_record_alloc(p_domain, p_size);
 
 #ifdef DEV_ENABLED
-		ERR_FAIL_COND_MSG(buffer_allocs_cache.has(p_id), "trying to allocate buffer with name " + p_name + " but ID already used by " + buffer_allocs_cache[p_id].name);
+		ERR_FAIL_COND_V_MSG(buffer_allocs_cache.has(p_id), true, "trying to allocate buffer with name " + p_name + " but ID already used by " + buffer_allocs_cache[p_id].name);
 #endif
 
 		ResourceAllocation resource_allocation;
 		resource_allocation.size = p_size;
+		resource_allocation.domain = p_domain;
 #ifdef DEV_ENABLED
 		resource_allocation.name = p_name + ": " + itos((uint64_t)p_id);
 #endif
@@ -111,22 +133,50 @@ public:
 		}
 
 		buffer_allocs_cache[p_id] = resource_allocation;
+		return true;
 	}
 
 	_FORCE_INLINE_ bool has_buffer_data(GLuint p_id) const {
+		if (p_id == 0) {
+			return false;
+		}
 		return buffer_allocs_cache.has(p_id);
 	}
 
-	_FORCE_INLINE_ void buffer_resize_data(GLenum p_target, GLuint p_id, uint32_t p_size, const void *p_data, GLenum p_usage, String p_name = "") {
+	_FORCE_INLINE_ bool buffer_resize_data(GLenum p_target, GLuint p_id, uint32_t p_size, const void *p_data, GLenum p_usage, String p_name = "", VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT, bool p_revocable = false) {
 		if (p_id == 0) {
-			return;
+			return false;
+		}
+
+		const bool existed = buffer_allocs_cache.has(p_id);
+		const uint32_t old_size = existed ? buffer_allocs_cache[p_id].size : 0U;
+		const VRAMDomain effective_domain = existed ? buffer_allocs_cache[p_id].domain : p_domain;
+
+		if (p_size > old_size) {
+			if (p_revocable) {
+				if (!vram_gov_can_allocate(effective_domain, static_cast<uint64_t>(p_size - old_size))) {
+					return false;
+				}
+			} else if (vram_gov_is_oom_locked()) {
+				return false;
+			}
 		}
 
 		glBufferData(p_target, p_size, p_data, p_usage);
-		GL_CHECK_ERROR("GLES2::Utilities::buffer_resize_data");
-		if (!buffer_allocs_cache.has(p_id)) {
+		const GLenum err = glGetError();
+		if (unlikely(err == GL_OUT_OF_MEMORY)) {
+			vram_gov_report_oom(p_size, p_size);
+			return false;
+		}
+		if (unlikely(err != GL_NO_ERROR)) {
+			ERR_PRINT(vformat("GLES2::Utilities::buffer_resize_data: GL error 0x%x", static_cast<uint32_t>(err)));
+			return false;
+		}
+
+		if (!existed) {
 			ResourceAllocation resource_allocation;
 			resource_allocation.size = p_size;
+			resource_allocation.domain = effective_domain;
 #ifdef DEV_ENABLED
 			resource_allocation.name = p_name + ": " + itos((uint64_t)p_id);
 #endif
@@ -138,9 +188,11 @@ public:
 
 			buffer_allocs_cache[p_id] = resource_allocation;
 			buffer_mem_cache += p_size;
+			vram_gov_record_alloc(effective_domain, p_size);
 		} else {
-			buffer_mem_cache -= buffer_allocs_cache[p_id].size;
+			buffer_mem_cache -= old_size;
 			buffer_mem_cache += p_size;
+			vram_gov_record_resize(effective_domain, old_size, p_size);
 			buffer_allocs_cache[p_id].size = p_size;
 
 			// CPU Shadowing
@@ -149,6 +201,7 @@ public:
 				memcpy(buffer_allocs_cache[p_id].shadow_data.ptrw(), p_data, p_size);
 			}
 		}
+		return true;
 	}
 
 	_FORCE_INLINE_ void buffer_free_data(GLuint p_id) {
@@ -158,7 +211,21 @@ public:
 		ERR_FAIL_COND(!buffer_allocs_cache.has(p_id));
 		glDeleteBuffers(1, &p_id);
 		GL_CHECK_ERROR("GLES2::Utilities::buffer_free_data");
-		buffer_mem_cache -= buffer_allocs_cache[p_id].size;
+		const uint32_t freed_size = buffer_allocs_cache[p_id].size;
+		const VRAMDomain freed_domain = buffer_allocs_cache[p_id].domain;
+		buffer_mem_cache -= freed_size;
+		vram_gov_record_free(freed_domain, freed_size);
+		buffer_allocs_cache.erase(p_id);
+	}
+
+	_FORCE_INLINE_ void buffer_forget_data(GLuint p_id) {
+		if (p_id == 0 || !buffer_allocs_cache.has(p_id)) {
+			return;
+		}
+		const uint32_t freed_size = buffer_allocs_cache[p_id].size;
+		const VRAMDomain freed_domain = buffer_allocs_cache[p_id].domain;
+		buffer_mem_cache -= freed_size;
+		vram_gov_record_free(freed_domain, freed_size);
 		buffer_allocs_cache.erase(p_id);
 	}
 
@@ -175,13 +242,18 @@ public:
 		}
 	}
 
-	_FORCE_INLINE_ void render_buffer_allocated_data(GLuint p_id, uint32_t p_size, String p_name = "") {
+	_FORCE_INLINE_ void render_buffer_allocated_data(GLuint p_id, uint32_t p_size, String p_name = "", VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT) {
+		if (p_id == 0) {
+			return;
+		}
 		render_buffer_mem_cache += p_size;
+		vram_gov_record_alloc(p_domain, p_size);
 #ifdef DEV_ENABLED
 		ERR_FAIL_COND_MSG(render_buffer_allocs_cache.has(p_id), "trying to allocate render buffer with name " + p_name + " but ID already used by " + render_buffer_allocs_cache[p_id].name);
 #endif
 		ResourceAllocation resource_allocation;
 		resource_allocation.size = p_size;
+		resource_allocation.domain = p_domain;
 #ifdef DEV_ENABLED
 		resource_allocation.name = p_name + ": " + itos((uint64_t)p_id);
 #endif
@@ -189,26 +261,51 @@ public:
 	}
 
 	_FORCE_INLINE_ void render_buffer_free_data(GLuint p_id) {
+		if (p_id == 0) {
+			return;
+		}
 		ERR_FAIL_COND(!render_buffer_allocs_cache.has(p_id));
 		glDeleteRenderbuffers(1, &p_id);
 		GL_CHECK_ERROR("GLES2::Utilities::render_buffer_free_data");
-		render_buffer_mem_cache -= render_buffer_allocs_cache[p_id].size;
+		const uint32_t freed_size = render_buffer_allocs_cache[p_id].size;
+		const VRAMDomain freed_domain = render_buffer_allocs_cache[p_id].domain;
+		render_buffer_mem_cache -= freed_size;
+		vram_gov_record_free(freed_domain, freed_size);
+		render_buffer_allocs_cache.erase(p_id);
+	}
+
+	_FORCE_INLINE_ void render_buffer_forget_data(GLuint p_id) {
+		if (p_id == 0 || !render_buffer_allocs_cache.has(p_id)) {
+			return;
+		}
+		const uint32_t freed_size = render_buffer_allocs_cache[p_id].size;
+		const VRAMDomain freed_domain = render_buffer_allocs_cache[p_id].domain;
+		render_buffer_mem_cache -= freed_size;
+		vram_gov_record_free(freed_domain, freed_size);
 		render_buffer_allocs_cache.erase(p_id);
 	}
 
 	_FORCE_INLINE_ bool has_render_buffer_data(GLuint p_id) const {
+		if (p_id == 0) {
+			return false;
+		}
 		return render_buffer_allocs_cache.has(p_id);
 	}
 
 	// Records that data was allocated for state tracking purposes.
 	// Size is measured in bytes.
-	_FORCE_INLINE_ void texture_allocated_data(GLuint p_id, uint32_t p_size, String p_name = "") {
+	_FORCE_INLINE_ void texture_allocated_data(GLuint p_id, uint32_t p_size, String p_name = "", VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT) {
+		if (p_id == 0) {
+			return;
+		}
 		texture_mem_cache += p_size;
+		vram_gov_record_alloc(p_domain, p_size);
 #ifdef DEV_ENABLED
 		ERR_FAIL_COND_MSG(texture_allocs_cache.has(p_id), "trying to allocate texture with name " + p_name + " but ID already used by " + texture_allocs_cache[p_id].name);
 #endif
 		ResourceAllocation resource_allocation;
 		resource_allocation.size = p_size;
+		resource_allocation.domain = p_domain;
 #ifdef DEV_ENABLED
 		resource_allocation.name = p_name + ": " + itos((uint64_t)p_id);
 #endif
@@ -216,24 +313,51 @@ public:
 	}
 
 	_FORCE_INLINE_ void texture_free_data(GLuint p_id) {
+		if (p_id == 0) {
+			return;
+		}
 		ERR_FAIL_COND(!texture_allocs_cache.has(p_id));
 		glDeleteTextures(1, &p_id);
 		GL_CHECK_ERROR("GLES2::Utilities::texture_free_data");
-		texture_mem_cache -= texture_allocs_cache[p_id].size;
+		const uint32_t freed_size = texture_allocs_cache[p_id].size;
+		const VRAMDomain freed_domain = texture_allocs_cache[p_id].domain;
+		texture_mem_cache -= freed_size;
+		vram_gov_record_free(freed_domain, freed_size);
+		texture_allocs_cache.erase(p_id);
+	}
+
+	_FORCE_INLINE_ void texture_forget_data(GLuint p_id) {
+		if (p_id == 0 || !texture_allocs_cache.has(p_id)) {
+			return;
+		}
+		const uint32_t freed_size = texture_allocs_cache[p_id].size;
+		const VRAMDomain freed_domain = texture_allocs_cache[p_id].domain;
+		texture_mem_cache -= freed_size;
+		vram_gov_record_free(freed_domain, freed_size);
 		texture_allocs_cache.erase(p_id);
 	}
 
 	_FORCE_INLINE_ void texture_resize_data(GLuint p_id, uint32_t p_size) {
+		if (p_id == 0) {
+			return;
+		}
 		if (!texture_allocs_cache.has(p_id)) {
 			texture_allocated_data(p_id, p_size, String("Texture ID: ") + itos((uint64_t)p_id));
+			return;
 		}
 		ERR_FAIL_COND(!texture_allocs_cache.has(p_id));
-		texture_mem_cache -= texture_allocs_cache[p_id].size;
+		const uint32_t old_size = texture_allocs_cache[p_id].size;
+		const VRAMDomain domain = texture_allocs_cache[p_id].domain;
+		texture_mem_cache -= old_size;
 		texture_mem_cache += p_size;
+		vram_gov_record_resize(domain, old_size, p_size);
 		texture_allocs_cache[p_id].size = p_size;
 	}
 
 	_FORCE_INLINE_ bool has_texture_data(GLuint p_id) const {
+		if (p_id == 0) {
+			return false;
+		}
 		return texture_allocs_cache.has(p_id);
 	}
 

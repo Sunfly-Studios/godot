@@ -213,9 +213,14 @@ void sky() {
 		};
 
 		glGenBuffers(1, &sky_globals.screen_triangle);
-		glBindBuffer(GL_ARRAY_BUFFER, sky_globals.screen_triangle);
-		glBufferData(GL_ARRAY_BUFFER, sizeof(float) * 6, qv, GL_STATIC_DRAW);
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		if (sky_globals.screen_triangle != 0) {
+			glBindBuffer(GL_ARRAY_BUFFER, sky_globals.screen_triangle);
+			if (!GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, sky_globals.screen_triangle, sizeof(float) * 6, qv, GL_STATIC_DRAW, "Sky screen triangle", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+				glDeleteBuffers(1, &sky_globals.screen_triangle);
+				sky_globals.screen_triangle = 0;
+			}
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+		}
 
 		// _draw_sky handles fallback internally
 		sky_globals.screen_triangle_array = 0;
@@ -2100,46 +2105,29 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 			(bdata.transient_ibo_byte_offset + aligned_ibo_bytes > max_ibo_bytes)
 		) {
 			bdata.transient_ring_advances_in_pass++;
-			if (bdata.transient_ring_advances_in_pass < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-				bdata.advance_transient_ring();
-			} else {
-				bdata.transient_vbo_byte_offset = 0;
-				bdata.transient_ibo_byte_offset = 0;
+			if (bdata.transient_ring_advances_in_pass >= BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
+				// Fixed-size transient ring exhausted for this pass. Demote to SMDD/SMSG.
+				return false;
 			}
+			bdata.advance_transient_ring();
 		}
 
-		// Detect if this ring will overflow
-		const bool use_overflow = (bdata.transient_ring_advances_in_pass >= BatchType::BatchData3D::TRANSIENT_RING_SIZE);
-		uint32_t transient_slot_idx = bdata.transient_ring_frame_index;
-		BatchType::VBOPool *ring_ptr = nullptr;
-		if (use_overflow) {
-			const uint32_t ovf_idx = bdata.transient_ring_advances_in_pass - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
-			if (ovf_idx >= bdata.transient_overflow_pools.size()) {
-				bdata.transient_overflow_pools.resize(ovf_idx + 1);
-			}
-			ring_ptr = &bdata.transient_overflow_pools[ovf_idx];
-			transient_slot_idx = BatchType::BatchData3D::TRANSIENT_RING_SIZE + ovf_idx;
-		} else {
-			ring_ptr = &bdata.transient_vbo_ring[bdata.transient_ring_frame_index];
-		}
+		const uint32_t transient_slot_idx = bdata.transient_ring_frame_index;
+		BatchType::VBOPool &ring = bdata.transient_vbo_ring[transient_slot_idx];
 
-		BatchType::VBOPool &ring = *ring_ptr;
-		bool ring_created = false;
 		if (ring.gl_vertex_buffer == 0 || ring.gl_index_buffer == 0) {
 			if (unlikely(!_batch_util_allocate_vbo_pool(ring, max_vbo_bytes, max_ibo_bytes, VRAM_DOMAIN_SCENE_TRANSIENT))) {
 				return false;
 			}
-			ring_created = true;
 		}
 
-		const bool is_sub_alloc = (ring_created || bdata.transient_vbo_byte_offset > 0 || bdata.transient_ibo_byte_offset > 0);
 		scene_state.bind_gl_array_buffer(ring.gl_vertex_buffer);
-		const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(max_vbo_bytes, bdata.transient_vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, is_sub_alloc);
+		const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(max_vbo_bytes, bdata.transient_vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
 
 		bool ibo_ok = false;
 		if (likely(vbo_ok)) {
 			scene_state.bind_gl_element_array_buffer(ring.gl_index_buffer);
-			ibo_ok = _batch_buffer_orphan_and_upload_3d(max_ibo_bytes, bdata.transient_ibo_byte_offset, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, is_sub_alloc);
+			ibo_ok = _batch_buffer_orphan_and_upload_3d(max_ibo_bytes, bdata.transient_ibo_byte_offset, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
 		}
 
 		if (unlikely(!vbo_ok || !ibo_ok)) {
@@ -2233,9 +2221,17 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 				bdata.current_vbo_slot_index = 0;
 				bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 			} else if (bdata.vbo_pool.size() >= BatchType::BatchData3D::HARD_PERSISTENT_VBO_POOLS) {
-				// All persistent slabs are active, so stream this overflow batch
-				// via the transient ring.
-				return _batch_upload_buffers_3d(r_batch, 0);
+				const int lru_idx = bdata.find_lru_vbo_pool_prev_frame(current_frame);
+				if (lru_idx >= 0) {
+					bdata.current_vbo_index = static_cast<uint32_t>(lru_idx);
+					bdata.current_vbo_byte_offset = 0;
+					bdata.current_ibo_byte_offset = 0;
+					bdata.current_vbo_slot_index = 0;
+					bdata.clear_pool_cached_slots(bdata.current_vbo_index);
+				} else {
+					// All persistent slabs are active in the current frame.
+					return false;
+				}
 			}
 		}
 	}
@@ -2272,7 +2268,7 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		(pool_created || bdata.current_vbo_byte_offset > 0 || bdata.current_ibo_byte_offset > 0)
 	);
 
-	// If we orphan at offset 0, all subsequent cached slots in this VBO are invalidated.
+	// If we overwrite from offset 0, all subsequent cached slots in this VBO are invalidated.
 	if (!is_sub_alloc) {
 		bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 	} else if (bdata.current_vbo_slot_index < pool.cached_slots.size()) {
@@ -2280,17 +2276,19 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		bdata.clear_pool_cached_slots(bdata.current_vbo_index, bdata.current_vbo_slot_index);
 	}
 
-	// Orphan and upload the vertex buffer
+	const bool skip_orphan = !GLES2_CONFIG->is_android_emulator;
+
+	// Upload the vertex buffer
 	scene_state.bind_gl_array_buffer(pool.gl_vertex_buffer);
 	uint32_t vbo_alloc = GLES2_CONFIG->is_android_emulator ? bytes_to_upload : max_vbo_bytes;
-	const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(vbo_alloc, r_batch.vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, is_sub_alloc);
+	const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(vbo_alloc, r_batch.vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, skip_orphan);
 
-	// Orphan and upload the index buffer
+	// Upload the index buffer
 	bool ibo_ok = false;
 	if (likely(vbo_ok)) {
 		scene_state.bind_gl_element_array_buffer(pool.gl_index_buffer);
 		uint32_t ibo_alloc = GLES2_CONFIG->is_android_emulator ? indices_bytes_to_upload : max_ibo_bytes;
-		ibo_ok = _batch_buffer_orphan_and_upload_3d(ibo_alloc, r_batch.ibo_byte_offset, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, is_sub_alloc);
+		ibo_ok = _batch_buffer_orphan_and_upload_3d(ibo_alloc, r_batch.ibo_byte_offset, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, skip_orphan);
 	}
 
 	if (unlikely(!vbo_ok || !ibo_ok)) {
@@ -4495,7 +4493,6 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	GLES2::TextureStorage::get_singleton()->bind_framebuffer_system();
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::RasterizerSceneGLES2::render_scene: reset_gl_state cleanup");
 
-	_batch_util_cleanup_transient_pools();
 	_batch_util_reset_vbo_pools();
 }
 
@@ -5214,24 +5211,6 @@ RasterizerSceneGLES2::~RasterizerSceneGLES2() {
 		}
 	}
 
-	// Overflow pools
-	for (uint32_t i = 0; i < bdata.transient_overflow_pools.size(); i++) {
-		const bool had_buffers = (
-			bdata.transient_overflow_pools[i].gl_vertex_buffer != 0 ||
-			bdata.transient_overflow_pools[i].gl_index_buffer != 0
-		);
-		if (bdata.transient_overflow_pools[i].gl_vertex_buffer != 0) {
-			glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_vertex_buffer);
-		}
-		if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
-			glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
-		}
-		if (had_buffers) {
-			utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
-		}
-	}
-	bdata.transient_overflow_pools.clear();
-
 	// VBO pool
 	for (uint32_t i = 0; i < bdata.vbo_pool.size(); i++) {
 		const bool had_buffers = (
@@ -5280,7 +5259,12 @@ RasterizerSceneGLES2::~RasterizerSceneGLES2() {
 	}
 
 	if (sky_globals.screen_triangle != 0) {
-		glDeleteBuffers(1, &sky_globals.screen_triangle);
+		if (utils->has_buffer_data(sky_globals.screen_triangle)) {
+			utils->buffer_free_data(sky_globals.screen_triangle);
+		} else {
+			glDeleteBuffers(1, &sky_globals.screen_triangle);
+		}
+		sky_globals.screen_triangle = 0;
 	}
 	if (GLES2_CONFIG->support_vao && sky_globals.screen_triangle_array != 0) {
 		glDeleteVertexArrays(1, &sky_globals.screen_triangle_array);

@@ -602,6 +602,9 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	if (s->index_buffer != 0) {
 		GLES2::Utilities::get_singleton()->buffer_free_data(s->index_buffer);
 	}
+	if (s->skin_buffer != 0) {
+		GLES2::Utilities::get_singleton()->buffer_free_data(s->skin_buffer);
+	}
 
 	s->uncompressed_buffer.clear();
 	s->uncompressed_blend_shape_buffer.clear();
@@ -3183,10 +3186,22 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RS:
 	multimesh->buffer_version++;
 
 	// Orphan the VRAM buffer and allocate the correct size
-	glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer);
-	GLES2::Utilities::get_singleton()->buffer_resize_data(GL_ARRAY_BUFFER, multimesh->buffer, data_size * sizeof(float), nullptr, GL_DYNAMIC_DRAW, "MultiMesh buffer");
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	GL_CHECK_ERROR("GLES2::MeshStorage::_multimesh_allocate_data: buffer_resize_data");
+	if (multimesh->buffer != 0) {
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer);
+		if (!utils->buffer_resize_data(GL_ARRAY_BUFFER, multimesh->buffer, data_size * sizeof(float), nullptr, GL_DYNAMIC_DRAW, "MultiMesh buffer", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			if (utils->has_buffer_data(multimesh->buffer)) {
+				utils->buffer_free_data(multimesh->buffer);
+			} else {
+				glDeleteBuffers(1, &multimesh->buffer);
+			}
+			multimesh->buffer = 0;
+		} else {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+		}
+		GL_CHECK_ERROR("GLES2::MeshStorage::_multimesh_allocate_data: buffer_resize_data");
+	}
 }
 
 int MeshStorage::_multimesh_get_instance_count(RID p_multimesh) const {

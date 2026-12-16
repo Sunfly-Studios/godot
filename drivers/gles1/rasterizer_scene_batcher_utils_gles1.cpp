@@ -598,6 +598,10 @@ bool RasterizerSceneGLES1::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_p
 	const uint64_t slab_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
 	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 
+	if (!utils->vram_gov_can_allocate(p_domain, slab_bytes)) {
+		return false;
+	}
+
 	// Ensure no half-allocated buffer handles leak before generating a fresh pair.
 	if (r_pool.gl_vertex_buffer != 0) {
 		glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
@@ -661,17 +665,9 @@ bool RasterizerSceneGLES1::_batch_util_resolve_batch_buffers(const BatchType::Ba
 	r_gl_ibo = 0;
 
 	if (GLES1_CONFIG->support_vbo) {
-		if (use_transient) {
-			if (vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-				r_gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
-				r_gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
-			} else {
-				const uint32_t ovf_idx = vbo_idx - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
-				if (ovf_idx < bdata.transient_overflow_pools.size()) {
-					r_gl_vbo = bdata.transient_overflow_pools[ovf_idx].gl_vertex_buffer;
-					r_gl_ibo = bdata.transient_overflow_pools[ovf_idx].gl_index_buffer;
-				}
-			}
+		if (use_transient && vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
+			r_gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
+			r_gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
 		} else if (bdata.vbo_pool.size() > vbo_idx) {
 			r_gl_vbo = bdata.vbo_pool[vbo_idx].gl_vertex_buffer;
 			r_gl_ibo = bdata.vbo_pool[vbo_idx].gl_index_buffer;
@@ -709,30 +705,6 @@ const uint8_t* RasterizerSceneGLES1::_batch_util_resolve_base_ptr(GLuint &r_gl_v
 		ptr = bdata.client_vbo_retain.ptr() + r_offset;
 	}
 	return ptr;
-}
-
-void RasterizerSceneGLES1::_batch_util_cleanup_transient_pools() {
-	if (GLES1_CONFIG->support_vbo && !bdata.transient_overflow_pools.is_empty()) {
-		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-		const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
-		for (uint32_t i = 0; i < bdata.transient_overflow_pools.size(); i++) {
-			const bool had_buffers = (
-				bdata.transient_overflow_pools[i].gl_vertex_buffer != 0 ||
-				bdata.transient_overflow_pools[i].gl_index_buffer != 0
-			);
-			if (bdata.transient_overflow_pools[i].gl_vertex_buffer != 0) {
-				glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_vertex_buffer);
-			}
-			if (bdata.transient_overflow_pools[i].gl_index_buffer != 0) {
-				glDeleteBuffers(1, &bdata.transient_overflow_pools[i].gl_index_buffer);
-			}
-			if (had_buffers) {
-				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
-			}
-		}
-		bdata.transient_overflow_pools.clear();
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_cleanup_transient_pools: glDeleteBuffers");
-	}
 }
 
 void RasterizerSceneGLES1::_batch_util_reset_vbo_pools() {

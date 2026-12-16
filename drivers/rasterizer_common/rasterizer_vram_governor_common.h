@@ -46,10 +46,12 @@ enum VRAMDomain {
 template <typename Derived>
 class RasterizerVRAMGovernorCommon {
 private:
-	static constexpr uint64_t VRAM_CEILING_MIN_BYTES = 8ULL * 1024ULL * 1024ULL;
-	static constexpr uint64_t VRAM_CEILING_MAX_BYTES = 256ULL * 1024ULL * 1024ULL;
-	static constexpr uint64_t VRAM_CEILING_FALLBACK_BYTES = 32ULL * 1024ULL * 1024ULL;
-	static constexpr uint64_t VRAM_PHYSICAL_RAM_PERCENT = 3ULL;
+	// Allocates for overall ~15% of system RAM
+	static constexpr uint64_t VRAM_CEILING_MIN_BYTES = 64ULL * 1024ULL * 1024ULL;
+	static constexpr uint64_t VRAM_CEILING_MAX_BYTES = 1024ULL * 1024ULL * 1024ULL;
+	static constexpr uint64_t VRAM_CEILING_FALLBACK_BYTES = 128ULL * 1024ULL * 1024ULL;
+	static constexpr uint64_t VRAM_PHYSICAL_RAM_PERCENT = 15ULL;
+	static constexpr uint64_t VRAM_TRANSIENT_CEILING_PERCENT = 25ULL;
 
 	uint64_t physical_ceiling_bytes = VRAM_CEILING_FALLBACK_BYTES;
 	uint64_t discovered_ceiling_bytes = UINT64_MAX;
@@ -67,11 +69,16 @@ public:
 	bool vram_gov_can_allocate(VRAMDomain p_domain, uint64_t p_bytes) const;
 	void vram_gov_record_alloc(VRAMDomain p_domain, uint64_t p_bytes);
 	void vram_gov_record_free(VRAMDomain p_domain, uint64_t p_bytes);
+	void vram_gov_record_resize(VRAMDomain p_domain, uint64_t p_old_bytes, uint64_t p_new_bytes);
 
 	void vram_gov_report_oom(uint64_t p_failed_bytes, uint64_t p_headroom_bytes);
 
 	_FORCE_INLINE_ uint64_t vram_gov_get_effective_ceiling() const {
 		return MIN(physical_ceiling_bytes, discovered_ceiling_bytes);
+	}
+
+	_FORCE_INLINE_ uint64_t vram_gov_get_transient_ceiling() const {
+		return (vram_gov_get_effective_ceiling() * VRAM_TRANSIENT_CEILING_PERCENT) / 100ULL;
 	}
 
 	_FORCE_INLINE_ uint64_t vram_gov_get_domain_bytes(VRAMDomain p_domain) const {
@@ -81,6 +88,10 @@ public:
 
 	_FORCE_INLINE_ uint64_t vram_gov_get_persistent_bytes() const {
 		return domain_bytes[VRAM_DOMAIN_SCENE_PERSISTENT] + domain_bytes[VRAM_DOMAIN_CANVAS_PERSISTENT];
+	}
+
+	_FORCE_INLINE_ uint64_t vram_gov_get_transient_bytes() const {
+		return domain_bytes[VRAM_DOMAIN_SCENE_TRANSIENT] + domain_bytes[VRAM_DOMAIN_CANVAS_TRANSIENT];
 	}
 
 	_FORCE_INLINE_ uint64_t vram_gov_get_total_governed_bytes() const {

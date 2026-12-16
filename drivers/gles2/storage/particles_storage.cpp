@@ -1160,11 +1160,24 @@ GLuint ParticlesStorage::particles_collision_get_heightfield_framebuffer(RID p_p
 			size.x = int32_t(particles_collision->extents.x / particles_collision->extents.z * size.y);
 		}
 
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+		const uint64_t hf_bytes = static_cast<uint64_t>(size.x) * static_cast<uint64_t>(size.y) * 4ULL;
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, hf_bytes)) {
+			return 0;
+		}
+
 		glGenTextures(1, &particles_collision->heightfield_texture);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, particles_collision->heightfield_texture);
 		GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_collision_get_heightfield_framebuffer: glBindTexture");
 		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT, size.x, size.y, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			utils->vram_gov_report_oom(hf_bytes, hf_bytes);
+			glBindTexture(GL_TEXTURE_2D, 0);
+			glDeleteTextures(1, &particles_collision->heightfield_texture);
+			particles_collision->heightfield_texture = 0;
+			return 0;
+		}
 		GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_collision_get_heightfield_framebuffer: glTexImage2D");
 
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);

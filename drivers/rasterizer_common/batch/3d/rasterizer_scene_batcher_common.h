@@ -287,7 +287,6 @@ public:
 		static constexpr uint64_t PERSISTENT_POOL_EVICT_AGE_FRAMES = 30;
 
 		VBOPool transient_vbo_ring[TRANSIENT_RING_SIZE];
-		LocalVector<VBOPool> transient_overflow_pools;
 		uint32_t transient_ring_frame_index = 0;
 		uint32_t transient_ring_advances_in_pass = 0;
 		uint32_t transient_vbo_byte_offset = 0;

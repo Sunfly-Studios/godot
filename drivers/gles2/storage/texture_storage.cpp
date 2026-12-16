@@ -1196,8 +1196,33 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex_binding);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glGetIntegerv GL_TEXTURE_BINDING_2D");
 
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+	if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_TRANSIENT, static_cast<uint64_t>(data_size))) {
+		bind_framebuffer(previous_fbo);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+		glDeleteTextures(1, &temp_color_texture);
+		glDeleteFramebuffers(1, &temp_framebuffer);
+		if (tex->image_cache_2d.is_valid()) {
+			return tex->image_cache_2d;
+		}
+		return Ref<Image>();
+	}
+
 	glBindTexture(GL_TEXTURE_2D, temp_color_texture);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->alloc_width, tex->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+		utils->vram_gov_report_oom(static_cast<uint64_t>(data_size), static_cast<uint64_t>(data_size));
+		bind_framebuffer(previous_fbo);
+		glActiveTexture(GL_TEXTURE0);
+		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+		glDeleteTextures(1, &temp_color_texture);
+		glDeleteFramebuffers(1, &temp_framebuffer);
+		if (tex->image_cache_2d.is_valid()) {
+			return tex->image_cache_2d;
+		}
+		return Ref<Image>();
+	}
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glTexImage2D");
 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -1824,6 +1849,24 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	}
 #endif
 
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+	uint64_t planned_bytes = 0;
+	for (int i = 0; i < mipmaps; i++) {
+		int64_t size, ofs;
+		img->get_mipmap_offset_and_size(i, ofs, size);
+		planned_bytes += static_cast<uint64_t>(size);
+	}
+
+	const uint64_t existing_bytes = utils->has_texture_data(texture->tex_id) ? static_cast<uint64_t>(texture->total_data_size) : 0ULL;
+	const uint64_t delta_bytes = (planned_bytes > existing_bytes) ? (planned_bytes - existing_bytes) : 0ULL;
+	if (delta_bytes > 0 && utils->vram_gov_is_oom_locked()) {
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glBindTexture(texture->target, prev_tex_binding);
+		glActiveTexture(prev_active_tex);
+		return;
+	}
+
+	bool upload_oom = false;
 	for (int i = 0; i < mipmaps; i++) {
 		int64_t size, ofs;
 		img->get_mipmap_offset_and_size(i, ofs, size);
@@ -1831,16 +1874,33 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		if (compressed) {
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 			glCompressedTexImage2D(blit_target, i, internal_format, w, h, 0, size, read_ptr + ofs);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				utils->vram_gov_report_oom(static_cast<uint64_t>(size), planned_bytes);
+				upload_oom = true;
+				break;
+			}
 			GL_CHECK_ERROR("GLES2::TextureStorage::_texture_set_data: glCompressedTexImage2D");
 		} else {
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 			glTexImage2D(blit_target, i, internal_format, w, h, 0, format, type, read_ptr + ofs);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				utils->vram_gov_report_oom(static_cast<uint64_t>(size), planned_bytes);
+				upload_oom = true;
+				break;
+			}
 			GL_CHECK_ERROR("GLES2::TextureStorage::_texture_set_data: glTexImage2D");
 		}
 
 		tsize += size;
 		w = MAX(1, w >> 1);
 		h = MAX(1, h >> 1);
+	}
+
+	if (unlikely(upload_oom)) {
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		glBindTexture(texture->target, prev_tex_binding);
+		glActiveTexture(prev_active_tex);
+		return;
 	}
 
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 4);

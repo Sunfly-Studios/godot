@@ -959,11 +959,32 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 		ERR_FAIL_V_MSG(Ref<Image>(), "GLES1: Failed to generate temporary FBO or Texture for readback. Context lost or out of memory.");
 	}
 
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+	if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_TRANSIENT, static_cast<uint64_t>(data_size))) {
+		glDeleteTextures(1, &temp_color_texture);
+		glDeleteFramebuffersOES(1, &temp_framebuffer);
+		if (tex->image_cache_2d.is_valid()) {
+			return tex->image_cache_2d;
+		}
+		return Ref<Image>();
+	}
+
 	bind_framebuffer(temp_framebuffer);
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: bind_framebuffer");
 
 	glBindTexture(GL_TEXTURE_2D, temp_color_texture);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->alloc_width, tex->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+		utils->vram_gov_report_oom(static_cast<uint64_t>(data_size), static_cast<uint64_t>(data_size));
+		glBindTexture(GL_TEXTURE_2D, 0);
+		bind_framebuffer(previous_fbo);
+		glDeleteTextures(1, &temp_color_texture);
+		glDeleteFramebuffersOES(1, &temp_framebuffer);
+		if (tex->image_cache_2d.is_valid()) {
+			return tex->image_cache_2d;
+		}
+		return Ref<Image>();
+	}
 	GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_get: glTexImage2D");
 
 	GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -1614,6 +1635,29 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		GL_CHECK_ERROR("GLES1::TextureStorage::_texture_set_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
 	}
 
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+	uint64_t planned_bytes = 0;
+	for (int i = 0; i < mipmaps; i++) {
+		int64_t size, ofs;
+		img->get_mipmap_offset_and_size(i, ofs, size);
+		planned_bytes += static_cast<uint64_t>(size);
+	}
+
+	const uint64_t existing_bytes = utils->has_texture_data(texture->tex_id) ? static_cast<uint64_t>(texture->total_data_size) : 0ULL;
+	const uint64_t delta_bytes = (planned_bytes > existing_bytes) ? (planned_bytes - existing_bytes) : 0ULL;
+	if (delta_bytes > 0 && utils->vram_gov_is_oom_locked()) {
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		if (texture->target == GL_TEXTURE_CUBE_MAP && GLES1_CONFIG->support_cubemap) {
+			glBindTexture(GL_TEXTURE_CUBE_MAP, prev_bound_cube);
+		}
+		glBindTexture(GL_TEXTURE_2D, prev_bound_tex);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glActiveTexture(prev_active_tex);
+		}
+		return;
+	}
+
+	bool upload_oom = false;
 	for (int i = 0; i < mipmaps; i++) {
 		int64_t size, ofs;
 		img->get_mipmap_offset_and_size(i, ofs, size);
@@ -1621,16 +1665,38 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 		if (compressed && GLES1_CONFIG->support_texture_compression) {
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 			glCompressedTexImage2D(blit_target, i, internal_format, w, h, 0, size, read_ptr + ofs);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				utils->vram_gov_report_oom(static_cast<uint64_t>(size), planned_bytes);
+				upload_oom = true;
+				break;
+			}
 			GL_CHECK_ERROR("GLES1::TextureStorage::_texture_set_data: glCompressedTexImage2D");
 		} else {
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 			glTexImage2D(blit_target, i, internal_format, w, h, 0, format, type, read_ptr + ofs);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				utils->vram_gov_report_oom(static_cast<uint64_t>(size), planned_bytes);
+				upload_oom = true;
+				break;
+			}
 			GL_CHECK_ERROR("GLES1::TextureStorage::_texture_set_data: glTexImage2D");
 		}
 
 		tsize += size;
 		w = MAX(1, w >> 1);
 		h = MAX(1, h >> 1);
+	}
+
+	if (unlikely(upload_oom)) {
+		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+		if (texture->target == GL_TEXTURE_CUBE_MAP && GLES1_CONFIG->support_cubemap) {
+			glBindTexture(GL_TEXTURE_CUBE_MAP, prev_bound_cube);
+		}
+		glBindTexture(GL_TEXTURE_2D, prev_bound_tex);
+		if (GLES1_CONFIG->max_texture_units > 1) {
+			glActiveTexture(prev_active_tex);
+		}
+		return;
 	}
 
 	texture->total_data_size = tsize;
@@ -2007,6 +2073,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	bool fbo_complete = false;
 	GLenum status = GL_FRAMEBUFFER_UNSUPPORTED_OES;
 
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 	for (int i = 0; i < 6; i++) {
 		FBOFallback fb = fallbacks[i];
 		if (fb.use_high_depth && preferred_depth_format == GL_DEPTH_COMPONENT16_OES) {
@@ -2015,6 +2082,10 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 		const GLenum depth_internal_format = fb.use_high_depth ? preferred_depth_format : GL_DEPTH_COMPONENT16_OES;
 		const uint32_t depth_format_size = fb.use_high_depth ? preferred_depth_size : 2u;
 		const bool attach_stencil = (depth_internal_format == GL_DEPTH24_STENCIL8_OES);
+
+		if (utils->vram_gov_is_oom_locked()) {
+			break;
+		}
 
 		rt->color_internal_format = target_color_internal_format;
 		rt->color_format = target_color_format;

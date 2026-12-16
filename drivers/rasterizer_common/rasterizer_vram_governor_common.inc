@@ -69,18 +69,30 @@ template <typename Derived>
 bool RasterizerVRAMGovernorCommon<Derived>::vram_gov_can_allocate(VRAMDomain p_domain, uint64_t p_bytes) const {
 	ERR_FAIL_INDEX_V(p_domain, VRAM_DOMAIN_COUNT, false);
 
-	// Transient rings are never blocked by the persistent ceiling.
-	if (!_is_persistent_domain(p_domain)) {
+	if (oom_locked) {
+		return false;
+	}
+
+	if (p_bytes == 0) {
 		return true;
 	}
 
 	const uint64_t ceiling = vram_gov_get_effective_ceiling();
-	const uint64_t current = vram_gov_get_persistent_bytes();
+	const uint64_t total_current = vram_gov_get_total_governed_bytes();
 
-	if (p_bytes > ceiling) {
+	if (p_bytes > ceiling || total_current > (ceiling - p_bytes)) {
 		return false;
 	}
-	return current <= (ceiling - p_bytes);
+
+	if (!_is_persistent_domain(p_domain)) {
+		const uint64_t transient_ceiling = vram_gov_get_transient_ceiling();
+		const uint64_t transient_current = vram_gov_get_transient_bytes();
+		if (p_bytes > transient_ceiling || transient_current > (transient_ceiling - p_bytes)) {
+			return false;
+		}
+	}
+
+	return true;
 }
 
 template <typename Derived>
@@ -100,10 +112,20 @@ void RasterizerVRAMGovernorCommon<Derived>::vram_gov_record_free(VRAMDomain p_do
 }
 
 template <typename Derived>
+void RasterizerVRAMGovernorCommon<Derived>::vram_gov_record_resize(VRAMDomain p_domain, uint64_t p_old_bytes, uint64_t p_new_bytes) {
+	ERR_FAIL_INDEX(p_domain, VRAM_DOMAIN_COUNT);
+	if (p_new_bytes > p_old_bytes) {
+		vram_gov_record_alloc(p_domain, p_new_bytes - p_old_bytes);
+	} else if (p_old_bytes > p_new_bytes) {
+		vram_gov_record_free(p_domain, p_old_bytes - p_new_bytes);
+	}
+}
+
+template <typename Derived>
 void RasterizerVRAMGovernorCommon<Derived>::vram_gov_report_oom(uint64_t p_failed_bytes, uint64_t p_headroom_bytes) {
 	oom_locked = true;
 
-	const uint64_t current = vram_gov_get_persistent_bytes();
+	const uint64_t current = vram_gov_get_total_governed_bytes();
 	const uint64_t safe_ceiling = (current > p_headroom_bytes) ? (current - p_headroom_bytes) : 0;
 
 	if (safe_ceiling < discovered_ceiling_bytes) {

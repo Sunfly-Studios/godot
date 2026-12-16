@@ -818,9 +818,31 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 	}
 
 	if (atlas->depth == 0) {
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 		// We need to create our textures
 		int full_mipmap_count = Image::get_image_required_mipmaps(atlas->size, atlas->size, Image::FORMAT_RGBA8);
 		atlas->mipmap_count = MIN(full_mipmap_count - 1, 8); // No more than 8 please..
+
+#if defined(WEB_ENABLED) || defined(OPENHARMONY_ENABLED)
+		GLenum depth_format = GL_DEPTH_COMPONENT16;
+		uint32_t depth_bytes = 2;
+#else
+		GLenum depth_format = GLES2_CONFIG->support_depth24 ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT16;
+		uint32_t depth_bytes = GLES2_CONFIG->support_depth24 ? 3 : 2;
+#endif
+		const uint64_t depth_total_bytes = static_cast<uint64_t>(atlas->size) * static_cast<uint64_t>(atlas->size) * depth_bytes;
+		uint64_t single_cube_bytes = 0;
+		{
+			int m_size = atlas->size;
+			for (int m = 0; m < full_mipmap_count; m++) {
+				single_cube_bytes += static_cast<uint64_t>(m_size) * static_cast<uint64_t>(m_size) * 6ULL * 4ULL;
+				m_size = MAX(m_size >> 1, 1);
+			}
+		}
+		const uint64_t required_atlas_bytes = depth_total_bytes + (single_cube_bytes * 2ULL * static_cast<uint64_t>(atlas->count));
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, required_atlas_bytes)) {
+			return false;
+		}
 
 		glActiveTexture(GL_TEXTURE0);
 
@@ -829,17 +851,17 @@ bool LightStorage::reflection_probe_instance_begin_render(RID p_instance, RID p_
 		{
 			glGenRenderbuffers(1, &atlas->depth);
 			glBindRenderbuffer(GL_RENDERBUFFER, atlas->depth);
-#if defined(WEB_ENABLED) || defined(OPENHARMONY_ENABLED)
-			GLenum depth_format = GL_DEPTH_COMPONENT16;
-			uint32_t depth_bytes = 2;
-#else
-			GLenum depth_format = GLES2_CONFIG->support_depth24 ? GL_DEPTH_COMPONENT24_OES : GL_DEPTH_COMPONENT16;
-			uint32_t depth_bytes = GLES2_CONFIG->support_depth24 ? 3 : 2;
-#endif
 			glRenderbufferStorage(GL_RENDERBUFFER, depth_format, atlas->size, atlas->size);
+			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+				utils->vram_gov_report_oom(depth_total_bytes, depth_total_bytes);
+				glBindRenderbuffer(GL_RENDERBUFFER, prev_rbo);
+				glDeleteRenderbuffers(1, &atlas->depth);
+				atlas->depth = 0;
+				return false;
+			}
 			GL_CHECK_ERROR("GLES2::LightStorage::reflection_probe_instance_begin_render: glRenderbufferStorage");
 
-			GLES2::Utilities::get_singleton()->render_buffer_allocated_data(atlas->depth, atlas->size * atlas->size * depth_bytes, "Reflection probe atlas (depth)");
+			utils->render_buffer_allocated_data(atlas->depth, static_cast<uint32_t>(depth_total_bytes), "Reflection probe atlas (depth)", VRAM_DOMAIN_SCENE_PERSISTENT);
 		}
 
 		// Make room for our atlas entries
@@ -1270,12 +1292,23 @@ void LightStorage::shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits
 		return;
 	}
 
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 	for (uint32_t i = 0; i < 4; i++) {
 		// Clear all subdivisions and free shadows.
 		for (uint32_t j = 0; j < shadow_atlas->quadrants[i].textures.size(); j++) {
-			glDeleteTextures(1, &shadow_atlas->quadrants[i].textures[j]);
-			if (shadow_atlas->quadrants[i].depth_rbs[j] != 0) {
-				glDeleteRenderbuffers(1, &shadow_atlas->quadrants[i].depth_rbs[j]);
+			GLuint tex_id = shadow_atlas->quadrants[i].textures[j];
+			if (utils->has_texture_data(tex_id)) {
+				utils->texture_free_data(tex_id);
+			} else if (tex_id != 0) {
+				glDeleteTextures(1, &tex_id);
+			}
+			GLuint rbo_id = shadow_atlas->quadrants[i].depth_rbs[j];
+			if (rbo_id != 0) {
+				if (utils->has_render_buffer_data(rbo_id)) {
+					utils->render_buffer_free_data(rbo_id);
+				} else {
+					glDeleteRenderbuffers(1, &rbo_id);
+				}
 			}
 			glDeleteFramebuffers(1, &shadow_atlas->quadrants[i].fbos[j]);
 		}
@@ -1295,7 +1328,12 @@ void LightStorage::shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits
 	}
 
 	if (shadow_atlas->debug_texture != 0) {
-		glDeleteTextures(1, &shadow_atlas->debug_texture);
+		if (utils->has_texture_data(shadow_atlas->debug_texture)) {
+			utils->texture_free_data(shadow_atlas->debug_texture);
+		} else {
+			glDeleteTextures(1, &shadow_atlas->debug_texture);
+		}
+		shadow_atlas->debug_texture = 0;
 	}
 
 	if (shadow_atlas->debug_fbo != 0) {
@@ -1338,10 +1376,21 @@ void LightStorage::shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quad
 		}
 	}
 
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 	for (uint32_t j = 0; j < shadow_atlas->quadrants[p_quadrant].textures.size(); j++) {
-		glDeleteTextures(1, &shadow_atlas->quadrants[p_quadrant].textures[j]);
-		if (shadow_atlas->quadrants[p_quadrant].depth_rbs[j] != 0) {
-			glDeleteRenderbuffers(1, &shadow_atlas->quadrants[p_quadrant].depth_rbs[j]);
+		GLuint tex_id = shadow_atlas->quadrants[p_quadrant].textures[j];
+		if (utils->has_texture_data(tex_id)) {
+			utils->texture_free_data(tex_id);
+		} else if (tex_id != 0) {
+			glDeleteTextures(1, &tex_id);
+		}
+		GLuint rbo_id = shadow_atlas->quadrants[p_quadrant].depth_rbs[j];
+		if (rbo_id != 0) {
+			if (utils->has_render_buffer_data(rbo_id)) {
+				utils->render_buffer_free_data(rbo_id);
+			} else {
+				glDeleteRenderbuffers(1, &rbo_id);
+			}
 		}
 		glDeleteFramebuffers(1, &shadow_atlas->quadrants[p_quadrant].fbos[j]);
 	}
@@ -1507,6 +1556,23 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 
 		// We have a free space in this quadrant, allocate a texture and use it.
 		if (sc > (int)shadow_atlas->quadrants[qidx].textures.size()) {
+			GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+			int size = (shadow_atlas->size >> 1) / shadow_atlas->quadrants[qidx].subdivision;
+			const int face_size = is_omni ? (size / 2) : size;
+			const uint64_t face_count = is_omni ? 6ULL : 1ULL;
+			uint64_t tex_bytes = 0;
+			uint64_t rbo_bytes = 0;
+			if (GLES2_CONFIG->support_depth_texture) {
+				const bool use_32 = (!shadow_atlas->use_16_bits && (GLES2_CONFIG->support_depth24 || GLES2_CONFIG->support_depth32));
+				tex_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * face_count * (use_32 ? 4ULL : 2ULL);
+			} else {
+				tex_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * face_count * 4ULL;
+				rbo_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * 2ULL;
+			}
+			if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, tex_bytes + rbo_bytes)) {
+				continue;
+			}
+
 			GLuint fbo_id = 0;
 			glGenFramebuffers(1, &fbo_id);
 			glBindFramebuffer(GL_FRAMEBUFFER, fbo_id);
@@ -1514,8 +1580,6 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			GLuint texture_id = 0;
 			glGenTextures(1, &texture_id);
 			glActiveTexture(GL_TEXTURE0);
-
-			int size = (shadow_atlas->size >> 1) / shadow_atlas->quadrants[qidx].subdivision;
 
 			GLuint depth_rb = 0;
 
@@ -1629,6 +1693,11 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			glBindFramebuffer(GL_FRAMEBUFFER, GLES2::TextureStorage::system_fbo);
 			GL_CHECK_ERROR("GLES2::LightStorage::_shadow_atlas_find_shadow: glBindFramebuffer system_fbo");
 
+			utils->texture_allocated_data(texture_id, static_cast<uint32_t>(tex_bytes), "Shadow atlas texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+			if (depth_rb != 0) {
+				utils->render_buffer_allocated_data(depth_rb, static_cast<uint32_t>(rbo_bytes), "Shadow atlas depth renderbuffer", VRAM_DOMAIN_SCENE_PERSISTENT);
+			}
+
 			r_quadrant = qidx;
 			r_shadow = shadow_atlas->quadrants[qidx].textures.size();
 
@@ -1701,7 +1770,22 @@ void LightStorage::update_directional_shadow_atlas() {
 	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
 
 	if (directional_shadow.depth == 0 && directional_shadow.size > 0) {
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 		directional_shadow.size = MIN(directional_shadow.size, GLES2_CONFIG->max_texture_size);
+
+		uint64_t tex_bytes = 0;
+		uint64_t rbo_bytes = 0;
+		if (GLES2_CONFIG->support_depth_texture) {
+			const bool use_32 = (!directional_shadow.use_16_bits && (GLES2_CONFIG->support_depth24 || GLES2_CONFIG->support_depth32));
+			tex_bytes = static_cast<uint64_t>(directional_shadow.size) * static_cast<uint64_t>(directional_shadow.size) * (use_32 ? 4ULL : 2ULL);
+		} else {
+			tex_bytes = static_cast<uint64_t>(directional_shadow.size) * static_cast<uint64_t>(directional_shadow.size) * 4ULL;
+			rbo_bytes = static_cast<uint64_t>(directional_shadow.size) * static_cast<uint64_t>(directional_shadow.size) * 2ULL;
+		}
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, tex_bytes + rbo_bytes)) {
+			return;
+		}
+
 		glGenFramebuffers(1, &directional_shadow.fbo);
 		texture_storage->bind_framebuffer(directional_shadow.fbo);
 
@@ -1756,6 +1840,11 @@ void LightStorage::update_directional_shadow_atlas() {
 			ERR_PRINT("Could not create directional shadow framebuffer, status: " + texture_storage->get_framebuffer_error(status));
 		}
 		GL_CHECK_ERROR("GLES2::LightStorage::update_directional_shadow_atlas: glCheckFramebufferStatus");
+
+		utils->texture_allocated_data(directional_shadow.depth, static_cast<uint32_t>(tex_bytes), "Directional shadow texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+		if (directional_shadow.depth_rb != 0) {
+			utils->render_buffer_allocated_data(directional_shadow.depth_rb, static_cast<uint32_t>(rbo_bytes), "Directional shadow depth renderbuffer", VRAM_DOMAIN_SCENE_PERSISTENT);
+		}
 	}
 	glUseProgram(0);
 	glDepthMask(GL_TRUE);
@@ -1789,10 +1878,19 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 	directional_shadow.use_16_bits = p_16_bits;
 
 	if (directional_shadow.depth != 0) {
-		glDeleteTextures(1, &directional_shadow.depth);
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+		if (utils->has_texture_data(directional_shadow.depth)) {
+			utils->texture_free_data(directional_shadow.depth);
+		} else {
+			glDeleteTextures(1, &directional_shadow.depth);
+		}
 		directional_shadow.depth = 0;
 		if (directional_shadow.depth_rb != 0) {
-			glDeleteRenderbuffers(1, &directional_shadow.depth_rb);
+			if (utils->has_render_buffer_data(directional_shadow.depth_rb)) {
+				utils->render_buffer_free_data(directional_shadow.depth_rb);
+			} else {
+				glDeleteRenderbuffers(1, &directional_shadow.depth_rb);
+			}
 			directional_shadow.depth_rb = 0;
 		}
 		glDeleteFramebuffers(1, &directional_shadow.fbo);

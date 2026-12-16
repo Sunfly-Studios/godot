@@ -154,6 +154,9 @@ void RenderSceneBuffersGLES2::_check_render_buffers() {
 	}
 
 	if (use_internal_buffer && internal3d.color == 0) {
+		if (GLES2::Utilities::get_singleton()->vram_gov_is_oom_locked()) {
+			return;
+		}
 		GLenum texture_target = GL_TEXTURE_2D;
 
 		// Color Buffer
@@ -341,9 +344,15 @@ void RenderSceneBuffersGLES2::check_glow_buffers() {
 	}
 
 	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 	Size2i level_size = internal_size;
 	for (int i = 0; i < 4; i++) {
 		level_size = Size2i(level_size.x >> 1, level_size.y >> 1).maxi(4);
+		const uint64_t level_bytes = static_cast<uint64_t>(level_size.x) * static_cast<uint64_t>(level_size.y) * color_format_size;
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, level_bytes)) {
+			_clear_glow_buffers();
+			break;
+		}
 
 		glow.levels[i].size = level_size;
 
@@ -352,6 +361,13 @@ void RenderSceneBuffersGLES2::check_glow_buffers() {
 		glBindTexture(GL_TEXTURE_2D, glow.levels[i].color);
 
 		glTexImage2D(GL_TEXTURE_2D, 0, color_internal_format, level_size.x, level_size.y, 0, color_format, color_type, nullptr);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			utils->vram_gov_report_oom(level_bytes, level_bytes);
+			glDeleteTextures(1, &glow.levels[i].color);
+			glow.levels[i].color = 0;
+			_clear_glow_buffers();
+			break;
+		}
 		GL_CHECK_ERROR("GLES2::RenderSceneBuffersGLES2::check_glow_buffers: glTexImage2D");
 
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);

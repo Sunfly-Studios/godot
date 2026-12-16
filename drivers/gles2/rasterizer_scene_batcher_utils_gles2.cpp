@@ -90,6 +90,137 @@ void RasterizerSceneGLES2::_batch_util_mpi_flush_chunk(GLint p_palette_loc, cons
 	r_chunk_count = 0;
 }
 
+SceneShaderGLES2::ShaderVariant RasterizerSceneGLES2::_batch_util_get_batch_shader_variant() {
+	// Just to make sure current code works
+	return _get_batch_shader_variant();
+}
+
+void RasterizerSceneGLES2::_batch_util_begin_additive_light_gl_state(bool &r_was_blend, GLES2::SceneShaderData::BlendMode &r_was_blend_mode, bool &r_was_depth_draw) {
+	r_was_blend = scene_state.current_blend_enabled;
+	r_was_blend_mode = scene_state.current_blend_mode;
+	r_was_depth_draw = scene_state.current_depth_draw_enabled;
+
+	scene_state.enable_gl_blend(true);
+	glBlendEquation(GL_FUNC_ADD);
+	glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_begin_additive_light_gl_state: glBlendFuncSeparate additive");
+	scene_state.enable_gl_depth_draw(false);
+	glDepthFunc(GL_GEQUAL);
+}
+
+void RasterizerSceneGLES2::_batch_util_end_additive_light_gl_state(bool p_was_blend, GLES2::SceneShaderData::BlendMode p_was_blend_mode, bool p_was_depth_draw) {
+	scene_state.enable_gl_blend(p_was_blend);
+	if (p_was_blend) {
+		scene_state.current_blend_mode = GLES2::SceneShaderData::BLEND_MODE_ADD;
+		scene_state.set_gl_blend_mode(p_was_blend_mode);
+	}
+	scene_state.enable_gl_depth_draw(p_was_depth_draw);
+	glDepthFunc(GL_GREATER);
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_end_additive_light_gl_state: restore blend and depth state");
+}
+
+bool RasterizerSceneGLES2::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain) {
+	const uint64_t slab_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+
+	if (!utils->vram_gov_can_allocate(p_domain, slab_bytes)) {
+		return false;
+	}
+
+	// Ensure no half-allocated buffer handles leak before generating a fresh pair.
+	if (r_pool.gl_vertex_buffer != 0) {
+		glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
+		r_pool.gl_vertex_buffer = 0;
+	}
+	if (r_pool.gl_index_buffer != 0) {
+		glDeleteBuffers(1, &r_pool.gl_index_buffer);
+		r_pool.gl_index_buffer = 0;
+	}
+
+	glGenBuffers(1, &r_pool.gl_vertex_buffer);
+	glGenBuffers(1, &r_pool.gl_index_buffer);
+
+	bool alloc_ok = (r_pool.gl_vertex_buffer != 0 && r_pool.gl_index_buffer != 0);
+	bool hit_oom = false;
+	if (alloc_ok) {
+		scene_state.bind_gl_array_buffer(r_pool.gl_vertex_buffer);
+		glBufferData(GL_ARRAY_BUFFER, p_vbo_bytes, nullptr, GL_DYNAMIC_DRAW);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			alloc_ok = false;
+			hit_oom = true;
+		}
+	}
+	if (alloc_ok) {
+		scene_state.bind_gl_element_array_buffer(r_pool.gl_index_buffer);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, p_ibo_bytes, nullptr, GL_DYNAMIC_DRAW);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			alloc_ok = false;
+			hit_oom = true;
+		}
+	}
+
+	scene_state.bind_gl_array_buffer(0);
+	scene_state.bind_gl_element_array_buffer(0);
+
+	if (unlikely(!alloc_ok)) {
+		if (r_pool.gl_vertex_buffer != 0) {
+			glDeleteBuffers(1, &r_pool.gl_vertex_buffer);
+			r_pool.gl_vertex_buffer = 0;
+		}
+		if (r_pool.gl_index_buffer != 0) {
+			glDeleteBuffers(1, &r_pool.gl_index_buffer);
+			r_pool.gl_index_buffer = 0;
+		}
+		if (hit_oom) {
+			utils->vram_gov_report_oom(slab_bytes, slab_bytes);
+		}
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: OOM cleanup");
+		return false;
+	}
+
+	utils->vram_gov_record_alloc(p_domain, slab_bytes);
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: pool allocation");
+	return true;
+}
+
+void RasterizerSceneGLES2::_batch_util_reset_vbo_pools() {
+	// Reset VBO index and sub-allocation cursors. We require this to
+	// preserve full-scene VBO caching for our multi-pass lighting replays
+	// while retaining cached_slots for frame N+1.
+	if (bdata.vbo_pool.size() > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
+		GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+		const uint64_t slab_bytes = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
+		const uint64_t current_frame = RSG::rasterizer->get_frame_number();
+		uint32_t live_pools = bdata.vbo_pool.size();
+		for (uint32_t i = 0; i < bdata.vbo_pool.size() && live_pools > BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS; i++) {
+			BatchType::VBOPool &pool = bdata.vbo_pool[i];
+			if (
+				pool.gl_vertex_buffer != 0 &&
+				current_frame > pool.last_used_frame &&
+				(current_frame - pool.last_used_frame) >= BatchType::BatchData3D::PERSISTENT_POOL_EVICT_AGE_FRAMES
+			) {
+				bdata.clear_pool_cached_slots(i);
+				glDeleteBuffers(1, &pool.gl_vertex_buffer);
+				pool.gl_vertex_buffer = 0;
+				if (pool.gl_index_buffer != 0) {
+					glDeleteBuffers(1, &pool.gl_index_buffer);
+					pool.gl_index_buffer = 0;
+				}
+				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_PERSISTENT, slab_bytes);
+				live_pools--;
+			}
+		}
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_reset_vbo_pools: stale persistent VBO pool shrink");
+	}
+
+	bdata.advance_persistent_admission_frame();
+	bdata.advance_transient_ring();
+	bdata.current_vbo_index = 0;
+	bdata.current_vbo_byte_offset = 0;
+	bdata.current_ibo_byte_offset = 0;
+	bdata.current_vbo_slot_index = 0;
+}
+
 void RasterizerSceneGLES2::_batch_util_mpi_push_transform(const Transform3D &p_xform, const Color &p_color, GLint p_palette_loc, float *p_palette_buf, GLint p_color_palette_loc, float *p_color_palette_buf, uint32_t &r_chunk_count, uint32_t p_cap, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state) {
 	float *d = p_palette_buf + (r_chunk_count * 12);
 	d[0] = p_xform.basis.rows[0][0];
@@ -358,17 +489,10 @@ bool RasterizerSceneGLES2::_batch_util_batch_bind_generic_buffers(bool p_has_col
 	uint32_t vbo_idx = _render_item_state.curr_batch ? _render_item_state.curr_batch->vbo_index : 0;
 	uint32_t gl_vbo = 0;
 	uint32_t gl_ibo = 0;
-	if (use_transient) {
-		if (vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-			gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
-			gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
-		} else {
-			const uint32_t ovf_idx = vbo_idx - BatchType::BatchData3D::TRANSIENT_RING_SIZE;
-			if (ovf_idx < bdata.transient_overflow_pools.size()) {
-				gl_vbo = bdata.transient_overflow_pools[ovf_idx].gl_vertex_buffer;
-				gl_ibo = bdata.transient_overflow_pools[ovf_idx].gl_index_buffer;
-			}
-		}
+
+	if (use_transient && vbo_idx < BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
+		gl_vbo = bdata.transient_vbo_ring[vbo_idx].gl_vertex_buffer;
+		gl_ibo = bdata.transient_vbo_ring[vbo_idx].gl_index_buffer;
 	} else if (bdata.vbo_pool.size() > vbo_idx) {
 		gl_vbo = bdata.vbo_pool[vbo_idx].gl_vertex_buffer;
 		gl_ibo = bdata.vbo_pool[vbo_idx].gl_index_buffer;

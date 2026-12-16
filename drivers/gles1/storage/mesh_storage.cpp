@@ -171,9 +171,11 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glGetIntegerv GL_ELEMENT_ARRAY_BUFFER_BINDING");
 	}
 
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+
 	// Vertex buffer
 	if (surface_data.vertex_data.size()) {
-		if (GLES1_CONFIG->support_vbo) {
+		if (GLES1_CONFIG->support_vbo && !utils->vram_gov_is_oom_locked()) {
 			glGenBuffers(1, &s->vertex_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glGenBuffers (vertex buffer)");
 		}
@@ -181,14 +183,22 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 		if (s->vertex_buffer != 0) {
 			glBindBuffer(GL_ARRAY_BUFFER, s->vertex_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glBindBuffer (vertex buffer)");
-			GLES1::Utilities::get_singleton()->buffer_allocate_data(
-				GL_ARRAY_BUFFER,
-				s->vertex_buffer,
-				surface_data.vertex_data.size(),
-				surface_data.vertex_data.ptr(),
-				(s->format & RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW,
-				"Mesh vertex buffer"
-			);
+			if (!utils->buffer_allocate_data(
+					GL_ARRAY_BUFFER,
+					s->vertex_buffer,
+					surface_data.vertex_data.size(),
+					surface_data.vertex_data.ptr(),
+					(s->format & RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW,
+					"Mesh vertex buffer",
+					VRAM_DOMAIN_SCENE_PERSISTENT)
+			) {
+				// If we couldn't allocate, then use the fallback data
+				// from CPU memory. That at least gets meshes rendering.
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glDeleteBuffers(1, &s->vertex_buffer);
+				s->vertex_buffer = 0;
+				s->vertex_buffer_fallback = surface_data.vertex_data;
+			}
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: buffer_allocate_data (vertex buffer)");
 		} else {
 #if defined(DEBUG_ENABLED) || defined(TOOLS_ENABLED)
@@ -202,7 +212,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 
 	// Attribute buffer
 	if (surface_data.attribute_data.size()) {
-		if (GLES1_CONFIG->support_vbo) {
+		if (GLES1_CONFIG->support_vbo && !utils->vram_gov_is_oom_locked()) {
 			glGenBuffers(1, &s->attribute_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glGenBuffers (attributes buffer)");
 		}
@@ -210,14 +220,20 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 		if (s->attribute_buffer != 0) {
 			glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glBindBuffer (attributes buffer)");
-			GLES1::Utilities::get_singleton()->buffer_allocate_data(
-				GL_ARRAY_BUFFER,
-				s->attribute_buffer,
-				surface_data.attribute_data.size(),
-				surface_data.attribute_data.ptr(),
-				(s->format & RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW,
-				"Mesh attribute buffer"
-			);
+			if (!utils->buffer_allocate_data(
+					GL_ARRAY_BUFFER,
+					s->attribute_buffer,
+					surface_data.attribute_data.size(),
+					surface_data.attribute_data.ptr(),
+					(s->format & RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW,
+					"Mesh attribute buffer",
+					VRAM_DOMAIN_SCENE_PERSISTENT)
+			) {
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glDeleteBuffers(1, &s->attribute_buffer);
+				s->attribute_buffer = 0;
+				s->attribute_buffer_fallback = surface_data.attribute_data;
+			}
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: buffer_allocate_data (attributes buffer)");
 		} else {
 #if defined(DEBUG_ENABLED) || defined(TOOLS_ENABLED)
@@ -231,7 +247,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 
 	// Index buffer
 	if (surface_data.index_count) {
-		if (GLES1_CONFIG->support_vbo) {
+		if (GLES1_CONFIG->support_vbo && !utils->vram_gov_is_oom_locked()) {
 			glGenBuffers(1, &s->index_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glGenBuffers (indices buffer)");
 		}
@@ -239,14 +255,20 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 		if (s->index_buffer != 0) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->index_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glBindBuffer (indices buffer)");
-			GLES1::Utilities::get_singleton()->buffer_allocate_data(
-				GL_ELEMENT_ARRAY_BUFFER,
-				s->index_buffer,
-				surface_data.index_data.size(),
-				surface_data.index_data.ptr(),
-				GL_STATIC_DRAW,
-				"Mesh index buffer"
-			);
+			if (!utils->buffer_allocate_data(
+					GL_ELEMENT_ARRAY_BUFFER,
+					s->index_buffer,
+					surface_data.index_data.size(),
+					surface_data.index_data.ptr(),
+					GL_STATIC_DRAW,
+					"Mesh index buffer",
+					VRAM_DOMAIN_SCENE_PERSISTENT)
+			) {
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+				glDeleteBuffers(1, &s->index_buffer);
+				s->index_buffer = 0;
+				s->index_buffer_fallback = surface_data.index_data;
+			}
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: buffer_allocate_data (indices buffer)");
 		} else {
 #if defined(DEBUG_ENABLED) || defined(TOOLS_ENABLED)
@@ -261,7 +283,7 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 
 	// Skin buffer
 	if (surface_data.skin_data.size()) {
-		if (GLES1_CONFIG->support_vbo) {
+		if (GLES1_CONFIG->support_vbo && !utils->vram_gov_is_oom_locked()) {
 			glGenBuffers(1, &s->skin_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glGenBuffers (skin buffer)");
 		}
@@ -269,14 +291,20 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 		if (s->skin_buffer != 0) {
 			glBindBuffer(GL_ARRAY_BUFFER, s->skin_buffer);
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: glBindBuffer (skin buffer)");
-			GLES1::Utilities::get_singleton()->buffer_allocate_data(
-				GL_ARRAY_BUFFER,
-				s->skin_buffer,
-				surface_data.skin_data.size(),
-				surface_data.skin_data.ptr(),
-				(s->format & RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW,
-				"Mesh skin buffer"
-			);
+			if (!utils->buffer_allocate_data(
+					GL_ARRAY_BUFFER,
+					s->skin_buffer,
+					surface_data.skin_data.size(),
+					surface_data.skin_data.ptr(),
+					(s->format & RS::ARRAY_FLAG_USE_DYNAMIC_UPDATE) ? GL_DYNAMIC_DRAW : GL_STATIC_DRAW,
+					"Mesh skin buffer",
+					VRAM_DOMAIN_SCENE_PERSISTENT)
+			) {
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glDeleteBuffers(1, &s->skin_buffer);
+				s->skin_buffer = 0;
+				s->skin_buffer_fallback = surface_data.skin_data;
+			}
 			GL_CHECK_ERROR("GLES1::MeshStorage::mesh_add_surface: buffer_allocate_data (skin buffer)");
 		} else {
 #if defined(DEBUG_ENABLED) || defined(TOOLS_ENABLED)
@@ -2819,16 +2847,27 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 
 		// Buffer to be used for rendering. Final output of skeleton and blend shapes.
 		if (GLES1_CONFIG->support_vbo) {
+			GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 			GLint prev_array_buffer = 0;
 			if (GLES1_CONFIG->support_state_queries) {
 				glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
 				GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_instance_add_surface: glGetIntegerv GL_ARRAY_BUFFER_BINDING");
 			}
 
-			glGenBuffers(1, &s.vertex_buffer);
+			if (!utils->vram_gov_is_oom_locked()) {
+				glGenBuffers(1, &s.vertex_buffer);
+			}
 			if (s.vertex_buffer != 0) {
 				glBindBuffer(GL_ARRAY_BUFFER, s.vertex_buffer);
-				GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, s.vertex_buffer, buffer_size, initial_data, GL_DYNAMIC_DRAW, "MeshInstance vertex buffer");
+				if (!utils->buffer_allocate_data(GL_ARRAY_BUFFER, s.vertex_buffer, buffer_size, initial_data, GL_DYNAMIC_DRAW, "MeshInstance vertex buffer", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+					glBindBuffer(GL_ARRAY_BUFFER, 0);
+					glDeleteBuffers(1, &s.vertex_buffer);
+					s.vertex_buffer = 0;
+					s.vertex_buffer_fallback.resize(buffer_size);
+					if (initial_data) {
+						memcpy(s.vertex_buffer_fallback.ptrw(), initial_data, buffer_size);
+					}
+				}
 				GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_instance_add_surface: buffer_allocate_data vertex_buffer");
 			} else {
 				s.vertex_buffer_fallback.resize(buffer_size);
@@ -2838,11 +2877,21 @@ void MeshStorage::_mesh_instance_add_surface(MeshInstance *mi, Mesh *mesh, uint3
 			}
 
 			if (mesh->blend_shape_count > 0) {
-				glGenBuffers(2, s.vertex_buffers);
 				for (uint32_t i = 0; i < 2; i++) {
+					if (!utils->vram_gov_is_oom_locked()) {
+						glGenBuffers(1, &s.vertex_buffers[i]);
+					}
 					if (s.vertex_buffers[i] != 0) {
 						glBindBuffer(GL_ARRAY_BUFFER, s.vertex_buffers[i]);
-						GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, s.vertex_buffers[i], buffer_size, initial_data, GL_DYNAMIC_DRAW, "MeshInstance process buffer[" + itos(i) + "]");
+						if (!utils->buffer_allocate_data(GL_ARRAY_BUFFER, s.vertex_buffers[i], buffer_size, initial_data, GL_DYNAMIC_DRAW, "MeshInstance process buffer[" + itos(i) + "]", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+							glBindBuffer(GL_ARRAY_BUFFER, 0);
+							glDeleteBuffers(1, &s.vertex_buffers[i]);
+							s.vertex_buffers[i] = 0;
+							s.vertex_buffers_fallback[i].resize(buffer_size);
+							if (initial_data) {
+								memcpy(s.vertex_buffers_fallback[i].ptrw(), initial_data, buffer_size);
+							}
+						}
 						GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_instance_add_surface: buffer_allocate_data process buffer");
 					} else {
 						s.vertex_buffers_fallback[i].resize(buffer_size);
@@ -3653,13 +3702,22 @@ void MeshStorage::_multimesh_allocate_data(RID p_multimesh, int p_instances, RS:
 
 	// Orphan the VRAM buffer and allocate the correct size
 	if (likely(multimesh->buffer != 0)) {
+		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 		GLint prev_array_buffer = 0;
 		if (GLES1_CONFIG->support_state_queries) {
 			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
 		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, multimesh->buffer);
-		GLES1::Utilities::get_singleton()->buffer_resize_data(GL_ARRAY_BUFFER, multimesh->buffer, data_size * sizeof(float), nullptr, GL_DYNAMIC_DRAW, "MultiMesh buffer");
+		if (!utils->buffer_resize_data(GL_ARRAY_BUFFER, multimesh->buffer, data_size * sizeof(float), nullptr, GL_DYNAMIC_DRAW, "MultiMesh buffer", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			if (utils->has_buffer_data(multimesh->buffer)) {
+				utils->buffer_free_data(multimesh->buffer);
+			} else {
+				glDeleteBuffers(1, &multimesh->buffer);
+			}
+			multimesh->buffer = 0;
+		}
 		GL_CHECK_ERROR("GLES1::MeshStorage::_multimesh_allocate_data: buffer_resize_data");
 
 		glBindBuffer(GL_ARRAY_BUFFER, prev_array_buffer);
