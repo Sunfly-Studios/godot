@@ -4917,11 +4917,6 @@ void RasterizerSceneGLES1::_draw_editor_grid(const RenderDataGLES1 *p_render_dat
 			Color c0 = col_ptr ? col_ptr[i0] : Color(0.5f, 0.5f, 0.5f, 0.5f);
 			Color c1 = col_ptr ? col_ptr[i1] : Color(0.5f, 0.5f, 0.5f, 0.5f);
 
-			if (!GLES1_CONFIG->srgb_framebuffer_supported) {
-				c0 = c0.srgb_to_linear();
-				c1 = c1.srgb_to_linear();
-			}
-
 			for (int s = 0; s < SUBDIV_SEGMENTS; s++) {
 				const float t0 = static_cast<float>(s) / static_cast<float>(SUBDIV_SEGMENTS);
 				const float t1 = static_cast<float>(s + 1) / static_cast<float>(SUBDIV_SEGMENTS);
