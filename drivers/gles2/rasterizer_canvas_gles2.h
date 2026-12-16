@@ -67,12 +67,6 @@ class RasterizerCanvasGLES2 : public RendererCanvasRender, public RasterizerCanv
 
 	static RasterizerCanvasGLES2 *singleton;
 
-	_FORCE_INLINE_ void _update_transform_2d_to_mat2x4(const Transform2D &p_transform, float *p_mat2x4);
-	_FORCE_INLINE_ void _update_transform_2d_to_mat2x3(const Transform2D &p_transform, float *p_mat2x3);
-
-	_FORCE_INLINE_ void _update_transform_2d_to_mat4(const Transform2D &p_transform, float *p_mat4);
-	_FORCE_INLINE_ void _update_transform_to_mat4(const Transform3D &p_transform, float *p_mat4);
-
 protected:
 	struct Uniforms {
 		Transform3D projection_matrix;
@@ -98,14 +92,6 @@ protected:
 		uint32_t max_lights_per_render = 256;
 	} data;
 
-	struct PolyData {
-		LocalVector<int> indices;
-		LocalVector<Point2> points;
-		LocalVector<Color> colors;
-		LocalVector<Point2> uvs;
-		Vector<int> bones;
-		Vector<float> weights;
-	};
 	uint32_t next_polygon_id = 1;
 	HashMap<RendererCanvasRender::PolygonID, PolyData> polygon_cache;
 	RasterizerPooledIndirectList<PolyData> _polydata;
@@ -197,25 +183,6 @@ protected:
 		RS::CanvasItemTextureFilter current_filter = RS::CANVAS_ITEM_TEXTURE_FILTER_MAX;
 		RS::CanvasItemTextureRepeat current_repeat = RS::CANVAS_ITEM_TEXTURE_REPEAT_MAX;
 	} state;
-
-	struct PolygonBuffers {
-		GLuint vertex_buffer = 0;
-		GLuint index_buffer = 0;
-		uint32_t count = 0;
-		bool color_disabled = false;
-		Color color;
-
-		// Cached layout offsets required for GLES2 dynamic binding during drawing
-		uint32_t stride = 0;
-		uint32_t color_offset = 0;
-		uint32_t uv_offset = 0;
-		uint32_t bones_offset = 0;
-		uint32_t weights_offset = 0;
-
-		bool has_colors = false;
-		bool has_uvs = false;
-		bool has_bones = false;
-	};
 
 	struct {
 		HashMap<PolygonID, PolygonBuffers> polygons;
@@ -372,7 +339,15 @@ private:
 	bool _batch_upload_buffers_2d();
 	bool _batch_render_generic(const Batch &p_batch, GLES2::CanvasMaterialData *p_material);
 
-	// RasterizerCanvasBatcherGLES2 Template Hooks
+	// RasterizerCanvasBatcherCommon Template Hooks
+	_FORCE_INLINE_ Color canvas_compute_light_modulate(const Color &p_modulate, const Light *p_light) const { return p_modulate; }
+	_FORCE_INLINE_ RID canvas_get_render_target() const { return state.render_target; }
+	void canvas_begin_render_pass_state(Light *p_light);
+	void canvas_end_render_pass_state(bool p_time_used);
+	GLES2::CanvasMaterialData *canvas_resolve_item_material(Item *p_item, bool p_allow_screen_copy, bool &r_time_used, Item *&r_current_clip, bool &r_reclip);
+	void canvas_prepare_legacy_item_skeleton(Item *p_item, const Transform2D &p_base_transform);
+
+private:
 	void enable_scissor(int p_x, int p_y, int p_width, int p_height) const;
 	void disable_scissor() const;
 

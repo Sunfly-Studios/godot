@@ -49,65 +49,6 @@
 #include "storage/particles_storage.h"
 #include "storage/texture_storage.h"
 
-void RasterizerCanvasGLES1::_update_transform_2d_to_mat4(const Transform2D &p_transform, float *p_mat4) {
-	p_mat4[0] = p_transform.columns[0][0];
-	p_mat4[1] = p_transform.columns[0][1];
-	p_mat4[2] = 0;
-	p_mat4[3] = 0;
-	p_mat4[4] = p_transform.columns[1][0];
-	p_mat4[5] = p_transform.columns[1][1];
-	p_mat4[6] = 0;
-	p_mat4[7] = 0;
-	p_mat4[8] = 0;
-	p_mat4[9] = 0;
-	p_mat4[10] = 1;
-	p_mat4[11] = 0;
-	p_mat4[12] = p_transform.columns[2][0];
-	p_mat4[13] = p_transform.columns[2][1];
-	p_mat4[14] = 0;
-	p_mat4[15] = 1;
-}
-
-void RasterizerCanvasGLES1::_update_transform_2d_to_mat2x4(const Transform2D &p_transform, float *p_mat2x4) {
-	p_mat2x4[0] = p_transform.columns[0][0];
-	p_mat2x4[1] = p_transform.columns[1][0];
-	p_mat2x4[2] = 0;
-	p_mat2x4[3] = p_transform.columns[2][0];
-
-	p_mat2x4[4] = p_transform.columns[0][1];
-	p_mat2x4[5] = p_transform.columns[1][1];
-	p_mat2x4[6] = 0;
-	p_mat2x4[7] = p_transform.columns[2][1];
-}
-
-void RasterizerCanvasGLES1::_update_transform_2d_to_mat2x3(const Transform2D &p_transform, float *p_mat2x3) {
-	p_mat2x3[0] = p_transform.columns[0][0];
-	p_mat2x3[1] = p_transform.columns[0][1];
-	p_mat2x3[2] = p_transform.columns[1][0];
-	p_mat2x3[3] = p_transform.columns[1][1];
-	p_mat2x3[4] = p_transform.columns[2][0];
-	p_mat2x3[5] = p_transform.columns[2][1];
-}
-
-void RasterizerCanvasGLES1::_update_transform_to_mat4(const Transform3D &p_transform, float *p_mat4) {
-	p_mat4[0] = p_transform.basis.rows[0][0];
-	p_mat4[1] = p_transform.basis.rows[1][0];
-	p_mat4[2] = p_transform.basis.rows[2][0];
-	p_mat4[3] = 0;
-	p_mat4[4] = p_transform.basis.rows[0][1];
-	p_mat4[5] = p_transform.basis.rows[1][1];
-	p_mat4[6] = p_transform.basis.rows[2][1];
-	p_mat4[7] = 0;
-	p_mat4[8] = p_transform.basis.rows[0][2];
-	p_mat4[9] = p_transform.basis.rows[1][2];
-	p_mat4[10] = p_transform.basis.rows[2][2];
-	p_mat4[11] = 0;
-	p_mat4[12] = p_transform.origin.x;
-	p_mat4[13] = p_transform.origin.y;
-	p_mat4[14] = p_transform.origin.z;
-	p_mat4[15] = 1;
-}
-
 RID RasterizerCanvasGLES1::light_create() {
 	CanvasLight canvas_light;
 	return canvas_light_owner.make_rid(canvas_light);
@@ -317,56 +258,6 @@ bool RasterizerCanvasGLES1::free(RID p_rid) {
 	return true;
 }
 
-#define _EIDX(y, x) (y * 4 + x)
-static constexpr uint16_t NINEPATCH_ELEMENTS[3 * 2 * 9] = {
-	// first row
-	_EIDX(0, 0), _EIDX(0, 1), _EIDX(1, 1),
-	_EIDX(1, 1), _EIDX(1, 0), _EIDX(0, 0),
-
-	_EIDX(0, 1), _EIDX(0, 2), _EIDX(1, 2),
-	_EIDX(1, 2), _EIDX(1, 1), _EIDX(0, 1),
-
-	_EIDX(0, 2), _EIDX(0, 3), _EIDX(1, 3),
-	_EIDX(1, 3), _EIDX(1, 2), _EIDX(0, 2),
-
-	// second row
-	_EIDX(1, 0), _EIDX(1, 1), _EIDX(2, 1),
-	_EIDX(2, 1), _EIDX(2, 0), _EIDX(1, 0),
-
-	// center field
-	_EIDX(1, 2), _EIDX(1, 3), _EIDX(2, 3),
-	_EIDX(2, 3), _EIDX(2, 2), _EIDX(1, 2),
-
-	// third row
-	_EIDX(2, 0), _EIDX(2, 1), _EIDX(3, 1),
-	_EIDX(3, 1), _EIDX(3, 0), _EIDX(2, 0),
-
-	_EIDX(2, 1), _EIDX(2, 2), _EIDX(3, 2),
-	_EIDX(3, 2), _EIDX(3, 1), _EIDX(2, 1),
-
-	_EIDX(2, 2), _EIDX(2, 3), _EIDX(3, 3),
-	_EIDX(3, 3), _EIDX(3, 2), _EIDX(2, 2),
-
-	// center field
-	_EIDX(1, 1), _EIDX(1, 2), _EIDX(2, 2),
-	_EIDX(2, 2), _EIDX(2, 1), _EIDX(1, 1)
-};
-#undef _EIDX
-
-static constexpr float QV[8] = {
-	0, 0,
-	0, 1,
-	1, 1,
-	1, 0
-};
-
-static constexpr GLES1::GLfixed_t QV_X[8] = {
-	0, 0,
-	0, 65536,
-	65536, 65536,
-	65536, 0
-};
-
 static constexpr GLfloat TRANSPOSE[16] = { 0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
 
 void RasterizerCanvasGLES1::initialize() {
@@ -385,7 +276,7 @@ void RasterizerCanvasGLES1::initialize() {
 		if (data.canvas_quad_vertices != 0) {
 			glBindBuffer(GL_ARRAY_BUFFER, data.canvas_quad_vertices);
 
-			const void *qv_ptr = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? (const void *)QV_X : (const void *)QV;
+			const void *qv_ptr = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? (const void *)QUAD_VERTICES_X : (const void *)CanvasBatcher2D::QUAD_VERTICES;
 			if (!utils->buffer_allocate_data(GL_ARRAY_BUFFER, data.canvas_quad_vertices, sizeof(float) * 8, qv_ptr, GL_STATIC_DRAW, "Canvas Quad", VRAM_DOMAIN_CANVAS_PERSISTENT)) {
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
 				glDeleteBuffers(1, &data.canvas_quad_vertices);
@@ -478,14 +369,14 @@ void RasterizerCanvasGLES1::initialize() {
 
 		data.ninepatch_elements = 0;
 
-		if (GLES1_CONFIG->support_vbo && utils->vram_gov_can_allocate(VRAM_DOMAIN_CANVAS_PERSISTENT, sizeof(NINEPATCH_ELEMENTS))) {
+		if (GLES1_CONFIG->support_vbo && utils->vram_gov_can_allocate(VRAM_DOMAIN_CANVAS_PERSISTENT, sizeof(CanvasBatcher2D::NINEPATCH_ELEMENTS))) {
 			glGenBuffers(1, &data.ninepatch_elements);
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::initialize: glGenBuffers ninepatch index");
 		}
 
 		if (data.ninepatch_elements != 0) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.ninepatch_elements);
-			if (!utils->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, data.ninepatch_elements, sizeof(NINEPATCH_ELEMENTS), NINEPATCH_ELEMENTS, GL_STATIC_DRAW, "Canvas Ninepatch Elements", VRAM_DOMAIN_CANVAS_PERSISTENT)) {
+			if (!utils->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, data.ninepatch_elements, sizeof(CanvasBatcher2D::NINEPATCH_ELEMENTS), CanvasBatcher2D::NINEPATCH_ELEMENTS, GL_STATIC_DRAW, "Canvas Ninepatch Elements", VRAM_DOMAIN_CANVAS_PERSISTENT)) {
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 				glDeleteBuffers(1, &data.ninepatch_elements);
 				data.ninepatch_elements = 0;
@@ -1039,7 +930,7 @@ void RasterizerCanvasGLES1::_set_canvas_uniforms() {
 			if (max_units >= 2) {
 				Transform2D final_light_matrix = light_matrix * canvas_modelview;
 				GLfloat tex_matrix[16] = {};
-				_update_transform_2d_to_mat4(final_light_matrix, tex_matrix);
+				CanvasBatcher2D::_update_transform_2d_to_mat4(final_light_matrix, tex_matrix);
 
 				glActiveTexture(GL_TEXTURE0 + 1);
 				glMatrixMode(GL_TEXTURE);
@@ -1175,7 +1066,7 @@ void RasterizerCanvasGLES1::_setup_canvas_group_combiners() {
 
 	Transform2D tex_xform = to_screen_uv * canvas_modelview;
 	GLfloat tex_mat[16] = {};
-	_update_transform_2d_to_mat4(tex_xform, tex_mat);
+	CanvasBatcher2D::_update_transform_2d_to_mat4(tex_xform, tex_mat);
 
 	glMatrixMode(GL_TEXTURE);
 	GLES1::Router::load_matrix(tex_mat);
@@ -1589,217 +1480,32 @@ void RasterizerCanvasGLES1::canvas_render_items(RID p_to_render_target, Item *p_
 	// Record the current render info for tracking
 	current_render_info = r_render_info;
 
-	// ==========================================
-	// The base rendering pass
-	// ==========================================
-	// Bind the FBO, clears it, and set Projection matrix.
-	canvas_begin(p_to_render_target, false);
+	// Begin the rendering
+	batch_canvas_render_items_all(p_to_render_target, p_item_list, p_modulate, p_light_list, p_directional_light_list, p_canvas_transform);
 
-	// We render the entire scene first without any lighting.
-	// Passing nullptr for the light prevents the base geometry
-	// from being erroneously clipped by light scissoring logic.
-	canvas_render_items_begin(p_modulate, nullptr, p_canvas_transform);
-
-	Item *current_item = p_item_list;
-
-	// Do Z ordering sequentially based on
-	// canvas/clip boundaries.
-	int current_z = 0;
-
-	while (current_item) {
-		if (current_item->canvas_group_owner != nullptr) {
-			Item *group_owner = current_item->canvas_group_owner;
-			Item *span_end = current_item;
-			int span_count = 1;
-			while (span_end->next && span_end != group_owner) {
-				span_end = span_end->next;
-				span_count++;
-			}
-
-			// Flush any pending batched items before switching FBOs for the CanvasGroup span.
-			canvas_render_items_end();
-			canvas_render_items_begin(p_modulate, nullptr, p_canvas_transform);
-
-			Item *next_item = span_end->next;
-			span_end->next = nullptr;
-
-			canvas_render_items_implementation(current_item, current_z, p_modulate, nullptr, p_canvas_transform);
-
-			span_end->next = next_item;
-			current_item = next_item;
-			current_z += span_count;
-
-			// Restore clean batching state after immediate CanvasGroup execution.
-			canvas_render_items_begin(p_modulate, nullptr, p_canvas_transform);
-		} else if (current_item->canvas_group != nullptr && current_item->canvas_group->mode != RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
-			// Empty CanvasGroup with no children: CLIP_ONLY / TRANSPARENT draws nothing.
-			current_item = current_item->next;
-			current_z++;
-		} else {
-			Item *next_item = current_item->next;
-			current_item->next = nullptr;
-
-			canvas_render_items_internal(current_item, current_z, p_modulate, nullptr, p_canvas_transform);
-
-			// Restore the chain for any subsequent passes
-			current_item->next = next_item;
-			current_item = next_item;
-			current_z++;
-		}
-	}
-
-	canvas_render_items_end();
-
-	// ==========================================
-	// The directional light pass
-	// ==========================================
-	Light *current_directional_light = p_directional_light_list;
-	while (current_directional_light) {
-		if (current_directional_light->mode != RS::CANVAS_LIGHT_MODE_DIRECTIONAL || !current_directional_light->enabled) {
-			current_directional_light = current_directional_light->directional_next_ptr;
-			continue;
-		}
-
-		// Save the chain
-		Light *next_light_ptr = current_directional_light->directional_next_ptr;
-		current_directional_light->directional_next_ptr = nullptr;
-
-		// Get the light colour and modulate
-		float multiplier = limit_settings.light_multiplier;
-		float energy = current_directional_light->energy;
-		float rgb_scale = 1.0f;
-		if (energy > 2.0f) {
-			rgb_scale = 4.0f;
-		} else if (energy > 1.0f) {
-			rgb_scale = 2.0f;
-		}
-
-		Color light_modulate = p_modulate;
-		light_modulate.r *= ((current_directional_light->color.r * energy) / rgb_scale) * multiplier;
-		light_modulate.g *= ((current_directional_light->color.g * energy) / rgb_scale) * multiplier;
-		light_modulate.b *= ((current_directional_light->color.b * energy) / rgb_scale) * multiplier;
-
-		canvas_render_items_begin(light_modulate, current_directional_light, p_canvas_transform);
-
-		// Build a filtered linked list of items matching the directional light mask
-		// while preserving original next pointers to restore afterwards.
-		LocalVector<Item *> matched_items;
-		LocalVector<Item *> original_nexts;
-		current_item = p_item_list;
-		while (current_item) {
-			if (current_item->light_mask & current_directional_light->item_mask) {
-				matched_items.push_back(current_item);
-				original_nexts.push_back(current_item->next);
-			}
-			current_item = current_item->next;
-		}
-
-		if (!matched_items.is_empty()) {
-			for (uint32_t i = 0; i < matched_items.size() - 1; i++) {
-				matched_items[i]->next = matched_items[i + 1];
-			}
-			matched_items[matched_items.size() - 1]->next = nullptr;
-
-			canvas_render_items_internal(matched_items[0], 0, light_modulate, current_directional_light, p_canvas_transform);
-
-			// Restore the original chain
-			for (uint32_t i = 0; i < matched_items.size(); i++) {
-				matched_items[i]->next = original_nexts[i];
-			}
-		}
-
-		canvas_render_items_end();
-
-		// Restore the chain
-		current_directional_light->directional_next_ptr = next_light_ptr;
-		current_directional_light = next_light_ptr;
-	}
-
-	// ==========================================
-	// The point light pass
-	// ==========================================
-	Light *current_light = p_light_list;
-	while (current_light) {
-		if (current_light->mode != RS::CANVAS_LIGHT_MODE_POINT || !current_light->enabled) {
-			current_light = current_light->next_ptr;
-			continue;
-		}
-
-		// Save the chain
-		Light *next_light_ptr = current_light->next_ptr;
-		current_light->next_ptr = nullptr;
-
-		// Get the light colour and modulate
-		float multiplier = limit_settings.light_multiplier;
-		float energy = current_light->energy;
-		float rgb_scale = 1.0f;
-		if (energy > 2.0f) {
-			rgb_scale = 4.0f;
-		} else if (energy > 1.0f) {
-			rgb_scale = 2.0f;
-		}
-
-		Color light_modulate = p_modulate;
-		light_modulate.r *= ((current_light->color.r * energy) / rgb_scale) * multiplier;
-		light_modulate.g *= ((current_light->color.g * energy) / rgb_scale) * multiplier;
-		light_modulate.b *= ((current_light->color.b * energy) / rgb_scale) * multiplier;
-
-		canvas_render_items_begin(light_modulate, current_light, p_canvas_transform);
-
-		LocalVector<Item *> matched_items;
-		LocalVector<Item *> original_nexts;
-		current_item = p_item_list;
-		while (current_item) {
-			if (current_item->light_mask & current_light->item_mask) {
-				Rect2 light_rect = current_light->rect_cache;
-				Rect2 item_rect = current_item->global_rect_cache;
-
-				if (light_rect.intersects(item_rect)) {
-					matched_items.push_back(current_item);
-					original_nexts.push_back(current_item->next);
-				}
-			}
-			current_item = current_item->next;
-		}
-
-		if (!matched_items.is_empty()) {
-			for (uint32_t i = 0; i < matched_items.size() - 1; i++) {
-				matched_items[i]->next = matched_items[i + 1];
-			}
-			matched_items[matched_items.size() - 1]->next = nullptr;
-
-			canvas_render_items_internal(matched_items[0], 0, light_modulate, current_light, p_canvas_transform);
-
-			// Restore the original chain
-			for (uint32_t i = 0; i < matched_items.size(); i++) {
-				matched_items[i]->next = original_nexts[i];
-			}
-		}
-
-		canvas_render_items_end();
-
-		// Restore the chain
-		current_light->next_ptr = next_light_ptr;
-		current_light = next_light_ptr;
-	}
-
-	// Clear
-	canvas_end();
+	// Set it to null for the next run
 	current_render_info = nullptr;
+}
+
+Color RasterizerCanvasGLES1::canvas_compute_light_modulate(const Color &p_modulate, const Light *p_light) const {
+	if (!p_light) {
+		return p_modulate;
+	}
+	const float energy = MAX(0.0f, p_light->energy);
+	const float rgb_scale = (p_light->blend_mode == RS::CANVAS_LIGHT_BLEND_MODE_MIX) ? MIN(energy, 1.0f) : energy;
+	return Color(
+		p_light->color.r * rgb_scale,
+		p_light->color.g * rgb_scale,
+		p_light->color.b * rgb_scale,
+		(p_light->blend_mode == RS::CANVAS_LIGHT_BLEND_MODE_MIX) ? CLAMP(p_light->color.a * energy, 0.0f, 1.0f) : 1.0f
+	);
 }
 
 void RasterizerCanvasGLES1::canvas_render_items_begin(const Color &p_modulate, Light *p_light, const Transform2D &p_base_transform) {
 	batch_canvas_render_items_begin(p_modulate, p_light, p_base_transform);
 }
 
-void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list, int p_z, const Color &p_modulate, Light *p_light, const Transform2D &p_base_transform) {
-	RenderItemState ris;
-	ris.item_group_z = p_z;
-	ris.item_group_modulate = p_modulate;
-	ris.item_group_light = p_light;
-	ris.item_group_base_transform = p_base_transform;
-	ris.current_clip = nullptr; // Explicitly ensure clip is null at the start
-
+void RasterizerCanvasGLES1::canvas_begin_render_pass_state(Light *p_light) {
 	// Ensure skeleton usage is off by default for the pass
 	state.using_skeleton = false;
 
@@ -1808,701 +1514,219 @@ void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list
 	state.current_tex_is_rt = false;
 
 	// Force baseline 2D state for the pass
-	// Call reset_canvas() instead of hardcoding the blend func,
-	// because reset_canvas respects transparent RenderTargets (sub-windows).
 	reset_canvas();
 
 	state.using_light = p_light;
 	state.using_shadow = false;
 
 	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();
-	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
-	GLES1::MaterialStorage *material_storage = GLES1::MaterialStorage::get_singleton();
-	GLES1::Config *config = GLES1::Config::get_singleton();
-
-	GLint max_units = config->max_texture_units;
 
 	if (p_light) {
-		bool support_subtract = config->support_blend_subtract;
-		bool support_separate = config->support_blend_func_separate;
-
-		if (support_subtract) {
-			glBlendEquationOES(GL_FUNC_ADD_OES); // Default
-		}
+		const bool support_subtract = GLES1_CONFIG->support_blend_subtract;
+		const bool support_separate = GLES1_CONFIG->support_blend_func_separate;
 
 		switch (p_light->blend_mode) {
-			case RS::CANVAS_LIGHT_BLEND_MODE_ADD:
+			case RS::CANVAS_LIGHT_BLEND_MODE_ADD: {
+				if (support_subtract) {
+					glBlendEquationOES(GL_FUNC_ADD_OES);
+				}
 				if (support_separate) {
 					glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
 				} else {
 					glBlendFunc(GL_SRC_ALPHA, GL_ONE);
 				}
-				break;
-			case RS::CANVAS_LIGHT_BLEND_MODE_SUB:
+			} break;
+			case RS::CANVAS_LIGHT_BLEND_MODE_SUB: {
 				if (support_subtract) {
 					glBlendEquationOES(GL_FUNC_REVERSE_SUBTRACT_OES);
-				}
-				if (support_separate) {
-					glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+					if (support_separate) {
+						glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+					} else {
+						glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+					}
 				} else {
-					glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+					glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR);
 				}
-				break;
-			case RS::CANVAS_LIGHT_BLEND_MODE_MIX:
+			} break;
+			case RS::CANVAS_LIGHT_BLEND_MODE_MIX: {
+				if (support_subtract) {
+					glBlendEquationOES(GL_FUNC_ADD_OES);
+				}
 				if (support_separate) {
 					glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 				} else {
 					glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 				}
-				break;
+			} break;
 		}
-		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: light blend setup");
+		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_begin_render_pass_state: light blend setup");
 
-		// Bind light texture
-		if (max_units >= 2) {
-			glActiveTexture(GL_TEXTURE0 + 1);
-
-			RID light_tex_rid = p_light->texture;
-			GLES1::CanvasTexture *light_ct = texture_storage->get_canvas_texture(light_tex_rid);
-			if (light_ct) {
-				light_tex_rid = light_ct->diffuse;
-			}
-
-			GLES1::Texture *light_tex = texture_storage->get_texture(light_tex_rid);
-
-			if (light_tex) {
-				glEnable(GL_TEXTURE_2D);
-				glBindTexture(GL_TEXTURE_2D, light_tex->tex_id);
-			} else {
-				RID white_tex_rid = texture_storage->texture_gl_get_default(GLES1::DEFAULT_GL_TEXTURE_WHITE);
-				GLES1::Texture *white_tex = texture_storage->get_texture(white_tex_rid);
-				if (white_tex) {
-					glEnable(GL_TEXTURE_2D);
-					glBindTexture(GL_TEXTURE_2D, white_tex->tex_id);
-				} else {
-					glDisable(GL_TEXTURE_2D);
-				}
-			}
-
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-			if (config->support_texture_env_combine) {
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-
-				// Multiply the underlying color by the light texture's RGB
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
-
-				// Modulate the alpha to enforce the light's shape/gradient for the hardware blender
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
-			} else {
-				GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			}
-
-			// Artificially boost the energy directly on the RGB channel
-			float rgb_scale = 1.0f;
-			if (p_light->energy > 2.0f) {
-				rgb_scale = 4.0f;
-			} else if (p_light->energy > 1.0f) {
-				rgb_scale = 2.0f;
-			}
-
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
-
-			if (max_units >= 4) {
-				glActiveTexture(GL_TEXTURE0 + 3);
-				if (light_tex) {
-					glEnable(GL_TEXTURE_2D);
-					glBindTexture(GL_TEXTURE_2D, light_tex->tex_id);
-				} else {
-					RID white_tex_rid = texture_storage->texture_gl_get_default(GLES1::DEFAULT_GL_TEXTURE_WHITE);
-					GLES1::Texture *white_tex = texture_storage->get_texture(white_tex_rid);
-					if (white_tex) {
-						glEnable(GL_TEXTURE_2D);
-						glBindTexture(GL_TEXTURE_2D, white_tex->tex_id);
-					} else {
-						glDisable(GL_TEXTURE_2D);
-					}
-				}
-
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-				if (config->support_texture_env_combine) {
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
-
-					if (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-						// Directional Lights lack a spot texture, so we replace it with
-						// the primary color to apply the light's energy and color.
-						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PRIMARY_COLOR);
-					} else {
-						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
-					}
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
-
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_MODULATE);
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
-
-					if (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_PRIMARY_COLOR);
-					} else {
-						GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_ALPHA, GL_TEXTURE);
-					}
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_ALPHA, GL_SRC_ALPHA);
-				} else {
-					GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-				}
-
-				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
-			}
-
-			if (max_units > 1) {
-				glActiveTexture(GL_TEXTURE0);
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: light texture bind");
-		}
-
-		state.using_shadow = p_light->use_shadow;
-		if (max_units >= 3) {
-			glActiveTexture(GL_TEXTURE0 + 2);
-			glDisable(GL_TEXTURE_2D);
-		}
-		if (max_units > 1) {
-			glActiveTexture(GL_TEXTURE0);
-		}
-
-		if (state.using_shadow) {
+		// Shadow volume depth-buffer masking
+		if (p_light->use_shadow) {
 			CanvasLight *cl = canvas_light_owner.get_or_null(p_light->light_internal);
-			if (cl && (cl->shadow.shadow_volumes.size() > 0 || cl->shadow.directional_shadow_volumes.size() > 0)) {
-				glDisableClientState(GL_COLOR_ARRAY);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				glDisableClientState(GL_NORMAL_ARRAY);
-				glDisable(GL_TEXTURE_2D);
+			if (cl && cl->shadow.enabled) {
+				const bool is_dir = (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL);
+				const Vector<float> &vols = is_dir ? cl->shadow.directional_shadow_volumes : cl->shadow.shadow_volumes;
+				if (!vols.is_empty()) {
+					state.using_shadow = true;
 
-				// Prevent the active light texture combiners
-				// from bleeding into the shadow extrusion pass
-				if (max_units >= 2) {
-					glActiveTexture(GL_TEXTURE0 + 1);
-					glDisable(GL_TEXTURE_2D);
-				}
-				if (max_units >= 3) {
-					glActiveTexture(GL_TEXTURE0 + 2);
-					glDisable(GL_TEXTURE_2D);
-				}
-				if (max_units >= 4) {
-					glActiveTexture(GL_TEXTURE0 + 3);
-					glDisable(GL_TEXTURE_2D);
-				}
-				if (max_units > 1) {
-					glActiveTexture(GL_TEXTURE0);
-				}
+					glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+					glEnable(GL_DEPTH_TEST);
+					glDepthMask(GL_TRUE);
+					glDepthFunc(GL_ALWAYS);
+					GLES1::Router::clear_depth(1.0f);
+					glClear(GL_DEPTH_BUFFER_BIT);
 
-				glEnable(GL_DEPTH_TEST);
-				glDepthMask(GL_TRUE);
-				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-				GLES1::Router::clear_depth(1.0f);
-				glClear(GL_DEPTH_BUFFER_BIT);
+					glMatrixMode(GL_PROJECTION);
+					GLfloat proj_mat[16] = {};
+					CanvasBatcher2D::_update_transform_to_mat4(state.uniforms.projection_matrix, proj_mat);
+					GLES1::Router::load_matrix(proj_mat);
 
-				// Only write into the depth buffer, squash Z closer to near plane
-				glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
-				glDepthFunc(GL_ALWAYS);
-				GLES1::Router::depth_range(0.0f, 0.1f);
-
-				// Safeguard for devices that ignore glColorMask during depth passes
-				glBlendFunc(GL_ZERO, GL_ONE);
-
-				glMatrixMode(GL_MODELVIEW);
-				glPushMatrix();
-				glEnableClientState(GL_VERTEX_ARRAY);
-				if (config->support_vbo) {
-					glBindBuffer(GL_ARRAY_BUFFER, 0); // Ensure client pointers
-					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-				}
-
-				if (config->is_android_emulator) {
-					// Emulator bug: glColorMask is ignored on FBOs.
-					// Force the geometry to be fully transparent.
-					GLES1::Router::color4(0.0f, 0.0f, 0.0f, 0.0f);
-				}
-
-				// Clear IBOs
-				if (config->support_vbo) {
-					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-				}
-				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: shadow state setup");
-
-				if (p_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-					GLfloat mat[16] = {};
-					_update_transform_2d_to_mat4(Transform2D(), mat);
-					GLES1::Router::load_matrix(mat);
-
-					if (cl->shadow.directional_shadow_volumes.size() > 0) {
-						const uint32_t float_count = cl->shadow.directional_shadow_volumes.size();
-						if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
-							LocalVector<GLES1::GLfixed_t> vol_x;
-							vol_x.resize(float_count);
-							_convert_floats_to_fixed(cl->shadow.directional_shadow_volumes.ptr(), vol_x.ptr(), float_count);
-							glVertexPointer(2, GL_FIXED, 0, vol_x.ptr());
-							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
-						} else {
-							glVertexPointer(2, GL_FLOAT, 0, cl->shadow.directional_shadow_volumes.ptr());
-							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
-						}
-						record_render_info(GL_TRIANGLES, float_count);
-						GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: draw directional shadow");
-					}
-				} else {
-					Transform2D vol_xform = cl->shadow.light_to_world;
-					GLfloat mat[16] = {};
-					_update_transform_2d_to_mat4(vol_xform, mat);
-					GLES1::Router::load_matrix(mat);
-
-					if (cl->shadow.shadow_volumes.size() > 0) {
-						const uint32_t float_count = cl->shadow.shadow_volumes.size();
-						if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
-							LocalVector<GLES1::GLfixed_t> vol_x;
-							vol_x.resize(float_count);
-							_convert_floats_to_fixed(cl->shadow.shadow_volumes.ptr(), vol_x.ptr(), float_count);
-							glVertexPointer(2, GL_FIXED, 0, vol_x.ptr());
-							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
-						} else {
-							glVertexPointer(2, GL_FLOAT, 0, cl->shadow.shadow_volumes.ptr());
-							glDrawArrays(GL_TRIANGLES, 0, float_count / 2);
-						}
-						record_render_info(GL_TRIANGLES, float_count);
-						GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: draw point shadow");
-					}
-				}
-
-				glPopMatrix();
-				glDisableClientState(GL_VERTEX_ARRAY);
-
-				// Setup for the light item geometry pass
-				glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-
-				// Restore the correct blending state wiped out by the shadow guard
-				if (support_separate) {
-					if (p_light->blend_mode == RS::CANVAS_LIGHT_BLEND_MODE_MIX) {
-						glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+					glMatrixMode(GL_MODELVIEW);
+					if (is_dir) {
+						glLoadIdentity();
 					} else {
-						glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+						GLfloat mv_mat[16] = {};
+						CanvasBatcher2D::_update_transform_2d_to_mat4(cl->shadow.light_to_world, mv_mat);
+						GLES1::Router::load_matrix(mv_mat);
 					}
-				} else {
-					if (p_light->blend_mode == RS::CANVAS_LIGHT_BLEND_MODE_MIX) {
-						glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+
+					if (GLES1_CONFIG->support_vbo) {
+						glBindBuffer(GL_ARRAY_BUFFER, 0);
+					}
+					glEnableClientState(GL_VERTEX_ARRAY);
+					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+					glDisableClientState(GL_COLOR_ARRAY);
+					glDisable(GL_TEXTURE_2D);
+
+					const uint32_t vert_count = vols.size() / 2;
+					if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+						LocalVector<GLES1::GLfixed_t> vols_x;
+						vols_x.resize(vols.size());
+						_convert_floats_to_fixed(vols.ptr(), vols_x.ptr(), vols.size());
+						glVertexPointer(2, GL_FIXED, 0, vols_x.ptr());
+						glDrawArrays(GL_TRIANGLES, 0, vert_count);
 					} else {
-						glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+						glVertexPointer(2, GL_FLOAT, 0, vols.ptr());
+						glDrawArrays(GL_TRIANGLES, 0, vert_count);
 					}
+					glDisableClientState(GL_VERTEX_ARRAY);
+
+					// Restore color writes and lock depth test so lit fragments inside shadow volumes fail
+					glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+					// Base geometry does not write depth
+					glDepthMask(GL_FALSE);
+
+					// Geometry depth must be less than buffer depth
+					glDepthFunc(GL_LESS);
+					GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_begin_render_pass_state: shadow volume pass");
 				}
-				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: restore light blend");
-
-				// Base geometry does not write depth
-				glDepthMask(GL_FALSE);
-
-				// Geometry depth (0.75) must be less than buffer depth (0.05/1.0)
-				glDepthFunc(GL_LESS);
-
-				// Squash geometry Z farther back
-				GLES1::Router::depth_range(0.5f, 1.0f);
-			} else {
-				glDisable(GL_DEPTH_TEST);
 			}
-		} else {
-			glDisable(GL_DEPTH_TEST);
 		}
-	} else {
-		// Disable upper texture units during the base geometry pass
-		if (max_units >= 2) {
-			glActiveTexture(GL_TEXTURE0 + 1);
-			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
-			glDisable(GL_TEXTURE_2D);
-		}
-		if (max_units >= 3) {
-			glActiveTexture(GL_TEXTURE0 + 2);
-			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
-			glDisable(GL_TEXTURE_2D);
-		}
-		if (max_units >= 4) {
-			glActiveTexture(GL_TEXTURE0 + 3);
-			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
-			glDisable(GL_TEXTURE_2D);
-		}
-		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: sterilize upper texture units");
 	}
 
 	// Bind default white texture to texture unit 0
-	if (max_units > 1) {
+	if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(GL_TEXTURE0);
 	}
-	glEnable(GL_TEXTURE_2D);
 	RID white_tex_rid = texture_storage->texture_gl_get_default(GLES1::DEFAULT_GL_TEXTURE_WHITE);
-	texture_storage->texture_bind_and_validate(
-		white_tex_rid,
-		GL_TEXTURE0,
-		RS::CANVAS_ITEM_TEXTURE_FILTER_NEAREST,
-		RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED
-	);
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_render_items_implementation: bind GL_TEXTURE0/GL_TEXTURE_2D");
-
-	bool reclip = false;
-	bool time_used = false;
-
-	// p_item_list is nullptr when routing from batch_canvas_render_items_end().
-	// If it's _not_ nullptr, the batcher forced the immediate path (e.g., CanvasGroup) or batching is off.
-	if (p_item_list == nullptr) {
-		// Render using the batched result
-		int num_joined_items = bdata.items_joined.size();
-		for (int j = 0; j < num_joined_items; j++) {
-			const BItemJoined &joined_item = bdata.items_joined[j];
-			Item *first_item = bdata.item_refs[joined_item.first_item_ref].item;
-
-			if (!first_item) {
-				continue;
-			}
-
-			bool light_scissor_enabled = false;
-			if (p_light && bdata.settings_scissor_lights) {
-				// Use the cached transform and rect directly
-				light_scissor_enabled = _light_scissor_begin(
-					joined_item.bounding_rect,
-					p_light->xform_cache,
-					p_light->rect_cache,
-					0
-				);
-			}
-
-			// Make sure we set current clip for scissor testing.
-			if (!light_scissor_enabled && (ris.current_clip != first_item->final_clip_owner || reclip)) {
-				ris.current_clip = first_item->final_clip_owner;
-				if (ris.current_clip) {
-					int x = ris.current_clip->final_clip_rect.position.x;
-					int y = ris.current_clip->final_clip_rect.position.y;
-					int w = MAX(0, (int)ris.current_clip->final_clip_rect.size.x);
-					int h = MAX(0, (int)ris.current_clip->final_clip_rect.size.y);
-					enable_scissor(x, y, w, h);
-					GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_items: glScissor setup");
-				} else {
-					disable_scissor();
-					GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_items: glScissor disable");
-				}
-				reclip = false;
-			}
-
-			// Extract the CanvasMaterialData
-			GLES1::CanvasMaterialData *mat_data = nullptr;
-			if (first_item->material.is_valid()) {
-				GLES1::Material *material = material_storage->get_material(first_item->material);
-				if (material && material->data) {
-					mat_data = static_cast<GLES1::CanvasMaterialData *>(material->data);
-					GLES1::CanvasShaderData *shader_data = mat_data->shader_data;
-
-					if (shader_data) {
-						if (shader_data->uses_time) {
-							time_used = true;
-						}
-						if (shader_data->uses_screen_texture) {
-							texture_storage->render_target_copy_to_back_buffer(state.render_target, Rect2i(), shader_data->uses_screen_texture_mipmaps);
-						}
-					}
-				}
-			}
-
-			// Pass the joined_item and the extracted material into the render step
-			render_joined_item_commands(joined_item, ris.current_clip, reclip, mat_data, state.using_light != nullptr);
-
-			// Clean up light scissor if we hijacked it for this batch
-			if (light_scissor_enabled) {
-				reclip = true;
-				disable_scissor();
-			}
-		}
-	} else {
-		// Legacy / Immediate render fallback
-		Item *ci = p_item_list;
-		Item *canvas_group_owner = nullptr;
-		bool backbuffer_cleared = false;
-		LocalVector<Item *> group_restore_owners;
-		LocalVector<Item *> group_restore_targets;
-
-		while (ci) {
-			bool skip_item = false;
-
-			if (ci->skeleton.is_valid()) {
-				const Item::Command *c = ci->first_command;
-
-				while (c) {
-					if (c->type == Item::Command::TYPE_MESH) {
-						const Item::CommandMesh *cm = static_cast<const Item::CommandMesh *>(c);
-						Transform2D canvas_transform_inverse = p_base_transform.affine_inverse();
-
-						if (cm->mesh_instance.is_valid()) {
-							mesh_storage->mesh_instance_check_for_update(cm->mesh_instance);
-							mesh_storage->mesh_instance_set_canvas_item_transform(
-								cm->mesh_instance,
-								canvas_transform_inverse * ci->final_transform
-							);
-						}
-					}
-					c = c->next;
-				}
-			}
-
-			if (ci->canvas_group_owner != nullptr) {
-				if (canvas_group_owner == nullptr) {
-					// Disable active scissor before copying or clearing the backbuffer
-					// so the operation is not clipped to a previous item's rect.
-					if (ris.current_clip) {
-						disable_scissor();
-						ris.current_clip = nullptr;
-						reclip = true;
-					}
-					RendererCanvasRender::Item::CanvasGroup *canvas_group = ci->canvas_group_owner->canvas_group;
-
-					if (canvas_group && canvas_group->mode != RS::CANVAS_GROUP_MODE_TRANSPARENT) {
-						// Copy the clean scene background from the main framebuffer into the backbuffer first,
-						// before drawing the owner item.
-						Rect2i group_rect = ci->canvas_group_owner->global_rect_cache;
-						texture_storage->render_target_copy_to_back_buffer(state.render_target, group_rect, false);
-
-						// Switch to the backbuffer now so that in CLIP_AND_DRAW mode the owner item draws
-						// directly into the backbuffer over the copied background, followed by its children.
-						canvas_begin(state.render_target, true);
-						reclip = true;
-						ris.current_clip = nullptr;
-
-						if (canvas_group->mode == RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
-							ci->canvas_group_owner->use_canvas_group = false;
-
-							GLES1::CanvasMaterialData *owner_mat_data = nullptr;
-							if (ci->canvas_group_owner->material.is_valid()) {
-								GLES1::Material *material = material_storage->get_material(ci->canvas_group_owner->material);
-								if (material && material->data) {
-									owner_mat_data = static_cast<GLES1::CanvasMaterialData *>(material->data);
-								}
-							}
-
-							bool owner_light_scissor = false;
-							if (p_light && bdata.settings_scissor_lights) {
-								owner_light_scissor = _light_scissor_begin(
-									ci->canvas_group_owner->global_rect_cache,
-									p_light->xform_cache,
-									p_light->rect_cache,
-									0
-								);
-							}
-
-							if (!owner_light_scissor && (ris.current_clip != ci->canvas_group_owner->final_clip_owner || reclip)) {
-								ris.current_clip = ci->canvas_group_owner->final_clip_owner;
-								if (ris.current_clip) {
-									int x = ris.current_clip->final_clip_rect.position.x;
-									int y = ris.current_clip->final_clip_rect.position.y;
-									int w = MAX(0, (int)ris.current_clip->final_clip_rect.size.x);
-									int h = MAX(0, (int)ris.current_clip->final_clip_rect.size.y);
-									enable_scissor(x, y, w, h);
-									GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_items: glScissor setup");
-								} else {
-									disable_scissor();
-									GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_items: glScissor disable");
-								}
-								reclip = false;
-							}
-
-							_legacy_canvas_item_render_commands(ci->canvas_group_owner, ris.current_clip, reclip, owner_mat_data);
-
-							if (owner_light_scissor) {
-								reclip = true;
-								disable_scissor();
-							}
-						}
-					} else if (!backbuffer_cleared) {
-						texture_storage->render_target_clear_back_buffer(state.render_target, Rect2i(), Color(0, 0, 0, 0));
-						backbuffer_cleared = true;
-
-						// Switch rendering to the cleared backbuffer for transparent mode.
-						canvas_begin(state.render_target, true);
-						reclip = true;
-						ris.current_clip = nullptr;
-					} else {
-						// Ensure backbuffer is bound if already cleared earlier in the group.
-						canvas_begin(state.render_target, true);
-						reclip = true;
-						ris.current_clip = nullptr;
-					}
-
-					canvas_group_owner = ci->canvas_group_owner; //continue until owner found
-				}
-
-				group_restore_owners.push_back(ci);
-				group_restore_targets.push_back(ci->canvas_group_owner);
-				ci->canvas_group_owner = nullptr; // temporarily cleared for current pass
-			}
-
-			if (canvas_group_owner == nullptr && ci->canvas_group != nullptr && ci->canvas_group->mode != RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
-				skip_item = true;
-			}
-
-			if (ci == canvas_group_owner) {
-				if (ris.current_clip) {
-					disable_scissor();
-					ris.current_clip = nullptr;
-				}
-
-				if (ci->canvas_group->blur_mipmaps) {
-					texture_storage->render_target_gen_back_buffer_mipmaps(state.render_target, ci->global_rect_cache);
-				}
-
-				canvas_group_owner = nullptr;
-				backbuffer_cleared = false;
-
-				// Switch back to the main render target FBO and bind the populated backbuffer
-				// texture so the owner item can composite/mask it.
-				canvas_begin(state.render_target, false);
-				reclip = true;
-
-				ci->use_canvas_group = true;
-			} else {
-				ci->use_canvas_group = false;
-			}
-
-			if (
-				ci->skeleton.is_valid() &&
-				mesh_storage->owns_skeleton(ci->skeleton)
-			) {
-				GLES1::Skeleton *skeleton = mesh_storage->get_skeleton(ci->skeleton);
-				if (skeleton && skeleton->use_2d) {
-					mesh_storage->update_mesh_instances();
-				}
-
-				state.using_skeleton = false;
-				if (state.specialization & CanvasShaderGLES1::USE_SKELETON) {
-					state.specialization &= ~CanvasShaderGLES1::USE_SKELETON;
-				}
-			} else {
-				state.using_skeleton = false;
-				if (state.specialization & CanvasShaderGLES1::USE_SKELETON) {
-					state.specialization &= ~CanvasShaderGLES1::USE_SKELETON;
-				}
-			}
-
-			if (skip_item) {
-				ci = ci->next;
-				continue;
-			}
-
-			bool light_scissor_enabled = false;
-			if (p_light && bdata.settings_scissor_lights) {
-				light_scissor_enabled = _light_scissor_begin(
-					ci->global_rect_cache,
-					p_light->xform_cache,
-					p_light->rect_cache,
-					0
-				);
-			}
-
-			if (!light_scissor_enabled && (ris.current_clip != ci->final_clip_owner || reclip)) {
-				ris.current_clip = ci->final_clip_owner;
-				if (ris.current_clip) {
-					int x = ris.current_clip->final_clip_rect.position.x;
-					int y = ris.current_clip->final_clip_rect.position.y;
-					int w = MAX(0, (int)ris.current_clip->final_clip_rect.size.x);
-					int h = MAX(0, (int)ris.current_clip->final_clip_rect.size.y);
-					enable_scissor(x, y, w, h);
-					GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_items: glScissor setup");
-				} else {
-					disable_scissor();
-					GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_items: glScissor disable");
-				}
-				reclip = false;
-			}
-
-			// Resolve the material RID
-			RID material_rid = ci->material;
-			if (ci->use_canvas_group) {
-				if (material_rid.is_null() && ci->canvas_group != nullptr) {
-					if (ci->canvas_group->mode == RS::CANVAS_GROUP_MODE_TRANSPARENT) {
-						material_rid = default_canvas_group_material;
-					} else {
-						material_rid = default_clip_children_material;
-					}
-				}
-			}
-
-			// Extract the CanvasMaterialData for legacy rendering too.
-			GLES1::CanvasMaterialData *mat_data = nullptr;
-			if (material_rid.is_valid()) {
-				GLES1::Material *material = material_storage->get_material(material_rid);
-				if (material && material->data) {
-					mat_data = static_cast<GLES1::CanvasMaterialData *>(material->data);
-					GLES1::CanvasShaderData *shader_data = mat_data->shader_data;
-
-					if (shader_data) {
-						if (shader_data->uses_time) {
-							time_used = true;
-						}
-						if (shader_data->uses_screen_texture && canvas_group_owner == nullptr && !ci->use_canvas_group) {
-							if (ris.current_clip) {
-								disable_scissor();
-								ris.current_clip = nullptr;
-								reclip = true;
-							}
-							texture_storage->render_target_copy_to_back_buffer(state.render_target, Rect2i(), shader_data->uses_screen_texture_mipmaps);
-						}
-					}
-				}
-			}
-
-			_legacy_canvas_item_render_commands(ci, ris.current_clip, reclip, mat_data);
-
-			if (light_scissor_enabled) {
-				reclip = true;
-				disable_scissor();
-			}
-
-			ci = ci->next;
-		}
-
-		for (uint32_t i = 0; i < group_restore_owners.size(); i++) {
-			group_restore_owners[i]->canvas_group_owner = group_restore_targets[i];
-		}
+	GLES1::Texture *tex_white = texture_storage->get_texture(white_tex_rid);
+	if (tex_white) {
+		glBindTexture(GL_TEXTURE_2D, tex_white->tex_id);
 	}
+	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::canvas_begin_render_pass_state: bind GL_TEXTURE0/GL_TEXTURE_2D");
+}
 
-	// Clean up scissor test if it was left enabled by a clip
-	if (ris.current_clip && !reclip) {
-		disable_scissor();
-	}
-
+void RasterizerCanvasGLES1::canvas_end_render_pass_state(bool p_time_used) {
 	if (state.using_shadow) {
 		glDisable(GL_DEPTH_TEST);
-		GLES1::Router::depth_range(0.0f, 1.0f);
+		glDepthMask(GL_FALSE);
+		glDepthFunc(GL_LESS);
+		state.using_shadow = false;
 	}
 
-	if (time_used) {
+	if (p_time_used) {
 		RenderingServerDefault::redraw_request();
 	}
+}
+
+GLES1::CanvasMaterialData *RasterizerCanvasGLES1::canvas_resolve_item_material(Item *p_item, bool p_allow_screen_copy, bool &r_time_used, Item *&r_current_clip, bool &r_reclip) {
+	if (!p_item) {
+		return nullptr;
+	}
+
+	RID material_rid = p_item->material;
+	if (p_item->use_canvas_group && material_rid.is_null() && p_item->canvas_group != nullptr) {
+		if (p_item->canvas_group->mode == RS::CANVAS_GROUP_MODE_TRANSPARENT) {
+			material_rid = default_canvas_group_material;
+		} else {
+			material_rid = default_clip_children_material;
+		}
+	}
+
+	if (!material_rid.is_valid()) {
+		return nullptr;
+	}
+
+	GLES1::Material *material = GLES1::MaterialStorage::get_singleton()->get_material(material_rid);
+	if (!material || !material->data) {
+		return nullptr;
+	}
+
+	GLES1::CanvasMaterialData *mat_data = static_cast<GLES1::CanvasMaterialData *>(material->data);
+	GLES1::CanvasShaderData *shader_data = mat_data->shader_data;
+	if (shader_data) {
+		if (shader_data->uses_time) {
+			r_time_used = true;
+		}
+		if (p_allow_screen_copy && shader_data->uses_screen_texture) {
+			if (r_current_clip) {
+				disable_scissor();
+				r_current_clip = nullptr;
+				r_reclip = true;
+			}
+			GLES1::TextureStorage::get_singleton()->render_target_copy_to_back_buffer(state.render_target, Rect2i(), shader_data->uses_screen_texture_mipmaps);
+		}
+	}
+	return mat_data;
+}
+
+void RasterizerCanvasGLES1::canvas_prepare_legacy_item_skeleton(Item *p_item, const Transform2D &p_base_transform) {
+	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
+	if (p_item->skeleton.is_valid()) {
+		const Item::Command *c = p_item->first_command;
+		while (c) {
+			if (c->type == Item::Command::TYPE_MESH) {
+				const Item::CommandMesh *cm = static_cast<const Item::CommandMesh *>(c);
+				Transform2D canvas_transform_inverse = p_base_transform.affine_inverse();
+				if (cm->mesh_instance.is_valid()) {
+					mesh_storage->mesh_instance_check_for_update(cm->mesh_instance);
+					mesh_storage->mesh_instance_set_canvas_item_transform(
+						cm->mesh_instance,
+						canvas_transform_inverse * p_item->final_transform
+					);
+				}
+			}
+			c = c->next;
+		}
+
+		if (mesh_storage->owns_skeleton(p_item->skeleton)) {
+			GLES1::Skeleton *skeleton = mesh_storage->get_skeleton(p_item->skeleton);
+			if (skeleton && skeleton->use_2d) {
+				mesh_storage->update_mesh_instances();
+			}
+		}
+	}
+
+	state.using_skeleton = false;
+	if (state.specialization & CanvasShaderGLES1::USE_SKELETON) {
+		state.specialization &= ~CanvasShaderGLES1::USE_SKELETON;
+	}
+}
+
+void RasterizerCanvasGLES1::canvas_render_items_implementation(Item *p_item_list, int p_z, const Color &p_modulate, Light *p_light, const Transform2D &p_base_transform) {
+	batch_canvas_render_items_implementation(p_item_list, p_z, p_modulate, p_light, p_base_transform);
 }
 
 void RasterizerCanvasGLES1::canvas_render_items_internal(Item *p_item_list, int p_z, const Color &p_modulate, Light *p_light, const Transform2D &p_base_transform) {
@@ -2533,205 +1757,6 @@ void RasterizerCanvasGLES1::enable_scissor(int p_x, int p_y, int p_width, int p_
 
 void RasterizerCanvasGLES1::disable_scissor() const {
 	glDisable(GL_SCISSOR_TEST);
-}
-
-void RasterizerCanvasGLES1::_bind_quad_buffer() const {
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
-	const bool use_vbo = (data.canvas_quad_vertices != 0);
-	const void *quad_ptr = nullptr;
-
-	if (use_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, data.canvas_quad_vertices);
-	} else {
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-		}
-		quad_ptr = is_cl ? static_cast<const void *>(QV_X) : static_cast<const void *>(QV);
-	}
-
-	glEnableClientState(GL_VERTEX_ARRAY);
-	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glVertexPointer(2, coord_type, 0, quad_ptr);
-	glTexCoordPointer(2, coord_type, 0, quad_ptr);
-
-	const GLint max_units = GLES1_CONFIG->max_texture_units;
-	if (state.using_light) {
-		if (state.normal_used && max_units >= 4) {
-			glClientActiveTexture(GL_TEXTURE0 + 1);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, coord_type, 0, quad_ptr);
-
-			glClientActiveTexture(GL_TEXTURE0 + 2);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, coord_type, 0, quad_ptr);
-
-			glClientActiveTexture(GL_TEXTURE0 + 3);
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(2, coord_type, 0, quad_ptr);
-		} else {
-			if (max_units >= 3) {
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			if (max_units >= 4) {
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units >= 2) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, quad_ptr);
-			}
-			if (state.using_shadow && max_units >= 3) {
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, quad_ptr);
-			}
-		}
-		if (max_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	} else if (state.using_canvas_group && max_units >= 2) {
-		glClientActiveTexture(GL_TEXTURE0 + 1);
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(2, coord_type, 0, quad_ptr);
-		for (int i = 2; i < max_units; i++) {
-			glClientActiveTexture(GL_TEXTURE0 + i);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		glClientActiveTexture(GL_TEXTURE0);
-	} else {
-		for (int i = 1; i < max_units; i++) {
-			glClientActiveTexture(GL_TEXTURE0 + i);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-
-		if (max_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	}
-}
-
-_FORCE_INLINE_ bool RasterizerCanvasGLES1::_buffer_orphan_and_upload_2d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const {
-	ERR_FAIL_COND_V((p_offset_bytes + p_data_size_bytes) > p_buffer_size_bytes, false);
-
-	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-
-	if (!p_optional_orphan && GLES1_CONFIG->is_android_emulator) {
-		if (p_offset_bytes == 0 && p_buffer_size_bytes == p_data_size_bytes) {
-			// Workaround: Buggy emulators crash or race on standard orphaning.
-			// Passing the exact size and data directly to glBufferData forces a safe internal reallocation.
-			glBufferData(p_target, p_buffer_size_bytes, p_data, p_usage);
-
-			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-				utils->vram_gov_report_oom(p_buffer_size_bytes, p_buffer_size_bytes);
-				return false;
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_buffer_orphan_and_upload_2d: glBufferData emulator");
-			return true;
-		}
-
-		glBufferData(p_target, p_buffer_size_bytes, nullptr, p_usage);
-		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-			utils->vram_gov_report_oom(p_buffer_size_bytes, p_buffer_size_bytes);
-			return false;
-		}
-		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_buffer_orphan_and_upload_2d: glBufferData orphan");
-#ifdef RASTERIZER_EXTRA_CHECKS
-		// fill with garbage off the end of the array
-		if (p_buffer_size_bytes) {
-			unsigned int start = p_offset_bytes + p_data_size_bytes;
-			unsigned int end = start + 1024;
-			if (end < p_buffer_size_bytes) {
-				uint8_t *garbage = SAFE_ALLOCA_ARRAY(uint8_t, 1024);
-				for (int n = 0; n < 1024; n++) {
-					garbage[n] = Math::random(0, 255);
-				}
-				glBufferSubData(p_target, start, 1024, garbage);
-			}
-		}
-#endif
-	}
-
-	glBufferSubData(p_target, p_offset_bytes, p_data_size_bytes, p_data);
-	if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-		utils->vram_gov_report_oom(p_data_size_bytes, p_buffer_size_bytes);
-		return false;
-	}
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_buffer_orphan_and_upload_2d: glBufferSubData");
-	return true;
-}
-
-bool RasterizerCanvasGLES1::_batch_upload_buffers_2d() {
-	if (bdata.vertices.size() == 0) {
-		return true;
-	}
-	if (bdata.gl_vertex_buffer == 0 || bdata.gl_index_buffer == 0) {
-		return false;
-	}
-
-	glBindBuffer(GL_ARRAY_BUFFER, bdata.gl_vertex_buffer);
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::batch_upload: glBindBuffer");
-
-	// Determine payload size and data pointer.
-	uint32_t buffer_bytes = 0;
-	const void *data_ptr = nullptr;
-
-	if (bdata.fvf == BatcherEnums::FVF_UNBATCHED || bdata.fvf == BatcherEnums::FVF_REGULAR) {
-		buffer_bytes = bdata.vertices.size() * sizeof(BatchVertex);
-		data_ptr = bdata.vertices.get_data();
-	} else {
-		// We are using an upgraded FVF format, upload the translated unit_vertices
-		int sizeof_vert = 0;
-		switch (bdata.fvf) {
-			case BatcherEnums::FVF_COLOR:
-				sizeof_vert = sizeof(BatchVertexColored);
-				break;
-			case BatcherEnums::FVF_LIGHT_ANGLE:
-				sizeof_vert = sizeof(BatchVertexLightAngled);
-				break;
-			case BatcherEnums::FVF_MODULATED:
-				sizeof_vert = sizeof(BatchVertexModulated);
-				break;
-			case BatcherEnums::FVF_LARGE:
-				sizeof_vert = sizeof(BatchVertexLarge);
-				break;
-			default:
-				break;
-		}
-		buffer_bytes = bdata.vertices.size() * sizeof_vert;
-		if (unlikely(buffer_bytes > bdata.vertex_buffer_size_bytes)) {
-			ERR_PRINT_ONCE("GLES1: Batch vertex buffer payload exceeds VRAM allocation! Falling back to client memory.");
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			return false;
-		}
-		data_ptr = bdata.unit_vertices.get_data();
-	}
-
-	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl && bdata.vertices.size() > 0) {
-		int v_stride = 0;
-
-		if (bdata.fvf == BatcherEnums::FVF_UNBATCHED || bdata.fvf == BatcherEnums::FVF_REGULAR) {
-			v_stride = sizeof(BatchVertex);
-		} else {
-			v_stride = (buffer_bytes / bdata.vertices.size());
-		}
-		_convert_2d_batch_verts_to_fixed(const_cast<uint8_t *>(reinterpret_cast<const uint8_t *>(data_ptr)), bdata.vertices.size(), v_stride);
-	}
-
-	uint32_t alloc_size = bdata.vertex_buffer_size_bytes;
-	if (GLES1_CONFIG->is_android_emulator) {
-		alloc_size = buffer_bytes; // Emulator workaround: shrink allocation
-	}
-
-	// Propagate upload status so OOM cleanly engages Tier 2 client-memory fallback,
-	// while always unbinding to keep GL state clean.
-	const bool upload_ok = _buffer_orphan_and_upload_2d(alloc_size, 0, buffer_bytes, data_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
-	return upload_ok;
 }
 
 bool RasterizerCanvasGLES1::_batch_render_generic(const Batch &p_batch, GLES1::CanvasMaterialData *p_material) {
@@ -3181,27 +2206,9 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							_bind_quad_buffer();
 
 							// Calculate rects
-							Rect2 src_rect = (r->flags & CANVAS_RECT_REGION) ? Rect2(r->source.position * state.texpixel_size, r->source.size * state.texpixel_size) : Rect2(0, 0, 1, 1);
-							Rect2 dst_rect = Rect2(r->rect.position, r->rect.size);
-
-							if (dst_rect.size.width < 0) {
-								dst_rect.position.x += dst_rect.size.width;
-								dst_rect.size.width *= -1;
-							}
-							if (dst_rect.size.height < 0) {
-								dst_rect.position.y += dst_rect.size.height;
-								dst_rect.size.height *= -1;
-							}
-
-							if (r->flags & CANVAS_RECT_FLIP_H) {
-								// Shift origin right, then flip.
-								src_rect.position.x += src_rect.size.x;
-								src_rect.size.x *= -1;
-							}
-
-							if (r->flags & CANVAS_RECT_TRANSPOSE) {
-								dst_rect.size.x *= -1; // Encoded into DST_RECT.z for the shader to interpret
-							}
+							Rect2 src_rect;
+							Rect2 dst_rect;
+							CanvasBatcher2D::_resolve_rect_draw_coords(r->rect, r->source, r->flags, state.texpixel_size, true, false, src_rect, dst_rect);
 
 							// Push uniforms now
 							state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
@@ -3374,43 +2381,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							for (int ii = 0; ii < mr->rects.size(); ii++) {
 								Rect2 src_rect;
 								Rect2 dst_rect;
-
-								if (valid_tex) {
-									src_rect = (mr->flags & CANVAS_RECT_REGION) ? Rect2(mr->sources[ii].position * state.texpixel_size, mr->sources[ii].size * state.texpixel_size) : Rect2(0, 0, 1, 1);
-									dst_rect = Rect2(mr->rects[ii].position, mr->rects[ii].size);
-
-									if (dst_rect.size.width < 0) {
-										dst_rect.position.x += dst_rect.size.width;
-										dst_rect.size.width *= -1;
-									}
-									if (dst_rect.size.height < 0) {
-										dst_rect.position.y += dst_rect.size.height;
-										dst_rect.size.height *= -1;
-									}
-
-									if (mr->flags & CANVAS_RECT_FLIP_H) {
-										// Shift origin right, then flip.
-										src_rect.position.x += src_rect.size.x;
-										src_rect.size.x *= -1;
-									}
-
-									if (mr->flags & CANVAS_RECT_TRANSPOSE) {
-										dst_rect.size.x *= -1; // Encoded into DST_RECT.z for the shader to interpret
-									}
-								} else {
-									dst_rect = Rect2(mr->rects[ii].position, mr->rects[ii].size);
-
-									if (dst_rect.size.width < 0) {
-										dst_rect.position.x += dst_rect.size.width;
-										dst_rect.size.width *= -1;
-									}
-									if (dst_rect.size.height < 0) {
-										dst_rect.position.y += dst_rect.size.height;
-										dst_rect.size.height *= -1;
-									}
-
-									src_rect = Rect2(0, 0, 1, 1);
-								}
+								CanvasBatcher2D::_resolve_rect_draw_coords(mr->rects[ii], valid_tex ? mr->sources[ii] : Rect2(), mr->flags, state.texpixel_size, valid_tex, false, src_rect, dst_rect);
 
 								// Protect stack
 								glMatrixMode(GL_MODELVIEW);
@@ -3543,82 +2514,12 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 
 							state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
 
-							Rect2 source = np->source;
-							if (source.size.x == 0 && source.size.y == 0) {
-								source.size.x = state.texture_size.x;
-								source.size.y = state.texture_size.y;
-							}
-
-							float screen_scale = 1.0;
-							if ((bdata.settings_ninepatch_mode == 1) && !Math::is_zero_approx(source.size.x) && !Math::is_zero_approx(source.size.y)) {
-								screen_scale = MIN(np->rect.size.x / source.size.x, np->rect.size.y / source.size.y);
-								screen_scale = MIN(1.0, screen_scale);
-							}
-
-  							// Margin clamping
-							float draw_margin_left = np->margin[SIDE_LEFT] * screen_scale;
-							float draw_margin_right = np->margin[SIDE_RIGHT] * screen_scale;
-							float draw_margin_top = np->margin[SIDE_TOP] * screen_scale;
-							float draw_margin_bottom = np->margin[SIDE_BOTTOM] * screen_scale;
-
-							if (draw_margin_left + draw_margin_right > np->rect.size.x) {
-								float ratio = np->rect.size.x / (draw_margin_left + draw_margin_right);
-								draw_margin_left *= ratio;
-								draw_margin_right *= ratio;
-							}
-
-							if (draw_margin_top + draw_margin_bottom > np->rect.size.y) {
-								float ratio = np->rect.size.y / (draw_margin_top + draw_margin_bottom);
-								draw_margin_top *= ratio;
-								draw_margin_bottom *= ratio;
-							}
-
-							float tex_margin_left = np->margin[SIDE_LEFT];
-							float tex_margin_right = np->margin[SIDE_RIGHT];
-							float tex_margin_top = np->margin[SIDE_TOP];
-							float tex_margin_bottom = np->margin[SIDE_BOTTOM];
-
-							// NPOT bleed inset
-							constexpr float EPS = 0.01f;
-							float u[4] = {
-								static_cast<float>(source.position.x),
-								static_cast<float>(source.position.x + tex_margin_left + (tex_margin_left > 0 ? EPS : 0)),
-								static_cast<float>(source.position.x + source.size.x - tex_margin_right - (tex_margin_right > 0 ? EPS : 0)),
-								static_cast<float>(source.position.x + source.size.x)
-							};
-							float v[4] = {
-								static_cast<float>(source.position.y),
-								static_cast<float>(source.position.y + tex_margin_top + (tex_margin_top > 0 ? EPS : 0)),
-								static_cast<float>(source.position.y + source.size.y - tex_margin_bottom - (tex_margin_bottom > 0 ? EPS : 0)),
-								static_cast<float>(source.position.y + source.size.y)
-							};
-							float x[4] = {
-								static_cast<float>(np->rect.position.x),
-								static_cast<float>(np->rect.position.x + draw_margin_left),
-								static_cast<float>(np->rect.position.x + np->rect.size.x - draw_margin_right),
-								static_cast<float>(np->rect.position.x + np->rect.size.x)
-							};
-							float y[4] = {
-								static_cast<float>(np->rect.position.y),
-								static_cast<float>(np->rect.position.y + draw_margin_top),
-								static_cast<float>(np->rect.position.y + np->rect.size.y - draw_margin_bottom),
-								static_cast<float>(np->rect.position.y + np->rect.size.y)
-							};
-
 							const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
 							const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
 							constexpr GLsizei NP_STRIDE = 4 * sizeof(float);
 
 							float buffer[16 * 2 + 16 * 2] = {};
-							for (int row = 0; row < 4; row++) {
-								for (int col = 0; col < 4; col++) {
-									int idx = (row * 4 + col) * 4;
-									buffer[idx + 0] = x[col];
-									buffer[idx + 1] = y[row];
-									buffer[idx + 2] = u[col] * static_cast<float>(state.texpixel_size.x);
-									buffer[idx + 3] = v[row] * static_cast<float>(state.texpixel_size.y);
-								}
-							}
+							CanvasBatcher2D::_build_ninepatch_vertex_buffer(np, state.texpixel_size, state.texture_size, bdata.settings_ninepatch_mode, buffer);
 							if (is_cl) {
 								_convert_floats_to_fixed(buffer, reinterpret_cast<GLES1::GLfixed_t *>(buffer), 64);
 							}
@@ -3728,7 +2629,7 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH client states");
 
 							const GLsizei np_elem_count = 18 * 3 - (np->draw_center ? 0 : 6);
-							glDrawElements(GL_TRIANGLES, np_elem_count, GL_UNSIGNED_SHORT, use_ninepatch_vbo ? nullptr : NINEPATCH_ELEMENTS);
+							glDrawElements(GL_TRIANGLES, np_elem_count, GL_UNSIGNED_SHORT, use_ninepatch_vbo ? nullptr : CanvasBatcher2D::NINEPATCH_ELEMENTS);
 							record_render_info(GL_TRIANGLES, np_elem_count / 3);
 							GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_NINEPATCH glDrawElements");
 
@@ -4466,626 +3367,6 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 	return true;
 }
 
-void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_vertices, const Color *p_colors, const Vector2 *p_uvs, const float *p_light_angles) {
-	if (p_points <= 0) {
-		return;
-	}
-	ERR_FAIL_NULL(p_vertices);
-	ERR_FAIL_NULL(p_uvs);
-
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
-	const GLenum color_type = is_cl ? GL_UNSIGNED_BYTE : GL_FLOAT;
-
-	const uint32_t vertex_size = p_points * 2 * sizeof(float);
-	const uint32_t color_size = p_colors ? (is_cl ? (p_points * 4) : (p_points * sizeof(Color))) : 0;
-	const uint32_t uv_size = p_uvs ? p_points * 2 * sizeof(float) : 0;
-	const uint32_t total_size = vertex_size + color_size + uv_size;
-
-	const void *vtx_src_ptr = p_vertices;
-	const void *uv_src_ptr = p_uvs;
-	const void *col_src_ptr = p_colors;
-
-	if (is_cl) {
-		GLES1::GLfixed_t *vtx_x = SAFE_ALLOCA_ARRAY(GLES1::GLfixed_t, p_points * 2);
-		_convert_vec2_to_fixed(p_vertices, vtx_x, p_points);
-		vtx_src_ptr = vtx_x;
-
-		if (p_uvs) {
-			GLES1::GLfixed_t *uv_x = SAFE_ALLOCA_ARRAY(GLES1::GLfixed_t, p_points * 2);
-			_convert_vec2_to_fixed(p_uvs, uv_x, p_points);
-			uv_src_ptr = uv_x;
-		}
-		if (p_colors) {
-			uint8_t *col_u8 = SAFE_ALLOCA_ARRAY(uint8_t, p_points * 4);
-			_convert_colors_to_rgba8(p_colors, col_u8, p_points);
-			col_src_ptr = col_u8;
-		}
-	} else {
-		// Lower VRAM fragmentation by only growing the buffer.
-		// If it fits, we pass the tracked size with
-		// nullptr to perform a zero-cost buffer orphan.
-#ifdef REAL_T_IS_DOUBLE
-		// Vertices
-		float *vtx_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
-		for (int i = 0; i < p_points; i++) {
-			vtx_f[i * 2 + 0] = static_cast<float>(p_vertices[i].x);
-			vtx_f[i * 2 + 1] = static_cast<float>(p_vertices[i].y);
-		}
-		vtx_src_ptr = vtx_f;
-
-		// UVs
-		if (p_uvs) {
-			float *uv_f = SAFE_ALLOCA_ARRAY(float, p_points * 2);
-			for (int i = 0; i < p_points; i++) {
-				uv_f[i * 2 + 0] = static_cast<float>(p_uvs[i].x);
-				uv_f[i * 2 + 1] = static_cast<float>(p_uvs[i].y);
-			}
-			uv_src_ptr = uv_f;
-		}
-#endif
-	}
-
-	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-	bool use_vbo = (data.polygon_buffer != 0);
-	const void *vtx_gl_ptr = vtx_src_ptr;
-	const void *col_gl_ptr = col_src_ptr;
-	const void *uv_gl_ptr = uv_src_ptr;
-
-	if (use_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
-
-		bool upload_ok = true;
-		if (total_size > data.polygon_buffer_size) {
-			const uint32_t target_poly_size = next_power_of_2(total_size);
-			if (utils->buffer_resize_data(GL_ARRAY_BUFFER, data.polygon_buffer, target_poly_size, nullptr, GL_DYNAMIC_DRAW, "Canvas Polygon Buffer", VRAM_DOMAIN_CANVAS_PERSISTENT, true)) {
-				data.polygon_buffer_size = target_poly_size;
-			} else {
-				upload_ok = false;
-			}
-		}
-
-		uint32_t offset = 0;
-		if (upload_ok) {
-			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, vertex_size, vtx_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-			vtx_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
-			offset += vertex_size;
-		}
-
-		if (upload_ok && p_colors) {
-			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, color_size, col_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-			col_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
-			offset += color_size;
-		}
-
-		if (upload_ok && p_uvs) {
-			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uv_size, uv_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-			uv_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
-		}
-
-		if (unlikely(!upload_ok)) {
-			use_vbo = false;
-		}
-	}
-
-	if (!use_vbo) { // non-VBO
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-		}
-		vtx_gl_ptr = vtx_src_ptr;
-		col_gl_ptr = col_src_ptr;
-		uv_gl_ptr = uv_src_ptr;
-	}
-
-	glEnableClientState(GL_VERTEX_ARRAY);
-	glVertexPointer(2, coord_type, 0, vtx_gl_ptr);
-
-	const GLint max_units = GLES1_CONFIG->max_texture_units;
-	if (state.using_light) {
-		const void *dir_ptr = p_uvs ? uv_gl_ptr : vtx_gl_ptr;
-		if (state.normal_used && max_units >= 4) {
-			if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-			} else {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
-			}
-		} else {
-			if (max_units >= 3) {
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			if (max_units >= 4) {
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units >= 2) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
-			}
-			if (state.using_shadow && max_units >= 3) {
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
-			}
-		}
-		if (max_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	} else if (state.using_canvas_group && max_units >= 2) {
-		glClientActiveTexture(GL_TEXTURE0 + 1);
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(2, coord_type, 0, vtx_gl_ptr);
-		for (int i = 2; i < max_units; i++) {
-			glClientActiveTexture(GL_TEXTURE0 + i);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		glClientActiveTexture(GL_TEXTURE0);
-	} else {
-		for (int i = 1; i < max_units; i++) {
-			glClientActiveTexture(GL_TEXTURE0 + i);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		if (max_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	}
-
-	if (p_colors) {
-		glEnableClientState(GL_COLOR_ARRAY);
-		glColorPointer(4, color_type, 0, col_gl_ptr);
-	} else {
-		glDisableClientState(GL_COLOR_ARRAY);
-		Color c = state.uniforms.final_modulate;
-		GLES1::Router::color4(c.r, c.g, c.b, c.a);
-	}
-
-	if (p_uvs) {
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(2, coord_type, 0, uv_gl_ptr);
-		glEnable(GL_TEXTURE_2D);
-	} else {
-		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		glDisable(GL_TEXTURE_2D);
-	}
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_draw_gui_primitive: pointers bound");
-
-	// For Gizmos, we often draw Lines, Triangles, or Points depending on p_points
-	GLenum draw_mode = GL_INVALID_ENUM;
-	
-	if (p_points == 1) {
-		draw_mode = GL_POINTS;
-	} else if (p_points == 2) {
-		draw_mode = GL_LINES;
-	} else if (p_points == 3) {
-		draw_mode = GL_TRIANGLES;
-	} else {
-		draw_mode = GL_TRIANGLE_FAN;
-	}
-
-	glDrawArrays(draw_mode, 0, p_points);
-	record_render_info(draw_mode, p_points);
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_draw_gui_primitive: glDrawArrays");
-
-	glDisableClientState(GL_VERTEX_ARRAY);
-	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	glDisableClientState(GL_COLOR_ARRAY);
-	glDisable(GL_TEXTURE_2D);
-	if (GLES1_CONFIG->support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_draw_gui_primitive: glBindBuffer");
-	}
-}
-
-void RasterizerCanvasGLES1::_legacy_draw_primitive(Item::CommandPrimitive *p_pr, GLES1::CanvasMaterialData *p_material) {
-	_set_texture_rect_mode(false);
-
-	bool rebind = state.canvas_shader->version_bind_shader(state.shader_version, state.mode_variant, state.specialization);
-
-	ERR_FAIL_COND(p_pr->point_count < 1);
-
-	_bind_canvas_texture(p_pr->texture, state.default_filter, state.default_repeat);
-
-	_set_canvas_uniforms();
-
-	if (rebind && p_material) {
-		p_material->bind_uniforms();
-	}
-	_setup_canvas_group_combiners();
-
-	state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
-
-	if (p_pr->texture.is_valid() || state.using_canvas_group) {
-		glEnable(GL_TEXTURE_2D);
-	} else {
-		glDisable(GL_TEXTURE_2D);
-	}
-
-	// Bake the colors before sending them down the pipeline
-	Color *baked_colors = SAFE_ALLOCA_ARRAY(Color, p_pr->point_count);
-	if (likely(baked_colors)) {
-		for (uint32_t i = 0; i < p_pr->point_count; i++) {
-			baked_colors[i] = p_pr->colors[i] * state.uniforms.final_modulate;
-		}
-		_draw_gui_primitive(p_pr->point_count, p_pr->points, baked_colors, p_pr->uvs);
-	} else {
-		_draw_gui_primitive(p_pr->point_count, p_pr->points, p_pr->colors, p_pr->uvs);
-	}
-
-	_cleanup_canvas_group_combiners();
-	glDisable(GL_TEXTURE_2D);
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_primitive: cleanup");
-}
-
-void RasterizerCanvasGLES1::_legacy_draw_line(Item::CommandPrimitive *p_pr, GLES1::CanvasMaterialData *p_material) {
-	// Godot 4 uses TYPE_PRIMITIVE with 2 points to draw lines
-	_legacy_draw_primitive(p_pr, p_material);
-}
-
-void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, GLES1::CanvasMaterialData *p_material) {
-	if (!polygon_cache.has(p_poly->polygon.polygon_id)) {
-		return;
-	}
-
-	const PolyData &pd = polygon_cache[p_poly->polygon.polygon_id];
-	if (pd.points.is_empty()) {
-		return;
-	}
-
-	_set_texture_rect_mode(false);
-
-	bool rebind = state.canvas_shader->version_bind_shader(state.shader_version, state.mode_variant, state.specialization);
-
-	// Bind texture and get pixel size
-	_bind_canvas_texture(p_poly->texture, state.default_filter, state.default_repeat);
-
-	_set_canvas_uniforms();
-
-	if (rebind && p_material) {
-		p_material->bind_uniforms();
-	}
-	_setup_canvas_group_combiners();
-
-	state.canvas_shader->version_set_uniform(CanvasShaderGLES1::COLOR_TEXTURE_PIXEL_SIZE, state.texpixel_size, state.shader_version, state.mode_variant, state.specialization);
-	glEnable(GL_TEXTURE_2D);
-
-	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const GLenum coord_type = is_cl ? GL_FIXED : GL_FLOAT;
-	const GLenum color_type = is_cl ? GL_UNSIGNED_BYTE : GL_FLOAT;
-
-	const uint32_t points_count = pd.points.size();
-	const uint32_t points_size = points_count * 2 * sizeof(float);
-	const uint32_t uvs_size = pd.uvs.size() * 2 * sizeof(float);
-
-	// Only allocate VBO space for colors if there is actually one color per vertex
-	const bool use_vertex_colors = pd.colors.size() > 1;
-	const uint32_t colors_size = use_vertex_colors ? (is_cl ? (points_count * 4) : (points_count * sizeof(Color))) : 0;
-	const uint32_t bones_size = pd.bones.size() * sizeof(float);
-	const uint32_t weights_size = pd.weights.size() * sizeof(float);
-
-	LocalVector<GLES1::GLfixed_t> pts_x;
-	LocalVector<GLES1::GLfixed_t> uv_x;
-	LocalVector<Color> precalced_colors_vec;
-	LocalVector<uint8_t> col_u8;
-
-	const void *pts_src_ptr = pd.points.ptr();
-	const void *uv_src_ptr = (uvs_size > 0) ? pd.uvs.ptr() : nullptr;
-	const void *col_src_ptr = nullptr;
-
-	if (is_cl) {
-		pts_x.resize(points_count * 2);
-		_convert_vec2_to_fixed(pd.points.ptr(), pts_x.ptr(), points_count);
-		pts_src_ptr = pts_x.ptr();
-
-		if (uvs_size > 0) {
-			uv_x.resize(pd.uvs.size() * 2);
-			_convert_vec2_to_fixed(pd.uvs.ptr(), uv_x.ptr(), pd.uvs.size());
-			uv_src_ptr = uv_x.ptr();
-		}
-	} else {
-		// Points
-#ifdef REAL_T_IS_DOUBLE
-		float *pts_f = SAFE_ALLOCA_ARRAY(float, points_count * 2);
-		for (uint32_t i = 0; i < points_count; i++) {
-			pts_f[i * 2 + 0] = static_cast<float>(pd.points[i].x);
-			pts_f[i * 2 + 1] = static_cast<float>(pd.points[i].y);
-		}
-		pts_src_ptr = pts_f;
-
-		if (uvs_size > 0) {
-			float *uv_f = SAFE_ALLOCA_ARRAY(float, pd.uvs.size() * 2);
-			for (uint32_t i = 0; i < pd.uvs.size(); i++) {
-				uv_f[i * 2 + 0] = static_cast<float>(pd.uvs[i].x);
-				uv_f[i * 2 + 1] = static_cast<float>(pd.uvs[i].y);
-			}
-			uv_src_ptr = uv_f;
-		}
-#endif
-	}
-
-	if (use_vertex_colors) {
-		// Vertex colored polygon
-		precalced_colors_vec.resize(points_count);
-		Color *precalced_colors = precalced_colors_vec.ptr();
-		const int num_colors_specified = MIN((int)pd.colors.size(), (int)points_count);
-		const Color vcol = pd.colors[0] * state.uniforms.final_modulate;
-
-		for (int n = 0; n < num_colors_specified; n++) {
-			precalced_colors[n] = pd.colors[n] * state.uniforms.final_modulate;
-		}
-		// Pad the missing vertices
-		for (int n = num_colors_specified; n < (int)points_count; n++) {
-			precalced_colors[n] = vcol;
-		}
-
-		if (is_cl) {
-			col_u8.resize(points_count * 4);
-			_convert_colors_to_rgba8(precalced_colors, col_u8.ptr(), points_count);
-			col_src_ptr = col_u8.ptr();
-		} else {
-			col_src_ptr = precalced_colors;
-		}
-	}
-
-	bool use_vbo = (data.polygon_buffer != 0 && data.polygon_index_buffer != 0);
-	const void *pts_gl_ptr = pts_src_ptr;
-	const void *uv_gl_ptr = uv_src_ptr;
-	const void *col_gl_ptr = col_src_ptr;
-
-	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-	if (use_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, data.polygon_buffer);
-
-		bool upload_ok = true;
-		const uint32_t total_size = points_size + uvs_size + colors_size + bones_size + weights_size;
-		if (total_size > data.polygon_buffer_size) {
-			const uint32_t target_poly_size = next_power_of_2(total_size);
-			if (utils->buffer_resize_data(GL_ARRAY_BUFFER, data.polygon_buffer, target_poly_size, nullptr, GL_DYNAMIC_DRAW, "Canvas Polygon Buffer", VRAM_DOMAIN_CANVAS_PERSISTENT, true)) {
-				data.polygon_buffer_size = target_poly_size;
-			} else {
-				upload_ok = false;
-			}
-		}
-
-		uint32_t offset = 0;
-		if (upload_ok) {
-			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, points_size, pts_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-			pts_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
-			offset += points_size;
-		}
-
-		if (upload_ok && uvs_size > 0) {
-			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, uvs_size, uv_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-			uv_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
-			offset += uvs_size;
-		}
-
-		if (upload_ok && use_vertex_colors && col_src_ptr) {
-			upload_ok = _buffer_orphan_and_upload_2d(data.polygon_buffer_size, offset, colors_size, col_src_ptr, GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
-			col_gl_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(offset));
-		}
-
-		if (unlikely(!upload_ok)) {
-			use_vbo = false;
-		}
-	}
-
-	if (!use_vbo) {
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-		}
-		pts_gl_ptr = pts_src_ptr;
-		uv_gl_ptr = uv_src_ptr;
-		col_gl_ptr = col_src_ptr;
-	}
-
-	glEnableClientState(GL_VERTEX_ARRAY);
-	glVertexPointer(2, coord_type, 0, pts_gl_ptr);
-
-	const GLint max_units = GLES1_CONFIG->max_texture_units;
-	if (state.using_light) {
-		const void *dir_ptr = (uvs_size > 0) ? uv_gl_ptr : pts_gl_ptr;
-		if (state.normal_used && max_units >= 4) {
-			if (state.using_light->mode == RS::CANVAS_LIGHT_MODE_DIRECTIONAL) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-			} else {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, dir_ptr);
-
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
-			}
-		} else {
-			if (max_units >= 3) {
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			if (max_units >= 4) {
-				glClientActiveTexture(GL_TEXTURE0 + 3);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-
-			if (max_units >= 2) {
-				glClientActiveTexture(GL_TEXTURE0 + 1);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
-			}
-			if (state.using_shadow && max_units >= 3) {
-				glClientActiveTexture(GL_TEXTURE0 + 2);
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
-			}
-		}
-		if (max_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	} else if (state.using_canvas_group && max_units >= 2) {
-		glClientActiveTexture(GL_TEXTURE0 + 1);
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(2, coord_type, 0, pts_gl_ptr);
-		for (int i = 2; i < max_units; i++) {
-			glClientActiveTexture(GL_TEXTURE0 + i);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		glClientActiveTexture(GL_TEXTURE0);
-	} else {
-		for (int i = 1; i < max_units; i++) {
-			glClientActiveTexture(GL_TEXTURE0 + i);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		if (max_units > 1) {
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	}
-
-	if (uvs_size > 0) {
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(2, coord_type, 0, uv_gl_ptr);
-	} else {
-		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	}
-
-	if (pd.colors.size() == 1) {
-		// Flat colored polygon (e.g., editor backgrounds)
-		glDisableClientState(GL_COLOR_ARRAY);
-		const Color combined_color = pd.colors[0] * state.uniforms.final_modulate;
-		GLES1::Router::color4(combined_color.r, combined_color.g, combined_color.b, combined_color.a);
-	} else if (use_vertex_colors && col_gl_ptr) {
-		// Vertex colored polygon
-		glEnableClientState(GL_COLOR_ARRAY);
-		glColorPointer(4, color_type, 0, col_gl_ptr);
-	} else {
-		// Default modulate color
-		glDisableClientState(GL_COLOR_ARRAY);
-		const Color c = state.uniforms.final_modulate;
-		GLES1::Router::color4(c.r, c.g, c.b, c.a);
-	}
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: pointers bound");
-
-	// Map primitive type
-	GLenum gl_primitive = _gl_get_primitive_type(p_poly->primitive);
-
-	// Draw
-	if (!pd.indices.is_empty()) {
-		int index_count = pd.indices.size();
-
-		// GLES1 strictly requires 16-bit indices.
-		if (unlikely(pd.points.size() > 65535)) {
-			ERR_PRINT_ONCE("GLES1: Cannot draw polygon with more than 65535 vertices due to 16-bit index hardware limits.");
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			return;
-		}
-
-		uint16_t *indices_16 = SAFE_ALLOCA_ARRAY(uint16_t, index_count);
-		for (int i = 0; i < index_count; i++) {
-			indices_16[i] = (uint16_t)pd.indices[i];
-		}
-
-		bool use_ibo = use_vbo && data.polygon_index_buffer != 0;
-		if (use_ibo) {
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, data.polygon_index_buffer);
-
-			uint32_t index_size = index_count * sizeof(uint16_t);
-			bool upload_success = true;
-
-			if (index_size > data.polygon_index_buffer_size) {
-				const uint32_t target_idx_size = next_power_of_2(index_size);
-				if (utils->buffer_resize_data(GL_ELEMENT_ARRAY_BUFFER, data.polygon_index_buffer, target_idx_size, nullptr, GL_DYNAMIC_DRAW, "Canvas Polygon Index Buffer", VRAM_DOMAIN_CANVAS_PERSISTENT, true)) {
-					data.polygon_index_buffer_size = target_idx_size;
-				} else {
-					upload_success = false;
-				}
-			}
-
-			if (upload_success) {
-				upload_success = _buffer_orphan_and_upload_2d(data.polygon_index_buffer_size, 0, index_size, indices_16, GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, false);
-			}
-			if (unlikely(!upload_success)) {
-				use_ibo = false;
-			}
-		}
-
-		if (use_ibo) {
-			glDrawElements(gl_primitive, index_count, GL_UNSIGNED_SHORT, nullptr);
-			record_render_info(gl_primitive, index_count);
-			if (GLES1_CONFIG->support_vbo) {
-				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-			}
-		} else {
-			if (GLES1_CONFIG->support_vbo) {
-				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-			}
-			glDrawElements(gl_primitive, index_count, GL_UNSIGNED_SHORT, indices_16);
-			record_render_info(gl_primitive, index_count);
-		}
-	} else {
-		if (GLES1_CONFIG->support_vbo) {
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-		}
-
-		// Draw arrays if no indices
-		// Godot passes PRIMITIVE_TRIANGLES, but un-indexed polygons must be fanned.
-		if (gl_primitive == GL_TRIANGLES) {
-			glDrawArrays(GL_TRIANGLE_FAN, 0, pd.points.size());
-			record_render_info(GL_TRIANGLE_FAN, pd.points.size());
-			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: glDrawArrays (GL_TRIANGLE_FAN)");
-		} else {
-			glDrawArrays(gl_primitive, 0, pd.points.size());
-			record_render_info(gl_primitive, pd.points.size());
-			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: glDrawArrays (Primitive)");
-		}
-	}
-
-	// Cleanup
-	_cleanup_canvas_group_combiners();
-	glDisableClientState(GL_VERTEX_ARRAY);
-	glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	glDisableClientState(GL_COLOR_ARRAY);
-	glDisable(GL_TEXTURE_2D);
-	if (GLES1_CONFIG->support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-	}
-	GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: cleanup");
-}
-
 void RasterizerCanvasGLES1::_set_texture_rect_mode(bool p_texture_rect, bool p_light_angle, bool p_modulate, bool p_large_vertex) {
 	// Switch the shader variant between Quad and Texture Rect
 	state.mode_variant = p_texture_rect ? CanvasShaderGLES1::ShaderVariant::MODE_TEXTURE_RECT : CanvasShaderGLES1::ShaderVariant::MODE_QUAD;
@@ -5123,148 +3404,43 @@ void RasterizerCanvasGLES1::_set_texture_rect_mode(bool p_texture_rect, bool p_l
 }
 
 RendererCanvasRender::PolygonID RasterizerCanvasGLES1::request_polygon(const Vector<int> &p_indices, const Vector<Point2> &p_points, const Vector<Color> &p_colors, const Vector<Point2> &p_uvs, const Vector<int> &p_bones, const Vector<float> &p_weights) {
-	// We interleave the vertex data into one big VBO to improve cache coherence
-	uint32_t vertex_count = p_points.size();
-	uint32_t stride = 2; // 2 floats for position
-	if ((uint32_t)p_colors.size() == vertex_count) {
-		stride += 4;
-	}
-	if ((uint32_t)p_uvs.size() == vertex_count) {
-		stride += 2;
-	}
-	if ((uint32_t)p_bones.size() == vertex_count * 4 && (uint32_t)p_weights.size() == vertex_count * 4) {
-		stride += 4; // 2 floats (8 bytes) for bones + 2 floats (8 bytes) for weights
+	PolygonBuffers pb;
+	Vector<uint8_t> polygon_buffer;
+	Vector<uint8_t> index_buffer;
+	if (!CanvasBatcher2D::_pack_polygon_buffers(p_indices, p_points, p_colors, p_uvs, p_bones, p_weights, pb, polygon_buffer, index_buffer)) {
+		return 0;
 	}
 
-	PolygonBuffers pb;
-	pb.vertex_buffer = 0;
-	pb.index_buffer = 0;
-	pb.count = vertex_count;
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+
 	if (GLES1_CONFIG->support_vbo) {
 		glGenBuffers(1, &pb.vertex_buffer);
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glGenBuffers(pb.vertex_buffer)");
-	}
-
-	uint32_t buffer_size = stride * p_points.size();
-
-	Vector<uint8_t> polygon_buffer;
-	polygon_buffer.resize(buffer_size * sizeof(float));
-	{
-		glBindBuffer(GL_ARRAY_BUFFER, pb.vertex_buffer);
-		uint8_t *r = polygon_buffer.ptrw();
-		uint32_t base_offset = 0;
-
-		{
-			// Vertex positions (2 floats)
-			const Vector2 *points_ptr = p_points.ptr();
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint8_t *dst = &r[(base_offset + i * stride) * sizeof(float)];
-				unaligned_write<float>(dst, points_ptr[i].x);
-				unaligned_write<float>(dst + sizeof(float), points_ptr[i].y);
-			}
-			base_offset += 2;
-		}
-
-		// Colors (4 floats)
-		if ((uint32_t)p_colors.size() == vertex_count) {
-			const Color *color_ptr = p_colors.ptr();
-
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint8_t *dst = &r[(base_offset + i * stride) * sizeof(float)];
-				unaligned_write<float>(dst, color_ptr[i].r);
-				unaligned_write<float>(dst + sizeof(float), color_ptr[i].g);
-				unaligned_write<float>(dst + 2 * sizeof(float), color_ptr[i].b);
-				unaligned_write<float>(dst + 3 * sizeof(float), color_ptr[i].a);
-			}
-			base_offset += 4;
-		} else {
-			pb.color_disabled = true;
-			pb.color = p_colors.size() == 1 ? p_colors[0] : Color(1.0, 1.0, 1.0, 1.0);
-		}
-
-		// UVs (2 floats)
-		if ((uint32_t)p_uvs.size() == vertex_count) {
-			const Vector2 *uv_ptr = p_uvs.ptr();
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint8_t *dst = &r[(base_offset + i * stride) * sizeof(float)];
-				unaligned_write<float>(dst, uv_ptr[i].x);
-				unaligned_write<float>(dst + sizeof(float), uv_ptr[i].y);
-			}
-			base_offset += 2;
-		}
-
-		// Bones (4x uint16_t = 8 bytes)
-		if ((uint32_t)p_bones.size() == vertex_count * 4 && (uint32_t)p_weights.size() == vertex_count * 4) {
-			const int *bone_ptr = p_bones.ptr();
-
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint8_t *dst = &r[(base_offset + i * stride) * sizeof(float)];
-				unaligned_write<uint16_t>(dst, static_cast<uint16_t>(bone_ptr[i * 4 + 0]));
-				unaligned_write<uint16_t>(dst + sizeof(uint16_t), static_cast<uint16_t>(bone_ptr[i * 4 + 1]));
-				unaligned_write<uint16_t>(dst + 2 * sizeof(uint16_t), static_cast<uint16_t>(bone_ptr[i * 4 + 2]));
-				unaligned_write<uint16_t>(dst + 3 * sizeof(uint16_t), static_cast<uint16_t>(bone_ptr[i * 4 + 3]));
-			}
-			base_offset += 2;
-		}
-
-		// Weights (4x uint16_t = 8 bytes)
-		if ((uint32_t)p_weights.size() == vertex_count * 4) {
-			const float *weight_ptr = p_weights.ptr();
-			for (uint32_t i = 0; i < vertex_count; i++) {
-				uint8_t *dst = &r[(base_offset + i * stride) * sizeof(float)];
-				unaligned_write<uint16_t>(dst, static_cast<uint16_t>(CLAMP(weight_ptr[i * 4 + 0] * 65535, 0, 65535)));
-				unaligned_write<uint16_t>(dst + sizeof(uint16_t), static_cast<uint16_t>(CLAMP(weight_ptr[i * 4 + 1] * 65535, 0, 65535)));
-				unaligned_write<uint16_t>(dst + 2 * sizeof(uint16_t), static_cast<uint16_t>(CLAMP(weight_ptr[i * 4 + 2] * 65535, 0, 65535)));
-				unaligned_write<uint16_t>(dst + 3 * sizeof(uint16_t), static_cast<uint16_t>(CLAMP(weight_ptr[i * 4 + 3] * 65535, 0, 65535)));
-			}
-			base_offset += 2;
-		}
-
-		ERR_FAIL_COND_V(base_offset != stride, 0);
-		if (
-			pb.vertex_buffer != 0 &&
-			!GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ARRAY_BUFFER, pb.vertex_buffer, vertex_count * stride * sizeof(float), polygon_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D vertex buffer", VRAM_DOMAIN_CANVAS_PERSISTENT)
-		) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			glDeleteBuffers(1, &pb.vertex_buffer);
-			pb.vertex_buffer = 0;
-		}
-	}
-
-	if (p_indices.size()) {
-		Vector<uint8_t> index_buffer;
-		index_buffer.resize(p_indices.size() * sizeof(uint16_t));
-		{
-			uint8_t *w = index_buffer.ptrw();
-			const int32_t *indices_ptr = p_indices.ptr();
-			for (int i = 0; i < p_indices.size(); i++) {
-				unaligned_write<uint16_t>(w + i * sizeof(uint16_t), static_cast<uint16_t>(indices_ptr[i]));
+		if (pb.vertex_buffer != 0) {
+			glBindBuffer(GL_ARRAY_BUFFER, pb.vertex_buffer);
+			if (!utils->buffer_allocate_data(GL_ARRAY_BUFFER, pb.vertex_buffer, polygon_buffer.size(), polygon_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D vertex buffer", VRAM_DOMAIN_CANVAS_PERSISTENT)) {
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glDeleteBuffers(1, &pb.vertex_buffer);
+				pb.vertex_buffer = 0;
 			}
 		}
 
-		if (
-			GLES1_CONFIG->support_vbo &&
-			GLES1::Utilities::get_singleton()->vram_gov_can_allocate(VRAM_DOMAIN_CANVAS_PERSISTENT, index_buffer.size())
-		) {
+		if (!index_buffer.is_empty()) {
 			glGenBuffers(1, &pb.index_buffer);
 			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glGenBuffers(pb.index_buffer)");
 			if (pb.index_buffer != 0) {
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer);
 				GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glBindBuffer(pb.index_buffer)");
-				if (!GLES1::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, index_buffer.size(), index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer", VRAM_DOMAIN_CANVAS_PERSISTENT)) {
+				if (!utils->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, pb.index_buffer, index_buffer.size(), index_buffer.ptr(), GL_STATIC_DRAW, "Polygon 2D index buffer", VRAM_DOMAIN_CANVAS_PERSISTENT)) {
 					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 					glDeleteBuffers(1, &pb.index_buffer);
 					pb.index_buffer = 0;
 				}
 			}
 		}
-		pb.count = p_indices.size();
-	}
 
-	if (GLES1_CONFIG->support_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
-
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::request_polygon: glBindBuffer(GL_ELEMENT_ARRAY_BUFFER)");
 	}
 

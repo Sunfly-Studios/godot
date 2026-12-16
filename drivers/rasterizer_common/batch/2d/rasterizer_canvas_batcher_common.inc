@@ -2397,3 +2397,467 @@ bool RasterizerCanvasBatcherCommon<T_API>::_prefill_default_batch(FillState &r_f
 		return false;
 	}
 }
+
+template <typename T_API>
+void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_render_items_all(
+	RID p_to_render_target,
+	RendererCanvasRender::Item *p_item_list,
+	const Color &p_modulate,
+	RendererCanvasRender::Light *p_light_list,
+	RendererCanvasRender::Light *p_directional_light_list,
+	const Transform2D &p_canvas_transform
+) {
+	// ==========================================
+	// The base rendering pass
+	// ==========================================
+	// Bind the FBO, clears it, and set Projection matrix.
+	get_this()->canvas_begin(p_to_render_target, false);
+
+	// We render the entire scene first without any lighting.
+	// Passing nullptr for the light prevents the base geometry
+	// from being erroneously clipped by light scissoring logic.
+	get_this()->canvas_render_items_begin(p_modulate, nullptr, p_canvas_transform);
+
+	RendererCanvasRender::Item *current_item = p_item_list;
+
+	// Do Z ordering sequentially based on
+	// canvas/clip boundaries.
+	int current_z = 0;
+
+	while (current_item) {
+		if (current_item->canvas_group_owner != nullptr) {
+			RendererCanvasRender::Item *group_owner = current_item->canvas_group_owner;
+			RendererCanvasRender::Item *span_end = current_item;
+			int span_count = 1;
+			while (span_end->next && span_end != group_owner) {
+				span_end = span_end->next;
+				span_count++;
+			}
+
+			// Flush any pending batched items before switching FBOs for the CanvasGroup span.
+			get_this()->canvas_render_items_end();
+			get_this()->canvas_render_items_begin(p_modulate, nullptr, p_canvas_transform);
+
+			RendererCanvasRender::Item *next_item = span_end->next;
+			span_end->next = nullptr;
+
+			get_this()->canvas_render_items_implementation(current_item, current_z, p_modulate, nullptr, p_canvas_transform);
+
+			span_end->next = next_item;
+			current_item = next_item;
+			current_z += span_count;
+
+			// Restore clean batching state after immediate CanvasGroup execution.
+			get_this()->canvas_render_items_begin(p_modulate, nullptr, p_canvas_transform);
+		} else if (current_item->canvas_group != nullptr && current_item->canvas_group->mode != RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+			// Empty CanvasGroup with no children: CLIP_ONLY / TRANSPARENT draws nothing.
+			current_item = current_item->next;
+			current_z++;
+		} else {
+			RendererCanvasRender::Item *next_item = current_item->next;
+			current_item->next = nullptr;
+
+			get_this()->canvas_render_items_internal(current_item, current_z, p_modulate, nullptr, p_canvas_transform);
+
+			// Restore the chain for any subsequent passes
+			current_item->next = next_item;
+			current_item = next_item;
+			current_z++;
+		}
+	}
+	get_this()->canvas_render_items_end();
+
+	// ==========================================
+	// The directional light pass
+	// ==========================================
+	RendererCanvasRender::Light *current_directional_light = p_directional_light_list;
+	while (current_directional_light) {
+		if (current_directional_light->mode != RS::CANVAS_LIGHT_MODE_DIRECTIONAL || !current_directional_light->enabled) {
+			current_directional_light = current_directional_light->directional_next_ptr;
+			continue;
+		}
+
+		// Save the chain
+		RendererCanvasRender::Light *next_light_ptr = current_directional_light->directional_next_ptr;
+		current_directional_light->directional_next_ptr = nullptr;
+
+		const Color light_modulate = get_this()->canvas_compute_light_modulate(p_modulate, current_directional_light);
+		get_this()->canvas_render_items_begin(light_modulate, current_directional_light, p_canvas_transform);
+
+		// Build a filtered linked list of items matching the directional light mask
+		// while preserving original next pointers to restore afterwards.
+		LocalVector<RendererCanvasRender::Item *> matched_items;
+		LocalVector<RendererCanvasRender::Item *> original_nexts;
+		current_item = p_item_list;
+		while (current_item) {
+			if (current_item->light_mask & current_directional_light->item_mask) {
+				matched_items.push_back(current_item);
+				original_nexts.push_back(current_item->next);
+			}
+			current_item = current_item->next;
+		}
+
+		if (!matched_items.is_empty()) {
+			for (uint32_t i = 0; i < matched_items.size() - 1; i++) {
+				matched_items[i]->next = matched_items[i + 1];
+			}
+			matched_items[matched_items.size() - 1]->next = nullptr;
+
+			get_this()->canvas_render_items_internal(matched_items[0], 0, light_modulate, current_directional_light, p_canvas_transform);
+
+			// Restore the original chain
+			for (uint32_t i = 0; i < matched_items.size(); i++) {
+				matched_items[i]->next = original_nexts[i];
+			}
+		}
+
+		get_this()->canvas_render_items_end();
+
+		// Restore the chain
+		current_directional_light->directional_next_ptr = next_light_ptr;
+		current_directional_light = next_light_ptr;
+	}
+
+	// ==========================================
+	// The point light pass
+	// ==========================================
+	RendererCanvasRender::Light *current_light = p_light_list;
+	while (current_light) {
+		if (current_light->mode != RS::CANVAS_LIGHT_MODE_POINT || !current_light->enabled) {
+			current_light = current_light->next_ptr;
+			continue;
+		}
+
+		// Save the chain
+		RendererCanvasRender::Light *next_light_ptr = current_light->next_ptr;
+		current_light->next_ptr = nullptr;
+
+		const Color light_modulate = get_this()->canvas_compute_light_modulate(p_modulate, current_light);
+		get_this()->canvas_render_items_begin(light_modulate, current_light, p_canvas_transform);
+
+		LocalVector<RendererCanvasRender::Item *> matched_items;
+		LocalVector<RendererCanvasRender::Item *> original_nexts;
+		current_item = p_item_list;
+		while (current_item) {
+			if (current_item->light_mask & current_light->item_mask) {
+				Rect2 light_rect = current_light->rect_cache;
+				Rect2 item_rect = current_item->global_rect_cache;
+
+				if (light_rect.intersects(item_rect)) {
+					matched_items.push_back(current_item);
+					original_nexts.push_back(current_item->next);
+				}
+			}
+			current_item = current_item->next;
+		}
+
+		if (!matched_items.is_empty()) {
+			for (uint32_t i = 0; i < matched_items.size() - 1; i++) {
+				matched_items[i]->next = matched_items[i + 1];
+			}
+			matched_items[matched_items.size() - 1]->next = nullptr;
+
+			get_this()->canvas_render_items_internal(matched_items[0], 0, light_modulate, current_light, p_canvas_transform);
+
+			// Restore the original chain
+			for (uint32_t i = 0; i < matched_items.size(); i++) {
+				matched_items[i]->next = original_nexts[i];
+			}
+		}
+
+		get_this()->canvas_render_items_end();
+
+		// Restore the chain
+		current_light->next_ptr = next_light_ptr;
+		current_light = next_light_ptr;
+	}
+
+	// Clear
+	get_this()->canvas_end();
+}
+
+template <typename T_API>
+void RasterizerCanvasBatcherCommon<T_API>::batch_canvas_render_items_implementation(
+	RendererCanvasRender::Item *p_item_list,
+	int p_z,
+	const Color &p_modulate,
+	RendererCanvasRender::Light *p_light,
+	const Transform2D &p_base_transform
+) {
+	RenderItemState ris;
+	ris.item_group_z = p_z;
+	ris.item_group_modulate = p_modulate;
+	ris.item_group_light = p_light;
+	ris.item_group_base_transform = p_base_transform;
+	ris.current_clip = nullptr; // Explicitly ensure clip is null at the start
+
+	get_this()->canvas_begin_render_pass_state(p_light);
+
+	typename T_API::TextureStorage *texture_storage = T_API::TextureStorage::get_singleton();
+	const RID render_target = get_this()->canvas_get_render_target();
+
+	bool reclip = false;
+	bool time_used = false;
+
+	// p_item_list is nullptr when routing from batch_canvas_render_items_end().
+	// If it is _not_ nullptr, the batcher forced the immediate path (e.g., CanvasGroup) or batching is off.
+	if (p_item_list == nullptr) {
+		// Render using the batched result
+		int num_joined_items = bdata.items_joined.size();
+		for (int j = 0; j < num_joined_items; j++) {
+			const BItemJoined &joined_item = bdata.items_joined[j];
+			RendererCanvasRender::Item *first_item = bdata.item_refs[joined_item.first_item_ref].item;
+
+			if (unlikely(!first_item)) {
+				continue;
+			}
+
+			bool light_scissor_enabled = false;
+			if (p_light && bdata.settings_scissor_lights) {
+				// Use the cached transform and rect directly
+				light_scissor_enabled = _light_scissor_begin(
+					joined_item.bounding_rect,
+					p_light->xform_cache,
+					p_light->rect_cache,
+					0
+				);
+			}
+
+			// Make sure we set current clip for scissor testing.
+			if (!light_scissor_enabled && (ris.current_clip != first_item->final_clip_owner || reclip)) {
+				ris.current_clip = first_item->final_clip_owner;
+				if (ris.current_clip) {
+					int x = ris.current_clip->final_clip_rect.position.x;
+					int y = ris.current_clip->final_clip_rect.position.y;
+					int w = MAX(0, (int)ris.current_clip->final_clip_rect.size.x);
+					int h = MAX(0, (int)ris.current_clip->final_clip_rect.size.y);
+					get_this()->enable_scissor(x, y, w, h);
+				} else {
+					get_this()->disable_scissor();
+				}
+				reclip = false;
+			}
+
+			typename T_API::MaterialData *mat_data = get_this()->canvas_resolve_item_material(first_item, true, time_used, ris.current_clip, reclip);
+
+			// Pass the joined_item and the extracted material into the render step
+			render_joined_item_commands(joined_item, ris.current_clip, reclip, mat_data, p_light != nullptr);
+
+			// Clean up light scissor if we hijacked it for this batch
+			if (light_scissor_enabled) {
+				reclip = true;
+				get_this()->disable_scissor();
+			}
+		}
+	} else {
+		// Legacy / Immediate render fallback
+		RendererCanvasRender::Item *ci = p_item_list;
+		RendererCanvasRender::Item *canvas_group_owner = nullptr;
+		bool backbuffer_cleared = false;
+		LocalVector<RendererCanvasRender::Item *> group_restore_owners;
+		LocalVector<RendererCanvasRender::Item *> group_restore_targets;
+
+		while (ci) {
+			bool skip_item = false;
+
+			get_this()->canvas_prepare_legacy_item_skeleton(ci, p_base_transform);
+
+			if (ci->canvas_group_owner != nullptr) {
+				if (canvas_group_owner == nullptr) {
+					// Disable active scissor before copying or clearing the backbuffer
+					if (ris.current_clip) {
+						get_this()->disable_scissor();
+						ris.current_clip = nullptr;
+						reclip = true;
+					}
+					RendererCanvasRender::Item::CanvasGroup *canvas_group = ci->canvas_group_owner->canvas_group;
+
+					if (canvas_group && canvas_group->mode != RS::CANVAS_GROUP_MODE_TRANSPARENT) {
+						// Copy the clean scene background from the main framebuffer into the backbuffer first,
+						// before drawing the owner item.
+						Rect2i group_rect = ci->canvas_group_owner->global_rect_cache;
+						texture_storage->render_target_copy_to_back_buffer(render_target, group_rect, false);
+
+						// Switch to the backbuffer now so that in CLIP_AND_DRAW mode the owner item draws
+						// directly into the backbuffer over the copied background, followed by its children.
+						get_this()->canvas_begin(render_target, true);
+						reclip = true;
+						ris.current_clip = nullptr;
+
+						if (canvas_group->mode == RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+							ci->canvas_group_owner->use_canvas_group = false;
+
+							typename T_API::MaterialData *owner_mat_data = get_this()->canvas_resolve_item_material(ci->canvas_group_owner, false, time_used, ris.current_clip, reclip);
+
+							bool owner_light_scissor = false;
+							if (p_light && bdata.settings_scissor_lights) {
+								owner_light_scissor = _light_scissor_begin(
+									ci->canvas_group_owner->global_rect_cache,
+									p_light->xform_cache,
+									p_light->rect_cache,
+									0
+								);
+							}
+
+							if (!owner_light_scissor && (ris.current_clip != ci->canvas_group_owner->final_clip_owner || reclip)) {
+								ris.current_clip = ci->canvas_group_owner->final_clip_owner;
+								if (ris.current_clip) {
+									int x = ris.current_clip->final_clip_rect.position.x;
+									int y = ris.current_clip->final_clip_rect.position.y;
+									int w = MAX(0, (int)ris.current_clip->final_clip_rect.size.x);
+									int h = MAX(0, (int)ris.current_clip->final_clip_rect.size.y);
+									get_this()->enable_scissor(x, y, w, h);
+								} else {
+									get_this()->disable_scissor();
+								}
+								reclip = false;
+							}
+
+							_legacy_canvas_item_render_commands(ci->canvas_group_owner, ris.current_clip, reclip, owner_mat_data);
+
+							if (owner_light_scissor) {
+								reclip = true;
+								get_this()->disable_scissor();
+							}
+						}
+					} else if (!backbuffer_cleared) {
+						texture_storage->render_target_clear_back_buffer(render_target, Rect2i(), Color(0, 0, 0, 0));
+						backbuffer_cleared = true;
+
+						// Switch rendering to the cleared backbuffer for transparent mode.
+						get_this()->canvas_begin(render_target, true);
+						reclip = true;
+						ris.current_clip = nullptr;
+					} else {
+						// Ensure backbuffer is bound if already cleared earlier in the group.
+						get_this()->canvas_begin(render_target, true);
+						reclip = true;
+						ris.current_clip = nullptr;
+					}
+
+					canvas_group_owner = ci->canvas_group_owner; // continue until owner found
+				}
+
+				group_restore_owners.push_back(ci);
+				group_restore_targets.push_back(ci->canvas_group_owner);
+				ci->canvas_group_owner = nullptr; // temporarily cleared for current pass
+			}
+
+			if (canvas_group_owner == nullptr && ci->canvas_group != nullptr && ci->canvas_group->mode != RS::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+				skip_item = true;
+			}
+
+			if (ci == canvas_group_owner) {
+				if (ris.current_clip) {
+					get_this()->disable_scissor();
+					ris.current_clip = nullptr;
+				}
+
+				if (ci->canvas_group->blur_mipmaps) {
+					texture_storage->render_target_gen_back_buffer_mipmaps(render_target, ci->global_rect_cache);
+				}
+
+				canvas_group_owner = nullptr;
+				backbuffer_cleared = false;
+
+				// Switch back to the main render target FBO and bind the populated backbuffer
+				// texture to the screen_texture unit so the owner item can composite/mask it.
+				get_this()->canvas_begin(render_target, false);
+				reclip = true;
+
+				ci->use_canvas_group = true;
+			} else {
+				ci->use_canvas_group = false;
+			}
+
+			if (skip_item) {
+				ci = ci->next;
+				continue;
+			}
+
+			bool light_scissor_enabled = false;
+			if (p_light && bdata.settings_scissor_lights) {
+				light_scissor_enabled = _light_scissor_begin(
+					ci->global_rect_cache,
+					p_light->xform_cache,
+					p_light->rect_cache,
+					0
+				);
+			}
+
+			if (!light_scissor_enabled && (ris.current_clip != ci->final_clip_owner || reclip)) {
+				ris.current_clip = ci->final_clip_owner;
+				if (ris.current_clip) {
+					int x = ris.current_clip->final_clip_rect.position.x;
+					int y = ris.current_clip->final_clip_rect.position.y;
+					int w = MAX(0, (int)ris.current_clip->final_clip_rect.size.x);
+					int h = MAX(0, (int)ris.current_clip->final_clip_rect.size.y);
+					get_this()->enable_scissor(x, y, w, h);
+				} else {
+					get_this()->disable_scissor();
+				}
+				reclip = false;
+			}
+
+			const bool allow_screen_copy = (canvas_group_owner == nullptr && !ci->use_canvas_group);
+			typename T_API::MaterialData *mat_data = get_this()->canvas_resolve_item_material(ci, allow_screen_copy, time_used, ris.current_clip, reclip);
+
+			_legacy_canvas_item_render_commands(ci, ris.current_clip, reclip, mat_data);
+
+			if (light_scissor_enabled) {
+				reclip = true;
+				get_this()->disable_scissor();
+			}
+
+			ci = ci->next;
+		}
+
+		for (uint32_t i = 0; i < group_restore_owners.size(); i++) {
+			group_restore_owners[i]->canvas_group_owner = group_restore_targets[i];
+		}
+	}
+
+	// Clean up scissor test if it was left enabled by a clip
+	if (ris.current_clip && !reclip) {
+		get_this()->disable_scissor();
+	}
+
+	get_this()->canvas_end_render_pass_state(time_used);
+}
+
+template <typename T_API>
+bool RasterizerCanvasBatcherCommon<T_API>::_batch_resolve_upload_payload_2d(uint32_t &r_bytes, const void *&r_data_ptr) const {
+	r_bytes = 0;
+	r_data_ptr = nullptr;
+
+	if (bdata.fvf == BatcherEnums::FVF_UNBATCHED || bdata.fvf == BatcherEnums::FVF_REGULAR) {
+		r_bytes = bdata.vertices.size() * sizeof(BatchVertex);
+		r_data_ptr = bdata.vertices.get_data();
+		return true;
+	}
+
+	int sizeof_vert = 0;
+	switch (bdata.fvf) {
+		case BatcherEnums::FVF_COLOR:
+			sizeof_vert = sizeof(BatchVertexColored);
+			break;
+		case BatcherEnums::FVF_LIGHT_ANGLE:
+			sizeof_vert = sizeof(BatchVertexLightAngled);
+			break;
+		case BatcherEnums::FVF_MODULATED:
+			sizeof_vert = sizeof(BatchVertexModulated);
+			break;
+		case BatcherEnums::FVF_LARGE:
+			sizeof_vert = sizeof(BatchVertexLarge);
+			break;
+		default:
+			break;
+	}
+
+	r_bytes = bdata.vertices.size() * sizeof_vert;
+	if (unlikely(r_bytes > bdata.vertex_buffer_size_bytes)) {
+		return false;
+	}
+	r_data_ptr = bdata.unit_vertices.get_data();
+	return true;
+}

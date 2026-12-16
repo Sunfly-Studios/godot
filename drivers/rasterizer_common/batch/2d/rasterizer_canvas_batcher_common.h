@@ -34,6 +34,8 @@
 #include "core/os/os.h"
 #include "core/templates/local_vector.h"
 #include "drivers/rasterizer_common/batch/rasterizer_batcher_enum.h"
+#include "rasterizer_canvas_batcher_math.h"
+#include "rasterizer_canvas_batcher_types.h"
 #include "rasterizer_canvas_batcher_watermark.h"
 #include "drivers/rasterizer_common/rasterizer_array.h"
 #include "drivers/rasterizer_common/rasterizer_asserts.h"
@@ -43,210 +45,33 @@
 template <typename T_API>
 class RasterizerCanvasBatcherCommon {
 public:
-	// used to determine whether we use hardware transform (none)
-	// software transform all verts, or software transform just a translate
-	// (no rotate or scale)
-	enum TransformMode {
-		TM_NONE,
-		TM_ALL,
-		TM_TRANSLATE,
-	};
+	// Transforms
+	using TransformMode = CanvasBatcher2D::TransformMode;
+	static constexpr TransformMode TM_NONE = CanvasBatcher2D::TM_NONE;
+	static constexpr TransformMode TM_ALL = CanvasBatcher2D::TM_ALL;
+	static constexpr TransformMode TM_TRANSLATE = CanvasBatcher2D::TM_TRANSLATE;
 
-	// pod versions of vector and color and RID, need to be 32 bit for vertex format
-	struct BatchVector2 {
-		float x, y;
-		void set(float xx, float yy) {
-			x = xx;
-			y = yy;
-		}
-		void set(const Vector2 &p_o) {
-			x = p_o.x;
-			y = p_o.y;
-		}
-		void to(Vector2 &r_o) const {
-			r_o.x = x;
-			r_o.y = y;
-		}
-	};
+	// Batcher data types
+	using BatchVector2 = CanvasBatcher2D::BatchVector2;
+	using BatchColor = CanvasBatcher2D::BatchColor;
 
-	// Updated from `float`s
-	// to `uint8_t`s for performance.
-	struct BatchColor {
-		uint8_t r, g, b, a;
+	// Batch FVFs
+	using BatchVertex = CanvasBatcher2D::BatchVertex;
+	using BatchVertexColored = CanvasBatcher2D::BatchVertexColored;
+	using BatchVertexLightAngled = CanvasBatcher2D::BatchVertexLightAngled;
+	using BatchVertexModulated = CanvasBatcher2D::BatchVertexModulated;
+	using BatchTransform = CanvasBatcher2D::BatchTransform;
+	using BatchVertexLarge = CanvasBatcher2D::BatchVertexLarge;
 
-		void set_white() {
-			r = 255;
-			g = 255;
-			b = 255;
-			a = 255;
-		}
-		void set(const Color &p_c) {
-			r = (uint8_t)CLAMP(p_c.r * 255.0f, 0.0f, 255.0f);
-			g = (uint8_t)CLAMP(p_c.g * 255.0f, 0.0f, 255.0f);
-			b = (uint8_t)CLAMP(p_c.b * 255.0f, 0.0f, 255.0f);
-			a = (uint8_t)CLAMP(p_c.a * 255.0f, 0.0f, 255.0f);
-		}
-		void set(float rr, float gg, float bb, float aa) {
-			r = (uint8_t)CLAMP(rr * 255.0f, 0.0f, 255.0f);
-			g = (uint8_t)CLAMP(gg * 255.0f, 0.0f, 255.0f);
-			b = (uint8_t)CLAMP(bb * 255.0f, 0.0f, 255.0f);
-			a = (uint8_t)CLAMP(aa * 255.0f, 0.0f, 255.0f);
-		}
-		bool operator==(const BatchColor &p_c) const {
-			return (r == p_c.r) && (g == p_c.g) && (b == p_c.b) && (a == p_c.a);
-		}
-		bool operator!=(const BatchColor &p_c) const { return !(*this == p_c); }
-		bool equals(const Color &p_c) const {
-			return (r == (uint8_t)CLAMP(p_c.r * 255.0f, 0.0f, 255.0f)) &&
-					(g == (uint8_t)CLAMP(p_c.g * 255.0f, 0.0f, 255.0f)) &&
-					(b == (uint8_t)CLAMP(p_c.b * 255.0f, 0.0f, 255.0f)) &&
-					(a == (uint8_t)CLAMP(p_c.a * 255.0f, 0.0f, 255.0f));
-		}
-		const uint8_t *get_data() const { return &r; }
-
-#if defined(TOOLS_ENABLED) && defined(DEBUG_ENABLED)
-		String to_string() const {
-			return "{" + itos(r) + " " + itos(g) + " " + itos(b) + " " + itos(a) + "}";
-		}
-#endif
-	};
-
-	// simplest FVF - local or baked position
-	struct BatchVertex {
-		// must be 32 bit pod
-		BatchVector2 pos;
-		BatchVector2 uv;
-	};
-
-	// simple FVF but also incorporating baked color
-	struct BatchVertexColored {
-		BatchVector2 pos;
-		BatchVector2 uv;
-
-		// must be 32-bit pod
-		BatchColor col;
-	};
-
-	// if we are using normal mapping, we need light angles to be sent
-	struct BatchVertexLightAngled {
-		BatchVector2 pos;
-		BatchVector2 uv;
-		BatchColor col;
-
-		// must be pod
-		float light_angle;
-	};
-
-	// CUSTOM SHADER vertex formats. These are larger but will probably
-	// be needed with custom shaders in order to have the data accessible in the shader.
-
-	// if we are using COLOR in vertex shader but not position (VERTEX)
-	struct BatchVertexModulated {
-		BatchVector2 pos;
-		BatchVector2 uv;
-		BatchColor col;
-		BatchColor modulate;
-	};
-
-	struct BatchTransform {
-		BatchVector2 translate;
-		BatchVector2 basis[2];
-	};
-
-	// last resort, specially for custom shader, we put everything possible into a huge FVF
-	// not very efficient, but better than no batching at all.
-	struct BatchVertexLarge {
-		BatchVector2 pos;
-		BatchVector2 uv;
-		BatchColor col;
-		BatchColor modulate;
-
-		// must be pod
-		BatchTransform transform;
-	};
-
-	// Batch should be as small as possible, and ideally nicely aligned (is 32 bytes at the moment)
-	struct Batch {
-		BatcherEnums::BatchType type; // should be 16 bit
-		uint16_t batch_texture_id;
-
-		// also item reference number
-		RendererCanvasRender::Item::Command *first_command;
-
-		// in the case of DEFAULT, this is num commands.
-		// with rects, is number of command and rects.
-		// with lines, is number of lines
-		uint32_t num_commands;
-
-		// first vertex of this batch in the vertex lists
-		uint32_t first_vert;
-
-		BatchColor color;
-
-		const RendererCanvasRender::Item *item;
-	};
-
-	struct BatchTex {
-		// TODO: update this. Right now we only handle texture and normal, which should be merged into a single canvas texture
-		//			we should also switch to RS::CanvasItemTextureFilter and RS::CanvasItemTextureRepeat
-
-		enum TileMode : uint32_t {
-			TILE_OFF,
-			TILE_NORMAL,
-			TILE_FORCE_REPEAT,
-		};
-		RID RID_texture;
-		RID RID_normal;
-		TileMode tile_mode;
-		BatchVector2 tex_pixel_size;
-		uint32_t flags;
-	};
-
-	// items in a list to be sorted prior to joining
-	struct BSortItem {
-		// have a function to keep as pod, rather than operator
-		void assign(const BSortItem &o) {
-			item = o.item;
-			z_index = o.z_index;
-		}
-		RendererCanvasRender::Item *item;
-		int z_index;
-	};
-
-	// batch item may represent 1 or more items
-	struct BItemJoined {
-		uint32_t first_item_ref;
-		uint32_t num_item_refs;
-
-		Rect2 bounding_rect;
-
-		// note the z_index  may only be correct for the first of the joined item references
-		// this has implications for light culling with z ranged lights.
-		int16_t z_index;
-
-		// these are defined in BatcherEnums::BatchFlags
-		uint16_t flags;
-
-		// we are always splitting items with lots of commands,
-		// and items with unhandled primitives (default)
-		bool use_hardware_transform() const { return num_item_refs == 1; }
-	};
-
-	struct BItemRef {
-		RendererCanvasRender::Item *item;
-		Color final_modulate;
-	};
-
-	struct BLightRegion {
-		void reset() {
-			light_bitfield = 0;
-			shadow_bitfield = 0;
-			too_many_lights = false;
-		}
-		uint64_t light_bitfield;
-		uint64_t shadow_bitfield;
-		bool too_many_lights; // we can only do light region optimization if there are 64 or less lights
-	};
+	// Batch data
+	using Batch = CanvasBatcher2D::Batch;
+	using BatchTex = CanvasBatcher2D::BatchTex;
+	using BSortItem = CanvasBatcher2D::BSortItem;
+	using BItemJoined = CanvasBatcher2D::BItemJoined;
+	using BItemRef = CanvasBatcher2D::BItemRef;
+	using BLightRegion = CanvasBatcher2D::BLightRegion;
+	using PolyData = CanvasBatcher2D::PolyData;
+	using PolygonBuffers = CanvasBatcher2D::PolygonBuffers;
 
 	struct BatchData {
 		BatchData() {
@@ -542,6 +367,9 @@ protected:
 	void batch_canvas_render_items_begin(const Color &p_modulate, RendererCanvasRender::Light *p_light, const Transform2D &p_base_transform);
 	void batch_canvas_render_items_end();
 	void batch_canvas_render_items(RendererCanvasRender::Item *p_item_list, int p_z, const Color &p_modulate, RendererCanvasRender::Light *p_light, const Transform2D &p_base_transform);
+	void batch_canvas_render_items_all(RID p_to_render_target, RendererCanvasRender::Item *p_item_list, const Color &p_modulate, RendererCanvasRender::Light *p_light_list, RendererCanvasRender::Light *p_directional_light_list, const Transform2D &p_canvas_transform);
+	void batch_canvas_render_items_implementation(RendererCanvasRender::Item *p_item_list, int p_z, const Color &p_modulate, RendererCanvasRender::Light *p_light, const Transform2D &p_base_transform);
+	bool _batch_resolve_upload_payload_2d(uint32_t &r_bytes, const void *&r_data_ptr) const;
 
 	void record_items(RendererCanvasRender::Item *p_item_list, int p_z);
 	bool try_join_item(RendererCanvasRender::Item *p_ci, RenderItemState &r_ris, bool &r_batch_break);
