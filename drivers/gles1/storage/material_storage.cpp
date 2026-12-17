@@ -1610,7 +1610,7 @@ void MaterialStorage::shader_set_code(RID p_shader, const String &p_code) {
 		new_mode = RS::SHADER_SKY;
 	} else {
 		new_mode = RS::SHADER_MAX;
-		ERR_PRINT("shader type " + mode_string + " not supported in OpenGL renderer");
+		ERR_PRINT("shader type " + mode_string + " not supported in the GLES3 driver");
 	}
 
 	if (new_mode != shader->mode) {
