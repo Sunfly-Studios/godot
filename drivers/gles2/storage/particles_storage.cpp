@@ -676,15 +676,21 @@ void ParticlesStorage::particles_set_view_axis(RID p_particles, const Vector3 &p
 	}
 #endif
 
+	if (!GLES2_CONFIG->support_transform_feedback) {
+		return;
+	}
+
 	GLint prev_fbo = 0;
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
 	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: glGetIntegerv GL_FRAMEBUFFER_BINDING");
 
 	glEnable(GL_RASTERIZER_DISCARD);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: glEnable GL_RASTERIZER_DISCARD");
 	GLES2::TextureStorage::get_singleton()->bind_framebuffer(GLES2::TextureStorage::system_fbo);
 	_particles_update_instance_buffer(particles, axis, p_up_axis);
 	SWAP(particles->front_instance_buffer, particles->back_instance_buffer);
 	glDisable(GL_RASTERIZER_DISCARD);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: glDisable GL_RASTERIZER_DISCARD");
 
 	GLES2::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
 	GL_CHECK_ERROR("GLES2::ParticlesStorage::particles_set_view_axis: restore FBO");
@@ -919,12 +925,25 @@ void ParticlesStorage::update_particles() {
 		return;
 	}
 
+	if (!GLES2_CONFIG->support_transform_feedback) {
+		WARN_PRINT_ONCE("GLES2: GPUParticles require transform feedback, which is not supported by this driver.");
+		while (particle_update_list.first()) {
+			Particles *particles = particle_update_list.first()->self();
+			particle_update_list.remove(particle_update_list.first());
+			if (particles) {
+				particles->dirty = false;
+			}
+		}
+		return;
+	}
+
 	RENDER_TIMESTAMP("Update GPUParticles GLES2");
 	GLint prev_fbo = 0;
 	glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prev_fbo);
 	GL_CHECK_ERROR("GLES2::ParticlesStorage::update_particles: glGetIntegerv GL_FRAMEBUFFER_BINDING");
 
 	glEnable(GL_RASTERIZER_DISCARD);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::update_particles: glEnable GL_RASTERIZER_DISCARD");
 	GLES2::TextureStorage::get_singleton()->bind_framebuffer(GLES2::TextureStorage::system_fbo);
 
 	while (particle_update_list.first()) {
@@ -1065,6 +1084,7 @@ void ParticlesStorage::update_particles() {
 	}
 
 	glDisable(GL_RASTERIZER_DISCARD);
+	GL_CHECK_ERROR("GLES2::ParticlesStorage::update_particles: glDisable GL_RASTERIZER_DISCARD");
 	GLES2::TextureStorage::get_singleton()->bind_framebuffer(prev_fbo);
 	GL_CHECK_ERROR("GLES2::ParticlesStorage::update_particles: restore FBO");
 }
