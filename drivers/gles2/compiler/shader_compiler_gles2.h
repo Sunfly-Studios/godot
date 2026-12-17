@@ -55,6 +55,7 @@ private:
 	HashSet<StringName> used_flag_pointers;
 	HashSet<StringName> used_rmode_defines;
 	HashSet<StringName> internal_functions;
+	bool in_const_initializer = false;
 
 	ShaderCompiler::DefaultIdentifierActions actions;
 

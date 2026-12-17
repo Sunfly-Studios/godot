@@ -492,9 +492,10 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 			// structs
 			for (int i = 0; i < snode->vstructs.size(); i++) {
 				ShaderLanguage::StructNode *stnode = snode->vstructs[i].shader_struct;
+				String struct_id = _mkid(snode->vstructs[i].name);
 				String gcode;
 				gcode += "struct ";
-				gcode += _mkid(snode->vstructs[i].name);
+				gcode += struct_id;
 				gcode += " {\n";
 				for (ShaderLanguage::MemberNode *mnode : stnode->members) {
 					gcode += "\t";
@@ -514,6 +515,44 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 					gcode += ";\n";
 				}
 				gcode += "};\n";
+
+				// Emit explicit constructor helper since some older drivers
+				// hit assertion failures on synthetic struct constructors.
+				gcode += struct_id + " _ctor_" + struct_id + "(";
+				int m = 0;
+				for (ShaderLanguage::MemberNode *mnode : stnode->members) {
+					if (m > 0) {
+						gcode += ", ";
+					}
+					gcode += _prestr(mnode->precision);
+					if (mnode->datatype == ShaderLanguage::TYPE_STRUCT) {
+						gcode += _mkid(mnode->struct_name);
+					} else {
+						gcode += _typestr(mnode->datatype);
+					}
+					gcode += " p" + itos(m);
+					if (mnode->array_size > 0) {
+						gcode += "[" + itos(mnode->array_size) + "]";
+					}
+					m++;
+				}
+				gcode += ") {\n";
+				gcode += "\t" + struct_id + " _s;\n";
+				m = 0;
+				for (ShaderLanguage::MemberNode *mnode : stnode->members) {
+					String member_id = _mkid(mnode->name);
+					if (mnode->array_size > 0) {
+						gcode += "\tfor (int _i = 0; _i < " + itos(mnode->array_size) + "; _i++) {\n";
+						gcode += "\t\t_s." + member_id + "[_i] = p" + itos(m) + "[_i];\n";
+						gcode += "\t}\n";
+					} else {
+						gcode += "\t_s." + member_id + " = p" + itos(m) + ";\n";
+					}
+					m++;
+				}
+				gcode += "\treturn _s;\n";
+				gcode += "}\n";
+				
 				vertex_global += gcode;
 				fragment_global += gcode;
 			}
@@ -533,7 +572,10 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 					gcode += "[" + itos(snode->vconstants[i].array_size) + "]";
 				}
 				gcode += "=";
+				bool prev_const = in_const_initializer;
+				in_const_initializer = true;
 				gcode += _dump_node_code(snode->vconstants[i].initializer, p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
+				in_const_initializer = prev_const;
 				gcode += ";\n";
 				vertex_global += gcode;
 				fragment_global += gcode;
@@ -705,19 +747,36 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 
 				if (!var_dec_node->declarations[i].initializer.is_empty()) {
 					declaration += " = ";
+					bool prev_const = in_const_initializer;
+					if (var_dec_node->is_const) {
+						in_const_initializer = true;
+					}
 
-					if (var_dec_node->declarations[i].single_expression) {
-						// Standard assignment (e.g., float a = 1.0;)
+					const bool is_array = (var_dec_node->declarations[i].size > 0 || var_dec_node->declarations[i].size_expression);
+					const bool is_same_struct_expr = (
+						!is_array &&
+						var_dec_node->datatype == ShaderLanguage::TYPE_STRUCT &&
+						var_dec_node->declarations[i].initializer.size() == 1 &&
+						var_dec_node->declarations[i].initializer[0]->get_datatype() == ShaderLanguage::TYPE_STRUCT &&
+						var_dec_node->declarations[i].initializer[0]->get_datatype_name() == var_dec_node->struct_name
+					);
+
+					if (var_dec_node->declarations[i].single_expression || is_same_struct_expr) {
+						// Standard assignment (e.g., float a = 1.0; or StructA a = make_struct_a();)
 						declaration += _dump_node_code(var_dec_node->declarations[i].initializer[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning);
 					} else {
 						// Initializer list constructor (e.g., vec2(1.0, 2.0) or float[](1.0, 2.0))
 						if (var_dec_node->datatype == ShaderLanguage::TYPE_STRUCT) {
-							declaration += _mkid(var_dec_node->struct_name);
+							if (!is_array && !in_const_initializer) {
+								declaration += "_ctor_" + _mkid(var_dec_node->struct_name);
+							} else {
+								declaration += _mkid(var_dec_node->struct_name);
+							}
 						} else {
 							declaration += _typestr(var_dec_node->datatype);
 						}
 
-						if (var_dec_node->declarations[i].size > 0 || var_dec_node->declarations[i].size_expression) {
+						if (is_array) {
 							declaration += "[]";
 						}
 
@@ -730,6 +789,8 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 						}
 						declaration += ")";
 					}
+
+					in_const_initializer = prev_const;
 				}
 			}
 
@@ -954,7 +1015,11 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 
 					if (op_node->op == ShaderLanguage::OP_CONSTRUCT || op_node->op == ShaderLanguage::OP_STRUCT) {
 						if (op_node->get_datatype() == ShaderLanguage::TYPE_STRUCT || op_node->op == ShaderLanguage::OP_STRUCT) {
-							code += _mkid(var_node->name);
+							if (!in_const_initializer) {
+								code += "_ctor_" + _mkid(var_node->name);
+							} else {
+								code += _mkid(var_node->name);
+							}
 						} else {
 							code += _typestr(op_node->get_datatype());
 						}
@@ -1260,6 +1325,7 @@ Error ShaderCompilerGLES2::compile(RS::ShaderMode p_mode, const String &p_code, 
 	used_name_defines.clear();
 	used_rmode_defines.clear();
 	used_flag_pointers.clear();
+	in_const_initializer = false;
 
 	_dump_node_code(parser.get_shader(), 1, r_gen_code, *p_actions, actions, false);
 
