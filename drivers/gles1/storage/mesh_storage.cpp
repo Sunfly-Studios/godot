@@ -712,10 +712,12 @@ void MeshStorage::mesh_surface_update_vertex_region(RID p_mesh, int p_surface, i
 	}
 
 	const bool is_cl = GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl;
-	const bool needs_decompression = (s->vertex_count > 0 &&
+	const bool needs_decompression = (
+		s->vertex_count > 0 &&
+		s->uncompressed_stride > 0 &&
 		(is_cl ||
-			s->original_attribute_data.size() != (int64_t)s->attribute_buffer_size ||
-			(s->original_format & RS::ARRAY_FLAG_COMPRESS_ATTRIBUTES) != 0)
+			s->original_vertex_data.size() != (int64_t)s->vertex_buffer_size ||
+			(s->original_format & (RS::ARRAY_FLAG_COMPRESS_ATTRIBUTES | RS::ARRAY_FORMAT_NORMAL | RS::ARRAY_FORMAT_TANGENT)) != 0)
 	);
 
 	if (needs_decompression && p_offset + data_size <= (uint64_t)s->original_vertex_data.size()) {
