@@ -1247,6 +1247,18 @@ protected:
 
 		float fallback_sky_uvw_cache[12] = {};
 		GLuint fallback_sky_uvw_vbo = 0;
+
+		// Pre-computed equirectangular sphere dome for PanoramaSkyMaterial.
+		float *panorama_verts = nullptr;
+		float *panorama_uvs = nullptr;
+		GLES1::GLfixed_t *panorama_verts_x = nullptr;
+		GLES1::GLfixed_t *panorama_uvs_x = nullptr;
+		uint16_t *panorama_indices = nullptr;
+		uint32_t panorama_vertex_count = 0;
+		uint32_t panorama_index_count = 0;
+		GLuint panorama_verts_vbo = 0;
+		GLuint panorama_uvs_vbo = 0;
+		GLuint panorama_indices_ibo = 0;
 	} sky_globals;
 
 	struct Sky {
@@ -1316,6 +1328,8 @@ protected:
 	void _update_dirty_skys();
 	void _update_sky_sun_texture(Sky *p_sky, float p_sun_size);
 	void _draw_sky_suns(Sky *p_sky, float p_scale, float p_energy_multiplier);
+	void _draw_panorama_sky_dome(const GLES1::PanoramaSkyMaterialState *p_state, const Projection &p_projection, const Basis &p_sky_basis, float p_scale, float p_energy_multiplier);
+	void _update_physical_sky_radiance(Sky *p_sky, const GLES1::PhysicalSkyMaterialState *p_state);
 	void _update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier);
 	void _draw_sky(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier, float p_luminance_multiplier, bool p_use_multiview, bool p_flip_y, bool p_apply_color_adjustments_in_post);
 	void _free_sky_data(Sky *p_sky);

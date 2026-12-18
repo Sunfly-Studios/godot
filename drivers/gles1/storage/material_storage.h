@@ -46,6 +46,8 @@
 #include "drivers/gles1/storage/materials/3d/standard_material_3d.h"
 #include "drivers/gles1/storage/materials/3d/orm_material_3d.h"
 #include "drivers/gles1/storage/materials/particles/particle_process_material_state.h"
+#include "drivers/gles1/storage/materials/sky/panorama_sky_material.h"
+#include "drivers/gles1/storage/materials/sky/physical_sky_material.h"
 #include "drivers/gles1/shaders/canvas.glsl.gen.h"
 #include "drivers/gles1/shaders/particles.glsl.gen.h"
 #include "drivers/gles1/shaders/scene.glsl.gen.h"
@@ -239,6 +241,11 @@ struct SkyShaderData : public ShaderData {
 	bool uses_quarter_res;
 	bool uses_light;
 
+	// PanoramaSkyMaterial and PhysicalSkyMaterial detection flags.
+	bool is_panorama_sky;
+	bool panorama_filter_linear;
+	bool is_physical_sky;
+
 	virtual void set_code(const String &p_Code);
 	virtual bool is_animated() const;
 	virtual bool casts_shadows() const;
@@ -252,6 +259,9 @@ ShaderData *_create_sky_shader_func();
 struct SkyMaterialData : public MaterialData {
 	SkyShaderData *shader_data = nullptr;
 	bool uniform_set_updated = false;
+
+	PanoramaSkyMaterialState *panorama_state = nullptr;
+	PhysicalSkyMaterialState *physical_state = nullptr;
 
 	virtual void set_render_priority(int p_priority) {}
 	virtual void set_next_pass(RID p_pass) {}

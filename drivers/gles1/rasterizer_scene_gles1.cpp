@@ -420,6 +420,113 @@ void sky() {
 	}
 
 	{
+		// Pre-compute equirectangular latitude-longitude sphere for PanoramaSkyMaterial.
+		// Seam vertices are duplicated (u = 0.0 and u = 1.0) so GL_CLAMP_TO_EDGE wraps cleanly
+		// on hardware without NPOT repeat support.
+		constexpr uint32_t PANO_RINGS = 24;
+		constexpr uint32_t PANO_SEGMENTS = 48;
+		constexpr uint32_t PANO_VERTS = (PANO_RINGS + 1) * (PANO_SEGMENTS + 1);
+		constexpr uint32_t PANO_INDICES = PANO_RINGS * PANO_SEGMENTS * 6;
+
+		sky_globals.panorama_vertex_count = PANO_VERTS;
+		sky_globals.panorama_index_count = PANO_INDICES;
+		sky_globals.panorama_verts = memnew_arr(float, PANO_VERTS * 3);
+		sky_globals.panorama_uvs = memnew_arr(float, PANO_VERTS * 2);
+		sky_globals.panorama_indices = memnew_arr(uint16_t, PANO_INDICES);
+
+		uint32_t v_idx = 0;
+		for (uint32_t r = 0; r <= PANO_RINGS; r++) {
+			const float v = static_cast<float>(r) / static_cast<float>(PANO_RINGS);
+			const float theta = v * static_cast<float>(Math_PI);
+			const float sin_theta = Math::sin(theta);
+			const float cos_theta = Math::cos(theta);
+
+			for (uint32_t s = 0; s <= PANO_SEGMENTS; s++) {
+				const float u = static_cast<float>(s) / static_cast<float>(PANO_SEGMENTS);
+				const float phi = u * static_cast<float>(Math_TAU);
+
+				// Match sky.glsl SKY_COORDS: atan(cube_normal.x, -cube_normal.z), acos(cube_normal.y).
+				sky_globals.panorama_verts[v_idx * 3 + 0] = sin_theta * Math::sin(phi);
+				sky_globals.panorama_verts[v_idx * 3 + 1] = cos_theta;
+				sky_globals.panorama_verts[v_idx * 3 + 2] = -sin_theta * Math::cos(phi);
+
+				sky_globals.panorama_uvs[v_idx * 2 + 0] = u;
+				sky_globals.panorama_uvs[v_idx * 2 + 1] = v;
+				v_idx++;
+			}
+		}
+
+		uint32_t i_idx = 0;
+		for (uint32_t r = 0; r < PANO_RINGS; r++) {
+			for (uint32_t s = 0; s < PANO_SEGMENTS; s++) {
+				const uint16_t i0 = static_cast<uint16_t>(r * (PANO_SEGMENTS + 1) + s);
+				const uint16_t i1 = static_cast<uint16_t>(i0 + 1);
+				const uint16_t i2 = static_cast<uint16_t>((r + 1) * (PANO_SEGMENTS + 1) + s);
+				const uint16_t i3 = static_cast<uint16_t>(i2 + 1);
+
+				sky_globals.panorama_indices[i_idx++] = i0;
+				sky_globals.panorama_indices[i_idx++] = i2;
+				sky_globals.panorama_indices[i_idx++] = i1;
+
+				sky_globals.panorama_indices[i_idx++] = i1;
+				sky_globals.panorama_indices[i_idx++] = i2;
+				sky_globals.panorama_indices[i_idx++] = i3;
+			}
+		}
+
+		if (RasterizerGLES1::is_cl()) {
+			sky_globals.panorama_verts_x = memnew_arr(GLES1::GLfixed_t, PANO_VERTS * 3);
+			for (uint32_t k = 0; k < PANO_VERTS * 3; k++) {
+				sky_globals.panorama_verts_x[k] = _gl_float_to_fixed16(sky_globals.panorama_verts[k]);
+			}
+			sky_globals.panorama_uvs_x = memnew_arr(GLES1::GLfixed_t, PANO_VERTS * 2);
+			for (uint32_t k = 0; k < PANO_VERTS * 2; k++) {
+				sky_globals.panorama_uvs_x[k] = _gl_float_to_fixed16(sky_globals.panorama_uvs[k]);
+			}
+		}
+
+		if (GLES1_CONFIG->support_vbo) {
+			GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+			const void *verts_src = RasterizerGLES1::is_cl() ? static_cast<const void *>(sky_globals.panorama_verts_x) : static_cast<const void *>(sky_globals.panorama_verts);
+			const void *uvs_src = RasterizerGLES1::is_cl() ? static_cast<const void *>(sky_globals.panorama_uvs_x) : static_cast<const void *>(sky_globals.panorama_uvs);
+			const uint32_t vert_bytes = PANO_VERTS * 3 * (RasterizerGLES1::is_cl() ? sizeof(GLES1::GLfixed_t) : sizeof(float));
+			const uint32_t uv_bytes = PANO_VERTS * 2 * (RasterizerGLES1::is_cl() ? sizeof(GLES1::GLfixed_t) : sizeof(float));
+			const uint32_t idx_bytes = PANO_INDICES * sizeof(uint16_t);
+
+			glGenBuffers(1, &sky_globals.panorama_verts_vbo);
+			if (sky_globals.panorama_verts_vbo != 0) {
+				glBindBuffer(GL_ARRAY_BUFFER, sky_globals.panorama_verts_vbo);
+				if (!utils->buffer_allocate_data(GL_ARRAY_BUFFER, sky_globals.panorama_verts_vbo, vert_bytes, verts_src, GL_STATIC_DRAW, "Sky panorama verts", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+					glDeleteBuffers(1, &sky_globals.panorama_verts_vbo);
+					sky_globals.panorama_verts_vbo = 0;
+				}
+			}
+
+			glGenBuffers(1, &sky_globals.panorama_uvs_vbo);
+			if (sky_globals.panorama_uvs_vbo != 0) {
+				glBindBuffer(GL_ARRAY_BUFFER, sky_globals.panorama_uvs_vbo);
+				if (!utils->buffer_allocate_data(GL_ARRAY_BUFFER, sky_globals.panorama_uvs_vbo, uv_bytes, uvs_src, GL_STATIC_DRAW, "Sky panorama UVs", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+					glDeleteBuffers(1, &sky_globals.panorama_uvs_vbo);
+					sky_globals.panorama_uvs_vbo = 0;
+				}
+			}
+
+			glGenBuffers(1, &sky_globals.panorama_indices_ibo);
+			if (sky_globals.panorama_indices_ibo != 0) {
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sky_globals.panorama_indices_ibo);
+				if (!utils->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, sky_globals.panorama_indices_ibo, idx_bytes, sky_globals.panorama_indices, GL_STATIC_DRAW, "Sky panorama indices", VRAM_DOMAIN_SCENE_PERSISTENT)) {
+					glDeleteBuffers(1, &sky_globals.panorama_indices_ibo);
+					sky_globals.panorama_indices_ibo = 0;
+				}
+			}
+
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+		}
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::initialize: panorama sky dome setup");
+	}
+
+	{
 		// Default 3D material and shader
 		scene_globals.default_shader = material_storage->shader_allocate();
 		material_storage->shader_initialize(scene_globals.default_shader);
@@ -1441,10 +1548,6 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	bool use_fbo = sky && sky->radiance != 0 && GLES1_CONFIG->support_cubemap && GLES1_CONFIG->support_fbo;
 
 	if (use_fbo || !sky) {
-		// We need UV coordinates to sample the sky texture, and colors for fallback.
-		_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_TEXCOORD | GL_CLIENT_STATE_COLOR);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: Client State hardened (Quad)");
-
 		float *uvw_ptr = sky ? sky->sky_uvw_cache : sky_globals.fallback_sky_uvw_cache;
 		uint8_t quad_colors[16] = {};
 
@@ -1557,6 +1660,10 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glDrawArrays (Quad)");
 
+	} else if (sky && material_data->panorama_state) {
+		// Fallback when FBOs or cubemaps are unavailable.
+		const float z_scale = p_projection.get_z_far() * 0.95f;
+		_draw_panorama_sky_dome(material_data->panorama_state, camera, sky_transform.inverse(), z_scale, p_sky_energy_multiplier);
 	} else {
 		// Draw the pre-calculated CPU sky dome (16x16 grid sphere) for the fallback sky
 		// We only need the vertices (radiance_uvw) and colors (radiance_colors)
@@ -1612,7 +1719,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		glDrawArrays(GL_TRIANGLES, 0, NUM_VERTICES * MAX_SKY_PROCESSING_LAYERS);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glDrawArrays (Dome)");
 
-		if (sky && sky_globals.directional_light_count > 0) {
+		if (sky && !material_data->physical_state && sky_globals.directional_light_count > 0) {
 			_draw_sky_suns(sky, 0.7f, p_sky_energy_multiplier);
 		}
 	}
@@ -1869,6 +1976,133 @@ void RasterizerSceneGLES1::_draw_sky_suns(Sky *p_sky, float p_scale, float p_ene
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky_suns: cleanup");
 }
 
+void RasterizerSceneGLES1::_draw_panorama_sky_dome(const GLES1::PanoramaSkyMaterialState *p_state, const Projection &p_projection, const Basis &p_sky_basis, float p_scale, float p_energy_multiplier) {
+	if (!p_state || sky_globals.panorama_index_count == 0) {
+		return;
+	}
+
+	// Bind the 2D panorama texture on TU0 (or default black if unassigned).
+	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();
+	RID tex_rid = p_state->panorama_tex.is_valid() ? p_state->panorama_tex : texture_storage->texture_gl_get_default(GLES1::DEFAULT_GL_TEXTURE_BLACK);
+	const RS::CanvasItemTextureFilter filter = p_state->filter_linear ? RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR : RS::CANVAS_ITEM_TEXTURE_FILTER_NEAREST;
+
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+		glClientActiveTexture(GL_TEXTURE0);
+	}
+	texture_storage->texture_bind_and_validate(tex_rid, GL_TEXTURE0, filter, RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+	// Modulate by material exposure and environment sky energy multiplier.
+	const float energy = CLAMP(p_state->exposure * p_energy_multiplier, 0.0f, 1.0f);
+	GLES1::Router::color4(energy, energy, energy, 1.0f);
+
+	// Disable culling while rendering the interior of the sphere so Y-flip/reverse-cull never hides it.
+	const RS::CullMode prev_cull = scene_state.cull_mode;
+	scene_state.set_gl_cull_mode(RS::CULL_MODE_DISABLED);
+
+	GLMatrixScope proj_scope_pano(GL_PROJECTION);
+	GLES1::Router::load_matrix(_gl_load_projection(p_projection));
+
+	GLMatrixScope mod_scope_pano(GL_MODELVIEW);
+	Transform3D sky_matrix;
+	sky_matrix.basis = p_sky_basis;
+	sky_matrix.basis.scale(Vector3(p_scale, p_scale, p_scale));
+	GLES1::Router::load_matrix(_gl_load_transform(sky_matrix));
+
+	_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_TEXCOORD);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_panorama_sky_dome: state and matrix setup");
+
+	const GLenum coord_type = _gl_is_fixed_coord_type();
+	const bool use_vbo = (
+		GLES1_CONFIG->support_vbo &&
+		sky_globals.panorama_verts_vbo != 0 &&
+		sky_globals.panorama_uvs_vbo != 0 &&
+		sky_globals.panorama_indices_ibo != 0
+	);
+
+	if (use_vbo) {
+		glBindBuffer(GL_ARRAY_BUFFER, sky_globals.panorama_verts_vbo);
+		glVertexPointer(3, coord_type, 0, nullptr);
+
+		glBindBuffer(GL_ARRAY_BUFFER, sky_globals.panorama_uvs_vbo);
+		glTexCoordPointer(2, coord_type, 0, nullptr);
+
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sky_globals.panorama_indices_ibo);
+		glDrawElements(GL_TRIANGLES, sky_globals.panorama_index_count, GL_UNSIGNED_SHORT, nullptr);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_panorama_sky_dome: glDrawElements VBO");
+
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+	} else {
+		if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+		}
+		if (RasterizerGLES1::is_cl() && sky_globals.panorama_verts_x && sky_globals.panorama_uvs_x) {
+			glVertexPointer(3, GL_FIXED, 0, sky_globals.panorama_verts_x);
+			glTexCoordPointer(2, GL_FIXED, 0, sky_globals.panorama_uvs_x);
+		} else {
+			glVertexPointer(3, GL_FLOAT, 0, sky_globals.panorama_verts);
+			glTexCoordPointer(2, GL_FLOAT, 0, sky_globals.panorama_uvs);
+		}
+		glDrawElements(GL_TRIANGLES, sky_globals.panorama_index_count, GL_UNSIGNED_SHORT, sky_globals.panorama_indices);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_panorama_sky_dome: glDrawElements Client");
+	}
+
+	// Clean up texture, color, and culling state.
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glDisable(GL_TEXTURE_2D);
+	_gl_set_client_states(0);
+	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+	scene_state.set_gl_cull_mode(prev_cull);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_panorama_sky_dome: cleanup");
+}
+
+void RasterizerSceneGLES1::_update_physical_sky_radiance(Sky *p_sky, const GLES1::PhysicalSkyMaterialState *p_state) {
+	if (!p_sky || !p_state || !sky_globals.radiance_uvw || !sky_globals.radiance_colors) {
+		return;
+	}
+
+	// Evaluate PhysicalSkyMaterial atmospheric scattering across the precomputed 6-face grid.
+	const GLES1::PhysicalSkyMaterialState &phys = *p_state;
+	const bool light0_enabled = (sky_globals.directional_light_count > 0 && sky_globals.directional_lights[0].enabled);
+	const Vector3 light0_dir = light0_enabled
+		? Vector3(sky_globals.directional_lights[0].direction[0], sky_globals.directional_lights[0].direction[1], sky_globals.directional_lights[0].direction[2])
+		: Vector3(0.0f, 1.0f, 0.0f);
+	const Color light0_col = light0_enabled
+		? Color(sky_globals.directional_lights[0].color[0], sky_globals.directional_lights[0].color[1], sky_globals.directional_lights[0].color[2], 1.0f)
+		: Color(1.0f, 1.0f, 1.0f, 1.0f);
+	const float light0_energy = light0_enabled ? sky_globals.directional_lights[0].energy : 0.0f;
+	const float light0_size = light0_enabled ? sky_globals.directional_lights[0].size : 0.0f;
+	const Ref<Image> night_sky_img = GLES1::PhysicalSkyMaterialProcessor::get_night_sky_image(phys.night_sky_tex);
+
+	// Derive ambient and hemisphere fill colors from zenith, horizon, and nadir samples.
+	const Color phys_top = GLES1::PhysicalSkyMaterialProcessor::evaluate_direction(phys, Vector3(0.0f, 1.0f, 0.0f), light0_enabled, light0_dir, light0_col, light0_energy, light0_size, night_sky_img);
+	const Color phys_horizon = GLES1::PhysicalSkyMaterialProcessor::evaluate_direction(phys, Vector3(0.0f, 0.0f, -1.0f), light0_enabled, light0_dir, light0_col, light0_energy, light0_size, night_sky_img);
+	const Color phys_bottom = GLES1::PhysicalSkyMaterialProcessor::evaluate_direction(phys, Vector3(0.0f, -1.0f, 0.0f), light0_enabled, light0_dir, light0_col, light0_energy, light0_size, night_sky_img);
+	p_sky->sky_top_color = phys_top;
+	p_sky->ground_bottom_color = phys_bottom;
+	p_sky->ambient_fallback = (phys_top + phys_horizon + phys_horizon + phys_bottom) * 0.25f;
+
+	for (int i = 0; i < MAX_SKY_PROCESSING_LAYERS; i++) {
+		for (int v = 0; v < NUM_VERTICES; v++) {
+			const Vector3 cube_normal(
+				sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 0],
+				sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 1],
+				sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 2]
+			);
+			const Color c = GLES1::PhysicalSkyMaterialProcessor::evaluate_direction(phys, cube_normal, light0_enabled, light0_dir, light0_col, light0_energy, light0_size, night_sky_img);
+
+			const int color_offset = (i * NUM_VERTICES + v) * 4;
+			sky_globals.radiance_colors[color_offset + 0] = static_cast<uint8_t>(CLAMP(c.r * 255.0f, 0.0f, 255.0f));
+			sky_globals.radiance_colors[color_offset + 1] = static_cast<uint8_t>(CLAMP(c.g * 255.0f, 0.0f, 255.0f));
+			sky_globals.radiance_colors[color_offset + 2] = static_cast<uint8_t>(CLAMP(c.b * 255.0f, 0.0f, 255.0f));
+			sky_globals.radiance_colors[color_offset + 3] = 255;
+		}
+	}
+}
+
 void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_projection, const Transform3D &p_transform, float p_sky_energy_multiplier) {
 	GLES1::MaterialStorage *material_storage = GLES1::MaterialStorage::get_singleton();
 	if (!is_environment(p_env)) {
@@ -1999,6 +2233,102 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: Client State hardened");
 		}
 
+		if (material_data->panorama_state) {
+			// Compute hemisphere and ambient fallback colors from the panorama image on CPU.
+			if (sky->processing_layer == 0) {
+				GLES1::PanoramaSkyMaterialProcessor::compute_hemisphere_ambient(
+					material_data->panorama_state->panorama_tex,
+					material_data->panorama_state->exposure,
+					sky->ambient_fallback,
+					sky->sky_top_color,
+					sky->ground_bottom_color
+				);
+			}
+
+			// Bake the equirectangular dome into the radiance cubemap
+			// faces when FBOs and cubemaps are supported.
+			if (use_fbo && sky->processing_layer < MAX_SKY_PROCESSING_LAYERS) {
+				static const Vector3 FACE_NORMALS[6] = {
+					Vector3(+1, 0, 0), Vector3(-1, 0, 0), Vector3(0, +1, 0),
+					Vector3(0, -1, 0), Vector3(0, 0, +1), Vector3(0, 0, -1)
+				};
+				static const Vector3 FACE_UP[6] = {
+					Vector3(0, -1, 0), Vector3(0, -1, 0), Vector3(0, 0, +1),
+					Vector3(0, 0, -1), Vector3(0, -1, 0), Vector3(0, -1, 0)
+				};
+
+				Projection face_proj;
+				face_proj.set_perspective(90.0f, 1.0f, 0.01f, 10.0f);
+
+				int first_face = 0;
+				int last_face = 5;
+				if (!update_single_frame) {
+					first_face = sky->processing_layer;
+					last_face = sky->processing_layer;
+				}
+
+				for (int i = first_face; i <= last_face; i++) {
+					// Stop baking remaining cubemap faces if the frame geometry budget is exhausted.
+					if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
+						break;
+					}
+
+					glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, sky->radiance, 0);
+					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: panorama glFramebufferTexture2DOES");
+
+					GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+					if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, 0);
+						if (sky->radiance != 0) {
+							GLES1::Utilities::get_singleton()->texture_free_data(sky->radiance);
+							sky->radiance = 0;
+						}
+						GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: detach incomplete panorama cubemap face");
+						use_fbo = false;
+						break;
+					}
+
+					const Basis face_basis = Basis::looking_at(FACE_NORMALS[i], FACE_UP[i]).transposed();
+					_draw_panorama_sky_dome(material_data->panorama_state, face_proj, face_basis, 1.0f, 1.0f);
+					_budget_record_geometry(RS::PRIMITIVE_TRIANGLES, sky_globals.panorama_index_count);
+				}
+			}
+
+			if (update_single_frame || !use_fbo) {
+				sky->processing_layer = MAX_SKY_PROCESSING_LAYERS;
+			} else {
+				sky->processing_layer++;
+			}
+
+			if (sky->processing_layer >= MAX_SKY_PROCESSING_LAYERS) {
+				if (use_fbo && GLES1_CONFIG->support_generate_mipmap) {
+					if (GLES1_CONFIG->max_texture_units > 1) {
+						glActiveTexture(GL_TEXTURE0);
+					}
+					glBindTexture(GL_TEXTURE_CUBE_MAP, sky->radiance);
+					glGenerateMipmapOES(GL_TEXTURE_CUBE_MAP_OES);
+					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: panorama glGenerateMipmapOES");
+
+					if (sky->mipmap_count > 0) {
+						GLES1::Router::tex_parameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+					}
+
+					glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: panorama unbind cubemap");
+				}
+
+				sky->processing_layer = MAX_SKY_PROCESSING_LAYERS + 1;
+				sky->baked_exposure = p_sky_energy_multiplier;
+				sky->reflection_dirty = false;
+			}
+
+			if (fbo_bound) {
+				GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: panorama restore GL state");
+			}
+			return;
+		}
+
 		// Pull sky parameters
 		Color sky_top_color = sky->sky_top_color;
 		Color sky_horizon_color = sky->sky_horizon_color;
@@ -2017,46 +2347,50 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 
 		// Only perform CPU math on the very first layer of processing.
 		if (sky->processing_layer == 0) {
-			// Average the sky colour
+			if (material_data->physical_state) {
+				_update_physical_sky_radiance(sky, material_data->physical_state);
+			} else {
+				// Average the sky colour
 
-			Color sky_top = sky_top_color * sky_energy;
-			Color sky_horizon = sky_horizon_color * sky_energy;
-			Color ground_horizon = ground_horizon_color * ground_energy;
-			Color ground_bottom = ground_bottom_color * ground_energy;
+				Color sky_top = sky_top_color * sky_energy;
+				Color sky_horizon = sky_horizon_color * sky_energy;
+				Color ground_horizon = ground_horizon_color * ground_energy;
+				Color ground_bottom = ground_bottom_color * ground_energy;
 
-			sky->ambient_fallback = (sky_top + sky_horizon + ground_horizon + ground_bottom) * (0.25f * exposure);
+				sky->ambient_fallback = (sky_top + sky_horizon + ground_horizon + ground_bottom) * (0.25f * exposure);
 
-			for (int i = 0; i < MAX_SKY_PROCESSING_LAYERS; i++) {
-				for (int v = 0; v < NUM_VERTICES; v++) {
-					Vector3 cube_normal;
-					cube_normal.x = sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 0];
-					cube_normal.y = sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 1];
-					cube_normal.z = sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 2];
+				for (int i = 0; i < MAX_SKY_PROCESSING_LAYERS; i++) {
+					for (int v = 0; v < NUM_VERTICES; v++) {
+						Vector3 cube_normal;
+						cube_normal.x = sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 0];
+						cube_normal.y = sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 1];
+						cube_normal.z = sky_globals.radiance_uvw[(i * NUM_VERTICES + v) * 3 + 2];
 
-					Color c;
-					float v_angle = Math::acos(CLAMP(cube_normal.y, -1.0f, 1.0f));
+						Color c;
+						float v_angle = Math::acos(CLAMP(cube_normal.y, -1.0f, 1.0f));
 
-					if (cube_normal.y >= 0.0f) {
-						float c_val = 1.0f - (v_angle / (Math_PI * 0.5f));
-						float blend = CLAMP(1.0f - Math::pow(1.0f - c_val, 1.0f / sky_curve), 0.0f, 1.0f);
-						c = sky_horizon_color.lerp(sky_top_color, blend) * sky_energy;
-					} else {
-						float c_val = (v_angle - (Math_PI * 0.5f)) / (Math_PI * 0.5f);
-						float blend = CLAMP(1.0f - Math::pow(1.0f - c_val, 1.0f / ground_curve), 0.0f, 1.0f);
-						c = ground_horizon_color.lerp(ground_bottom_color, blend) * ground_energy;
+						if (cube_normal.y >= 0.0f) {
+							float c_val = 1.0f - (v_angle / (Math_PI * 0.5f));
+							float blend = CLAMP(1.0f - Math::pow(1.0f - c_val, 1.0f / sky_curve), 0.0f, 1.0f);
+							c = sky_horizon_color.lerp(sky_top_color, blend) * sky_energy;
+						} else {
+							float c_val = (v_angle - (Math_PI * 0.5f)) / (Math_PI * 0.5f);
+							float blend = CLAMP(1.0f - Math::pow(1.0f - c_val, 1.0f / ground_curve), 0.0f, 1.0f);
+							c = ground_horizon_color.lerp(ground_bottom_color, blend) * ground_energy;
+						}
+
+						c *= exposure;
+
+						int color_offset = (i * NUM_VERTICES + v) * 4;
+						sky_globals.radiance_colors[color_offset + 0] = uint8_t(CLAMP(c.r * 255.0f, 0.0f, 255.0f));
+						sky_globals.radiance_colors[color_offset + 1] = uint8_t(CLAMP(c.g * 255.0f, 0.0f, 255.0f));
+						sky_globals.radiance_colors[color_offset + 2] = uint8_t(CLAMP(c.b * 255.0f, 0.0f, 255.0f));
+						sky_globals.radiance_colors[color_offset + 3] = 255;
 					}
-
-					c *= exposure;
-
-					int color_offset = (i * NUM_VERTICES + v) * 4;
-					sky_globals.radiance_colors[color_offset + 0] = uint8_t(CLAMP(c.r * 255.0f, 0.0f, 255.0f));
-					sky_globals.radiance_colors[color_offset + 1] = uint8_t(CLAMP(c.g * 255.0f, 0.0f, 255.0f));
-					sky_globals.radiance_colors[color_offset + 2] = uint8_t(CLAMP(c.b * 255.0f, 0.0f, 255.0f));
-					sky_globals.radiance_colors[color_offset + 3] = 255;
 				}
 			}
 
-			if (GLES1_CONFIG->support_vbo) {
+			if (GLES1_CONFIG->support_vbo && sky_globals.radiance_colors_vbo != 0) {
 				glBindBuffer(GL_ARRAY_BUFFER, sky_globals.radiance_colors_vbo);
 				glBufferSubData(GL_ARRAY_BUFFER, 0, 6 * NUM_VERTICES * 4 * sizeof(uint8_t), sky_globals.radiance_colors);
 				glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -7658,6 +7992,8 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 
 	// Buffers
 	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+
+	// Sky buffers
 	if (sky_globals.screen_triangle != 0) {
 		if (utils->has_buffer_data(sky_globals.screen_triangle)) {
 			utils->buffer_free_data(sky_globals.screen_triangle);
@@ -7709,7 +8045,54 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 		sky_globals.radiance_colors_vbo = 0;
 	}
 
+	// PanoramaSkyMaterial equirectangular dome buffers.
+	if (sky_globals.panorama_verts) {
+		memdelete_arr(sky_globals.panorama_verts);
+		sky_globals.panorama_verts = nullptr;
+	}
+	if (sky_globals.panorama_uvs) {
+		memdelete_arr(sky_globals.panorama_uvs);
+		sky_globals.panorama_uvs = nullptr;
+	}
+	if (sky_globals.panorama_verts_x) {
+		memdelete_arr(sky_globals.panorama_verts_x);
+		sky_globals.panorama_verts_x = nullptr;
+	}
+	if (sky_globals.panorama_uvs_x) {
+		memdelete_arr(sky_globals.panorama_uvs_x);
+		sky_globals.panorama_uvs_x = nullptr;
+	}
+	if (sky_globals.panorama_indices) {
+		memdelete_arr(sky_globals.panorama_indices);
+		sky_globals.panorama_indices = nullptr;
+	}
+	if (sky_globals.panorama_verts_vbo != 0) {
+		if (utils->has_buffer_data(sky_globals.panorama_verts_vbo)) {
+			utils->buffer_free_data(sky_globals.panorama_verts_vbo);
+		} else {
+			glDeleteBuffers(1, &sky_globals.panorama_verts_vbo);
+		}
+		sky_globals.panorama_verts_vbo = 0;
+	}
+	if (sky_globals.panorama_uvs_vbo != 0) {
+		if (utils->has_buffer_data(sky_globals.panorama_uvs_vbo)) {
+			utils->buffer_free_data(sky_globals.panorama_uvs_vbo);
+		} else {
+			glDeleteBuffers(1, &sky_globals.panorama_uvs_vbo);
+		}
+		sky_globals.panorama_uvs_vbo = 0;
+	}
+	if (sky_globals.panorama_indices_ibo != 0) {
+		if (utils->has_buffer_data(sky_globals.panorama_indices_ibo)) {
+			utils->buffer_free_data(sky_globals.panorama_indices_ibo);
+		} else {
+			glDeleteBuffers(1, &sky_globals.panorama_indices_ibo);
+		}
+		sky_globals.panorama_indices_ibo = 0;
+	}
+
 #ifdef TOOLS_ENABLED
+	// Gizmos
 	if (rotate_gizmo_border_vbo != 0) {
 		glDeleteBuffers(1, &rotate_gizmo_border_vbo);
 	}

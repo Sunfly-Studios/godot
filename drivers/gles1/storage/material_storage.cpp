@@ -2311,10 +2311,16 @@ void SkyShaderData::set_code(const String &p_code) {
 	uses_half_res = false;
 	uses_quarter_res = false;
 	uses_light = false;
+	is_panorama_sky = false;
+	panorama_filter_linear = true;
+	is_physical_sky = false;
 
 	if (code.is_empty()) {
 		return; // Just invalid, but no error.
 	}
+
+	is_panorama_sky = PanoramaSkyMaterialProcessor::detect_shader(p_code, panorama_filter_linear);
+	is_physical_sky = !is_panorama_sky && PhysicalSkyMaterialProcessor::detect_shader(p_code);
 
 	ShaderCompiler::GeneratedCode gen_code;
 
@@ -2382,6 +2388,15 @@ RS::ShaderNativeSourceCode SkyShaderData::get_native_source_code() const {
 
 SkyShaderData::SkyShaderData() {
 	valid = false;
+	ubo_size = 0;
+	uses_time = false;
+	uses_position = false;
+	uses_half_res = false;
+	uses_quarter_res = false;
+	uses_light = false;
+	is_panorama_sky = false;
+	panorama_filter_linear = true;
+	is_physical_sky = false;
 }
 
 SkyShaderData::~SkyShaderData() {
@@ -2401,9 +2416,38 @@ GLES1::ShaderData *GLES1::_create_sky_shader_func() {
 void SkyMaterialData::update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty) {
 	uniform_set_updated = true;
 	update_parameters_internal(p_parameters, p_uniform_dirty, p_textures_dirty, shader_data->uniforms, shader_data->ubo_offsets.ptr(), shader_data->texture_uniforms, shader_data->default_texture_params, shader_data->ubo_size, true);
+
+	// Sky detecting and processing processing
+	if (shader_data && shader_data->is_panorama_sky) {
+		if (!panorama_state) {
+			panorama_state = memnew(PanoramaSkyMaterialState);
+		}
+		PanoramaSkyMaterialProcessor::update_state(*panorama_state, p_parameters, shader_data->panorama_filter_linear);
+	} else if (panorama_state) {
+		memdelete(panorama_state);
+		panorama_state = nullptr;
+	}
+
+	if (shader_data && shader_data->is_physical_sky) {
+		if (!physical_state) {
+			physical_state = memnew(PhysicalSkyMaterialState);
+		}
+		PhysicalSkyMaterialProcessor::update_state(*physical_state, p_parameters);
+	} else if (physical_state) {
+		memdelete(physical_state);
+		physical_state = nullptr;
+	}
 }
 
 SkyMaterialData::~SkyMaterialData() {
+	if (panorama_state) {
+		memdelete(panorama_state);
+		panorama_state = nullptr;
+	}
+	if (physical_state) {
+		memdelete(physical_state);
+		physical_state = nullptr;
+	}
 }
 
 GLES1::MaterialData *GLES1::_create_sky_material_func(ShaderData *p_shader) {
