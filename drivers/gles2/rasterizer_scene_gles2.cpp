@@ -4373,45 +4373,6 @@ void RasterizerSceneGLES2::_render_list_template(RenderListParameters *p_params,
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::RasterizerSceneGLES2::_render_list_template: glFrontFace restore");
 }
 
-template <RasterizerSceneGLES2::AdditiveLightType p_light_type>
-void RasterizerSceneGLES2::_upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants) {
-	if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI || p_light_type == ADDITIVE_LIGHT_SPOT) {
-		GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
-		const LightData *lights = (p_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_lights : scene_state.spot_lights;
-		constexpr SceneShaderGLES2::Uniforms count_uniform = (p_light_type == ADDITIVE_LIGHT_OMNI) ? SceneShaderGLES2::OMNI_LIGHT_COUNT : SceneShaderGLES2::SPOT_LIGHT_COUNT;
-
-		material_storage->shaders.scene_shader.version_set_uniform(count_uniform, static_cast<int>(p_count), p_version, p_variant, p_spec_constants);
-		// Vertex-stage shadow coordinate is only valid for single-light shadowed draws.
-		const bool pos_shadow_active = (p_count == 1U && lights[p_light_ids[0]].shadow_opacity > 0.001f);
-		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_ENABLED, pos_shadow_active, p_version, p_variant, p_spec_constants);
-
-		GLint current_program = 0;
-		glGetIntegerv(GL_CURRENT_PROGRAM, &current_program);
-		if (unlikely(current_program <= 0)) {
-			return;
-		}
-		const SceneState::ProgramAdditiveLightLocations &locs = scene_state.get_or_query_additive_light_locations(static_cast<GLuint>(current_program));
-		const SceneState::AdditiveLightSlotLocations *slots = (p_light_type == ADDITIVE_LIGHT_OMNI) ? locs.omni : locs.spot;
-
-		for (uint32_t slot = 0; slot < p_count; slot++) {
-			const LightData &light = lights[p_light_ids[slot]];
-			if (slots[slot].position_inv_radius != -1) {
-				glUniform4f(slots[slot].position_inv_radius, light.position[0], light.position[1], light.position[2], light.inv_radius);
-			}
-			if (slots[slot].direction_size != -1) {
-				glUniform4f(slots[slot].direction_size, light.direction[0], light.direction[1], light.direction[2], light.size);
-			}
-			if (slots[slot].color_attenuation != -1) {
-				glUniform4f(slots[slot].color_attenuation, light.color[0], light.color[1], light.color[2], light.attenuation);
-			}
-			if (slots[slot].cone_attenuation_angle_specular_shadow != -1) {
-				glUniform4f(slots[slot].cone_attenuation_angle_specular_shadow, light.inv_spot_attenuation, light.cos_spot_angle, light.specular_amount, light.shadow_opacity);
-			}
-		}
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_upload_additive_light_chunk_uniforms: glUniform4f");
-	}
-}
-
 template <RasterizerSceneGLES2::PassMode p_pass_mode>
 void RasterizerSceneGLES2::_render_directional_light_replay_pass(RenderListParameters *p_params, const RenderDataGLES2 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass) {
 	// Directional Light 0 is computed directly in BASE_PASS.

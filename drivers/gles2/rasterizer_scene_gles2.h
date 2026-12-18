@@ -976,7 +976,7 @@ private:
 	};
 
 	template <AdditiveLightType p_light_type>
-	_FORCE_INLINE_ void _upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
+	_FORCE_INLINE_ void _batch_util_upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
 
 	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
 	_FORCE_INLINE_ void _batch_util_dispatch_positional_light_chunks(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_pass_spec, GLint p_palette_loc, GLint p_color_palette_loc);

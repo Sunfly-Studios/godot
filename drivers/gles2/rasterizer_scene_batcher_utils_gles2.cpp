@@ -39,6 +39,52 @@
 
 /* BATCH UTILS API */
 
+bool RasterizerSceneGLES2::_batch_util_is_depth_pass() const {
+    return bdata.pass_mode == PASS_MODE_SHADOW || bdata.pass_mode == PASS_MODE_DEPTH;
+}
+
+bool RasterizerSceneGLES2::_batch_util_is_depth_only_flags(uint32_t p_flags) const {
+    return _batch_util_is_depth_pass() && !(p_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP);
+}
+
+bool RasterizerSceneGLES2::_batch_util_is_depth_alpha_flags(uint32_t p_flags) const {
+    return _batch_util_is_depth_pass() && (p_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP) != 0;
+}
+
+bool RasterizerSceneGLES2::_batch_util_is_depth_only_fvf(BatcherEnums::FVF p_fvf) {
+    return p_fvf == BatcherEnums::FVF_3D_DEPTH_MINIMAL || p_fvf == BatcherEnums::FVF_DEPTH_ONLY;
+}
+
+bool RasterizerSceneGLES2::_batch_util_is_depth_alpha_fvf(BatcherEnums::FVF p_fvf) {
+    return p_fvf == BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL || p_fvf == BatcherEnums::FVF_DEPTH_ALPHA;
+}
+
+bool RasterizerSceneGLES2::_batch_util_has_vertex_colors(BatcherEnums::FVF p_fvf, uint32_t p_batch_flags) {
+    return (
+        ((p_fvf == BatcherEnums::FVF_UNBATCHED || p_fvf == BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL || p_fvf == BatcherEnums::FVF_DEPTH_ALPHA) &&
+         (p_batch_flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) ||
+        p_fvf == BatcherEnums::FVF_3D_TIER2_COLOR ||
+        p_fvf == BatcherEnums::FVF_3D_TIER3_TANGENT ||
+        p_fvf == BatcherEnums::FVF_3D_TIER4_PALETTE ||
+        p_fvf == BatcherEnums::FVF_3D_PALETTE_INSTANCED ||
+        p_fvf == BatcherEnums::FVF_REGULAR ||
+        p_fvf == BatcherEnums::FVF_INSTANCED
+    );
+}
+
+bool RasterizerSceneGLES2::_batch_util_promote_to_instancing(BatcherEnums::FVF p_fvf, uint32_t p_flags) const {
+	if (GLES2_CONFIG->max_vertex_attribs < 16) {
+		return false;
+	}
+	if (p_fvf == BatcherEnums::FVF_3D_PALETTE_INSTANCED || p_fvf == BatcherEnums::FVF_INSTANCED) {
+		return true;
+	}
+	if (p_fvf == BatcherEnums::FVF_3D_DEPTH_MINIMAL || p_fvf == BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL) {
+		return _render_item_state.curr_batch && _render_item_state.curr_batch->mpi_palette_capacity >= 2;
+	}
+	return false;
+}
+
 void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type) {
 	GLES2::MeshStorage *mesh_storage = GLES2::MeshStorage::get_singleton();
 
@@ -726,6 +772,45 @@ void RasterizerSceneGLES2::_batch_util_dispatch_lane_draw(const LaneDrawContextG
 	}
 }
 
+template <RasterizerSceneGLES2::AdditiveLightType p_light_type>
+void RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants) {
+	if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI || p_light_type == ADDITIVE_LIGHT_SPOT) {
+		GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
+		const LightData *lights = (p_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_lights : scene_state.spot_lights;
+		constexpr SceneShaderGLES2::Uniforms count_uniform = (p_light_type == ADDITIVE_LIGHT_OMNI) ? SceneShaderGLES2::OMNI_LIGHT_COUNT : SceneShaderGLES2::SPOT_LIGHT_COUNT;
+
+		material_storage->shaders.scene_shader.version_set_uniform(count_uniform, static_cast<int>(p_count), p_version, p_variant, p_spec_constants);
+		// Vertex-stage shadow coordinate is only valid for single-light shadowed draws.
+		const bool pos_shadow_active = (p_count == 1U && lights[p_light_ids[0]].shadow_opacity > 0.001f);
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_ENABLED, pos_shadow_active, p_version, p_variant, p_spec_constants);
+
+		GLint current_program = 0;
+		glGetIntegerv(GL_CURRENT_PROGRAM, &current_program);
+		if (unlikely(current_program <= 0)) {
+			return;
+		}
+		const SceneState::ProgramAdditiveLightLocations &locs = scene_state.get_or_query_additive_light_locations(static_cast<GLuint>(current_program));
+		const SceneState::AdditiveLightSlotLocations *slots = (p_light_type == ADDITIVE_LIGHT_OMNI) ? locs.omni : locs.spot;
+
+		for (uint32_t slot = 0; slot < p_count; slot++) {
+			const LightData &light = lights[p_light_ids[slot]];
+			if (slots[slot].position_inv_radius != -1) {
+				glUniform4f(slots[slot].position_inv_radius, light.position[0], light.position[1], light.position[2], light.inv_radius);
+			}
+			if (slots[slot].direction_size != -1) {
+				glUniform4f(slots[slot].direction_size, light.direction[0], light.direction[1], light.direction[2], light.size);
+			}
+			if (slots[slot].color_attenuation != -1) {
+				glUniform4f(slots[slot].color_attenuation, light.color[0], light.color[1], light.color[2], light.attenuation);
+			}
+			if (slots[slot].cone_attenuation_angle_specular_shadow != -1) {
+				glUniform4f(slots[slot].cone_attenuation_angle_specular_shadow, light.inv_spot_attenuation, light.cos_spot_angle, light.specular_amount, light.shadow_opacity);
+			}
+		}
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: glUniform4f");
+	}
+}
+
 template <RasterizerSceneGLES2::BatchLaneGLES2 p_lane, RasterizerSceneGLES2::AdditiveLightType p_light_type>
 void RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_pass_spec, GLint p_palette_loc, GLint p_color_palette_loc) {
 	const uint32_t light_count = p_unique_lights.size();
@@ -737,7 +822,7 @@ void RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks(const Lo
 	for (uint32_t start = 0; start < light_count; start += max_chunk) {
 		const uint32_t chunk_count = MIN(max_chunk, light_count - start);
 		const uint32_t *chunk_ids = ids_ptr + start;
-		_upload_additive_light_chunk_uniforms<p_light_type>(chunk_ids, chunk_count, p_ctx.shader->version, p_additive_variant, p_pass_spec);
+		_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(chunk_ids, chunk_count, p_ctx.shader->version, p_additive_variant, p_pass_spec);
 		_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, chunk_ids, chunk_count);
 	}
 }
@@ -856,5 +941,59 @@ void RasterizerSceneGLES2::_batch_util_execute_lane_passes(const LaneDrawContext
 	_batch_util_execute_lane_additive_passes<p_lane>(p_ctx, p_spec_constants);
 	_invalidate_state_if_additive_mutated();
 }
+
+template <RasterizerSceneGLES2::AdditiveLightType p_additive_light_type>
+void RasterizerSceneGLES2::_batch_util_collect_surface_unique_lights(const GeometryInstanceGLES2 *p_owner, const AABB &p_cull_aabb, LocalVector<uint32_t> &r_unique_lights) const {
+    const LocalVector<uint32_t> &cache = (p_additive_light_type == ADDITIVE_LIGHT_OMNI) ? p_owner->omni_light_gl_cache : p_owner->spot_light_gl_cache;
+    const LightData *lights = (p_additive_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_lights : scene_state.spot_lights;
+    const uint32_t max_count = (p_additive_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_light_count : scene_state.spot_light_count;
+
+    const uint32_t count = cache.size();
+    for (uint32_t l = 0; l < count; l++) {
+        const uint32_t gl_id = cache[l];
+        constexpr bool is_spot = (p_additive_light_type == ADDITIVE_LIGHT_SPOT);
+        if (
+            gl_id < max_count &&
+            !r_unique_lights.has(gl_id) &&
+            !_is_aabb_culled_by_positional_light(p_cull_aabb, lights[gl_id], is_spot)
+        ) {
+            r_unique_lights.push_back(gl_id);
+        }
+    }
+}
+
+template <RasterizerSceneGLES2::AdditiveLightType p_additive_light_type, bool p_is_batch>
+void RasterizerSceneGLES2::_batch_util_get_unique_light_vector(LocalVector<uint32_t> &r_unique_lights, const GeometryInstanceSurface *p_surf) {
+    r_unique_lights.clear();
+
+    if constexpr (p_is_batch) {
+        if (_render_item_state.curr_batch) {
+            const BatchType::Batch3D &batch = *_render_item_state.curr_batch;
+            for (uint32_t r = 0; r < batch.num_item_refs; r++) {
+                const BatchType::BItemRef3D &ref = bdata.item_refs[batch.first_item_ref + r];
+                const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(ref.surface);
+                if (!surf || !surf->owner || ref.instance_count == 0) {
+                    continue;
+                }
+                _batch_util_collect_surface_unique_lights<p_additive_light_type>(surf->owner, batch.bounding_aabb, r_unique_lights);
+            }
+        }
+    } else if (p_surf && p_surf->owner) {
+        _batch_util_collect_surface_unique_lights<p_additive_light_type>(p_surf->owner, p_surf->owner->transformed_aabb, r_unique_lights);
+    }
+}
+
+// HACK:
+// Explicit instantiations for cross-TU calls from the main scene rasteriser
+template void RasterizerSceneGLES2::_batch_util_get_unique_light_vector<RasterizerSceneGLES2::ADDITIVE_LIGHT_OMNI, true>(LocalVector<uint32_t> &r_unique_lights, const GeometryInstanceSurface *p_surf);
+template void RasterizerSceneGLES2::_batch_util_get_unique_light_vector<RasterizerSceneGLES2::ADDITIVE_LIGHT_SPOT, true>(LocalVector<uint32_t> &r_unique_lights, const GeometryInstanceSurface *p_surf);
+template void RasterizerSceneGLES2::_batch_util_get_unique_light_vector<RasterizerSceneGLES2::ADDITIVE_LIGHT_OMNI, false>(LocalVector<uint32_t> &r_unique_lights, const GeometryInstanceSurface *p_surf);
+template void RasterizerSceneGLES2::_batch_util_get_unique_light_vector<RasterizerSceneGLES2::ADDITIVE_LIGHT_SPOT, false>(LocalVector<uint32_t> &r_unique_lights, const GeometryInstanceSurface *p_surf);
+
+// Batcher lanes
+template void RasterizerSceneGLES2::_batch_util_execute_lane_passes<RasterizerSceneGLES2::LANE_BRI_SMDD>(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_base_variant, uint64_t p_spec_constants);
+template void RasterizerSceneGLES2::_batch_util_execute_lane_passes<RasterizerSceneGLES2::LANE_RSII>(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_base_variant, uint64_t p_spec_constants);
+template void RasterizerSceneGLES2::_batch_util_execute_lane_passes<RasterizerSceneGLES2::LANE_SMSG>(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_base_variant, uint64_t p_spec_constants);
+template void RasterizerSceneGLES2::_batch_util_execute_lane_passes<RasterizerSceneGLES2::LANE_MPI>(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_base_variant, uint64_t p_spec_constants);
 
 #endif // GLES2_ENABLED
