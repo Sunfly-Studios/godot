@@ -940,7 +940,7 @@ private:
 
 	struct BatchBoundGeometryStateGLES2 {
 		bool valid = false;
-		bool is_single_mesh_fallback = false;
+		bool is_single_mesh = false;
 		bool use_index_buffer = false;
 		GLenum index_type = GL_UNSIGNED_SHORT;
 		uint32_t index_size = sizeof(uint16_t);

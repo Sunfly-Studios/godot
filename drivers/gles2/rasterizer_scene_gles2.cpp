@@ -2639,7 +2639,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers(bool p_has_color
 
 	const uint32_t index_count = mesh_storage->mesh_surface_get_index_count(surf->surface, surf->lod_index);
 	r_state.valid = true;
-	r_state.is_single_mesh_fallback = true;
+	r_state.is_single_mesh = true;
 	r_state.ibo_byte_ofs = 0;
 
 	if (index_count > 0) {

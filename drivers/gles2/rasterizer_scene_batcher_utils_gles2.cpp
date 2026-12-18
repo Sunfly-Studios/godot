@@ -617,7 +617,7 @@ bool RasterizerSceneGLES2::_batch_util_batch_bind_generic_buffers(bool p_has_col
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_batch_bind_generic_buffers: glBindBuffer ELEMENT_ARRAY_BUFFER");
 
 	r_state.valid = true;
-	r_state.is_single_mesh_fallback = false;
+	r_state.is_single_mesh = false;
 	r_state.use_index_buffer = true;
 	r_state.index_type = GL_UNSIGNED_SHORT;
 	r_state.index_size = sizeof(uint16_t);
@@ -655,7 +655,7 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_ranges(const LaneDrawContext
 	if (p_ctx.surface && p_ctx.surface->surface && p_ctx.surface->lod_index == 0) {
 		range_count = mesh_storage->mesh_surface_get_draw_range_count(p_ctx.surface->surface);
 	}
-	const bool use_ranges = (range_count > 1U) && (p_lane != LANE_BRI_SMDD || p_ctx.bound_state->is_single_mesh_fallback);
+	const bool use_ranges = (range_count > 1U) && (p_lane != LANE_BRI_SMDD || p_ctx.bound_state->is_single_mesh);
 	const uint32_t loop_count = use_ranges ? range_count : 1U;
 
 	for (uint32_t dr = 0; dr < loop_count; dr++) {
