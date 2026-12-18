@@ -812,26 +812,54 @@ if is_production and is_strict_target:
         ]
 
         if lto_mode == "full":
-            # After a MethodBind refactor, a ClassDB refactor,
-            # a GDCLASS refactor, and a GDVIRTUAL refactor,
-            # all in ~3 weeks, I knew I wasn't going fucking crazy.
             # Under the MSVC ABI, the front-end (clang) forgets
             # to emit the appropiate metadata that tells the back-end
             # which virtual functions are "dead".
-            # Because it didn't do it properly, to the back-end, pretty much
-            # almost all core virtual functions were "dead" and
-            # replace them with nulls, causing runtime crashes.
+            # Because it didn't do it properly, to the back-end, all of the engine's
+            # virtual functions were "dead" and replace them with nulls,
+            # causing runtime crashes.
             #
-            # It didn't ICE or crash during LTO linking, it sucessfully wasted
-            # up to 1h20m of my lifetime while giving me a broken executable.
-            # This is Compiler Gaslighting >:(.
+            # At first, I thought "maybe Godot's complex virtual jumps is causing the compiler
+            # to just, give up and consider it 'dead' half-way? Failing to trace the pointer(s)?"
+            # 
+            # So then, "poor me" decided to go on and gut out ALL of Godot's
+            # runtime polymorphism into compile-time CRTPs, NTTPs, "poor man's vtables"
+            # via thunks, and compile-time segragation (telling what is "hot" or "cold" at compile-time)
+            # Those were RenderingServer, RenderingServerMethod, GDCLASS, GDVIRTUAL,
+            # Object, MethodBind, ClassDB, and CommandQueueMT, by the way...
+            #
+            # All while keeping the front-end API intact (GDCLASS behaves the same),
+            # because you know I ain't turning `class Object {` into
+            # `class Object : public Derived<Your, Mum> {` everywhere and risk breaking
+            # godot-cpp as well as the engine.
+            #
+            # Regardless, after doing that and wasting fucking ~1h20m of my life for Full LTO
+            # (though to be fair to it, my baseline implementation pass was very inefficient),
+            # I STILL GET A CRASH! WHAT THE FUCK!??!
+            #
+            # THE ONLY WAY I FOUND OUT was because LLDB (unlike LLVM) does not lie. When I saw
+            # a function be transformed from indirect `callq *r%9` to direct `callq 0x1234...`
+            # at the crash site, I couldn't believe my eyes. Yes, my refactor IS working, but...
+            #
+            # THE COMPILER WAS GASLIGHTING ME?!?!? God damn it.
+            #
+            # Now, after looking into this monster LLVM, _one of_ the function that does this
+            # under MicrosoftCXXABI.cpp, `getVirtualFunctionPointer`, it had a Last Modified
+            # date as of writing of 12 years ago the oldest, 11 months ago _the newest_.
+            #
+            # Fucking no wonder...
+            #
+            # Fuck LLVM, and fuck ThinLTO.
             # EDIT: Fixed in our LLVM fork.
             llvm_flags += ["-fvirtual-function-elimination"]
     
     # GCC exclusive flags
     gcc_flags = [
         # Enable Interprocedural Pointer Analysis and Points-To Analysis
-        # for GCC. Increases compilation times which we accept for production builds.
+        # for GCC. Gives it the green light to trace how every pointer alias
+        # across the entire engine and function body calls,
+        # unlocking "maximum theoretical optimisations".
+        # Increases compilation times which we accept for production builds.
         "-fipa-pta",
 
         # More aggressive devirtualisation at link-time

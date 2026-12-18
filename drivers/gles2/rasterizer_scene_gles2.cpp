@@ -1495,7 +1495,7 @@ void RasterizerSceneGLES2::scene_render_items_implementation(GeometryInstanceSur
 			continue;
 		}
 
-		// Unshaded surfaces do not receive lighting; skip them during the pass-level
+		// Unshaded surfaces do not receive lighting. Skip them during the pass-level
 		// directional additive replay to avoid wasted shader binds and discarded draws.
 		if (
 			_is_any_additive_replay() &&
@@ -2208,7 +2208,7 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 				bdata.current_vbo_slot_index = 0;
 				bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 			} else {
-				// Every persistent slab is active in the current frame; demote to SMDD/SMSG.
+				// Every persistent slab is active in the current frame. Demote.
 				return false;
 			}
 		} else if (bdata.current_vbo_index >= bdata.vbo_pool.size() && bdata.vbo_pool.size() >= BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
@@ -2229,7 +2229,7 @@ bool RasterizerSceneGLES2::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 					bdata.current_vbo_slot_index = 0;
 					bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 				} else {
-					// All persistent slabs are active in the current frame.
+					// All persistent slabs are active in the current frame. Demote.
 					return false;
 				}
 			}
@@ -4499,7 +4499,7 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 void RasterizerSceneGLES2::_render_post_processing(const RenderDataGLES2 *p_render_data) {
 	Ref<RenderSceneBuffersGLES2> rb = p_render_data->render_buffers;
 	if (rb.is_null() || rb->internal3d.color == 0) {
-		return; // We rendered directly to the RenderTarget; no blit required.
+		return; // We rendered directly to the RenderTarget, no blit required.
 	}
 
 	GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();

@@ -3326,8 +3326,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 			}
 		}
 
-		// Ring slots are already rotated per frame; upload directly via glBufferSubData
-		// instead of orphaning with glBufferData(NULL) to prevent BO churn.
+		// Ring slots are already rotated per frame, upload directly.
 		glBindBuffer(GL_ARRAY_BUFFER, ring.gl_vertex_buffer);
 		const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(max_vbo_bytes, bdata.transient_vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
 
@@ -3415,7 +3414,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 				bdata.current_vbo_slot_index = 0;
 				bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 			} else {
-				// Every persistent slab is active in the current frame; demote to SMDD/SMSG.
+				// Every persistent slab is active in the current frame. Demote.
 				return false;
 			}
 		} else if (bdata.current_vbo_index >= bdata.vbo_pool.size() && bdata.vbo_pool.size() >= BatchType::BatchData3D::SOFT_PERSISTENT_VBO_POOLS) {
@@ -3436,7 +3435,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 					bdata.current_vbo_slot_index = 0;
 					bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 				} else {
-					// All persistent slabs are active in the current frame. Demote to SMDD/SMSG.
+					// All persistent slabs are active in the current frame. Demote.
 					return false;
 				}
 			}
@@ -6387,7 +6386,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 void RasterizerSceneGLES1::_render_post_processing(const RenderDataGLES1 *p_render_data) {
 	Ref<RenderSceneBuffersGLES1> rb = p_render_data->render_buffers;
 	if (rb.is_null() || rb->internal3d.color == 0) {
-		return; // We rendered directly to the RenderTarget; no blit required.
+		return; // We rendered directly to the RenderTarget, no blit required.
 	}
 
 	GLES1::TextureStorage *texture_storage = GLES1::TextureStorage::get_singleton();

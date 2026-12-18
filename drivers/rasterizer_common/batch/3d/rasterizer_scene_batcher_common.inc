@@ -1096,7 +1096,7 @@ bool RasterizerSceneBatcherCommon<T_API>::try_join_item(T_SURFACE *p_surface, Re
 	}
 
 	// Triangle strips with an odd number of indices flip winding order on the next strip
-	// unless an extra index is inserted; break batches if the running strip has odd parity.
+	// unless an extra index is inserted, break batches if the running strip has odd parity.
 	if (
 		p_surface->primitive == RS::PRIMITIVE_TRIANGLE_STRIP &&
 		r_ris.curr_batch &&
@@ -1364,7 +1364,7 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_item_refs_to_bypass(uint32_t p
 
 	for (uint32_t r = p_first_ref; r < end_ref; r++) {
 		T_SURFACE *surf = static_cast<T_SURFACE *>(bdata.item_refs[r].surface);
-		// MultiMesh chunks share the same surface pointer across contiguous item_refs;
+		// MultiMesh chunks share the same surface pointer across contiguous item_refs.
 		// RSII draws all instances of the surface, so deduplicate per surface.
 		if (!surf || surf == last_surface) {
 			continue;
