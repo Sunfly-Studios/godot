@@ -887,6 +887,7 @@ void main() {
 
 #ifndef MODE_RENDER_DEPTH
 
+#ifndef FOG_DISABLED
 #ifndef CUSTOM_FOG_USED
 #ifndef DISABLE_FOG
 	if (fog_enabled) {
@@ -894,6 +895,7 @@ void main() {
 	}
 #endif // !DISABLE_FOG
 #endif // !CUSTOM_FOG_USED
+#endif // !FOG_DISABLED
 
 	// Convert colors to linear
 	albedo = srgb_to_linear(albedo);
@@ -1124,6 +1126,7 @@ void main() {
 #endif
 #endif //MODE_UNSHADED
 
+#ifndef FOG_DISABLED
 #ifndef DISABLE_FOG
 	if (fog_enabled) {
 #ifdef BASE_PASS
@@ -1132,7 +1135,8 @@ void main() {
 		frag_color.rgb *= (1.0 - fog.a);
 #endif // BASE_PASS
 	}
-#endif
+#endif // !DISABLE_FOG
+#endif // !FOG_DISABLED
 
 	// Tonemap before writing as we are writing to an sRGB framebuffer
 	frag_color.rgb *= exposure;

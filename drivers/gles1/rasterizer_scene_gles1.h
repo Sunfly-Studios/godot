@@ -214,6 +214,10 @@ private:
 		RID overdraw_shader;
 	} scene_globals;
 
+	// Cached material data pointers for Lighting and Overdraw debug draw overrides.
+	GLES1::SceneMaterialData *default_material_data_ptr = nullptr;
+	GLES1::SceneMaterialData *overdraw_material_data_ptr = nullptr;
+
 	/* LIGHT INSTANCE */
 
 	struct LightData {
@@ -975,6 +979,7 @@ private:
 		GLuint z_bound_texture = 0;
 
 		uint64_t current_spec_constants = 0;
+		bool current_force_wireframe = false;
 		Vector2 current_uv_offset = Vector2(0, 0);
 
 		// Default fallback colours
@@ -1166,7 +1171,7 @@ private:
 	void render_single_item_immediate(const GeometryInstanceSurface *p_surface);
 
 	/* GENERIC BATCH UTILS */
-	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr);
+	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool p_use_wireframe, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr);
 	bool _batch_util_draw_surface_ranges(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, RS::PrimitiveType p_primitive, bool p_allow_deformed_instance, uint32_t p_offset, uint32_t p_count, const GLES1::SceneMaterialData *p_material_data, const BatchType::Batch3D *p_batch, int p_instances, const MultiMeshInstanceData *p_mm, const Transform3D *p_view_matrix);
 	void _batch_util_unbind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, bool p_use_index_buffer, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test);
 	void _batch_util_resolve_surface_transforms(const Transform3D &p_model_matrix, const Transform3D &p_view_matrix, const GLES1::SceneShaderData *p_shader, Transform3D &r_model_view, Transform3D &r_world_matrix) const;

@@ -221,6 +221,121 @@ void MeshStorage::mesh_add_surface(RID p_mesh, const RS::SurfaceData &p_surface)
 		s->skin_buffer_size = surface_data.skin_data.size();
 	}
 
+	// Wireframe data
+	if (GLES2_CONFIG->generate_wireframes && s->primitive == RS::PRIMITIVE_TRIANGLES && (surface_data.index_count > 0 || surface_data.vertex_count > 0)) {
+		s->wireframe = memnew(Mesh::Surface::Wireframe);
+		const bool use_16_bit = (surface_data.index_count > 0)
+				? (s->index_type == GL_UNSIGNED_SHORT)
+				: (surface_data.vertex_count <= 65536U || !GLES2_CONFIG->support_32_bits_indices || s->draw_ranges.size() > 1);
+		s->wireframe->index_type = use_16_bit ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
+
+		const uint32_t wf_index_count = (surface_data.index_count > 0 ? surface_data.index_count : surface_data.vertex_count) * 2U;
+		s->wireframe->index_count = wf_index_count;
+
+		if (use_16_bit) {
+			Vector<uint16_t> wf_indices;
+			wf_indices.resize(wf_index_count);
+			uint16_t *wr = wf_indices.ptrw();
+
+			if (surface_data.index_count > 0) {
+				const uint8_t *src_idx = surface_data.index_data.ptr();
+				const uint32_t src_bytes = static_cast<uint32_t>(surface_data.index_data.size());
+				for (uint32_t i = 0; i + 5 < wf_index_count; i += 6) {
+					const uint32_t base = i / 2U;
+					const uint32_t byte_ofs = base * sizeof(uint16_t);
+					if (unlikely(byte_ofs + (3U * sizeof(uint16_t)) > src_bytes)) {
+						break;
+					}
+					const uint16_t i0 = unaligned_read<uint16_t>(src_idx + byte_ofs + (0U * sizeof(uint16_t)));
+					const uint16_t i1 = unaligned_read<uint16_t>(src_idx + byte_ofs + (1U * sizeof(uint16_t)));
+					const uint16_t i2 = unaligned_read<uint16_t>(src_idx + byte_ofs + (2U * sizeof(uint16_t)));
+					wr[i + 0] = i0;
+					wr[i + 1] = i1;
+					wr[i + 2] = i1;
+					wr[i + 3] = i2;
+					wr[i + 4] = i2;
+					wr[i + 5] = i0;
+				}
+			} else if (s->draw_ranges.size() > 1) {
+				// Generate range-local 0-based line indices to match vertex offset partitioning.
+				uint32_t write_ofs = 0;
+				for (uint32_t r = 0; r < s->draw_ranges.size(); r++) {
+					const uint32_t r_verts = s->draw_ranges[r].vertex_count;
+					for (uint32_t v = 0; v + 2 < r_verts && write_ofs + 5 < wf_index_count; v += 3) {
+						wr[write_ofs + 0] = static_cast<uint16_t>(v + 0);
+						wr[write_ofs + 1] = static_cast<uint16_t>(v + 1);
+						wr[write_ofs + 2] = static_cast<uint16_t>(v + 1);
+						wr[write_ofs + 3] = static_cast<uint16_t>(v + 2);
+						wr[write_ofs + 4] = static_cast<uint16_t>(v + 2);
+						wr[write_ofs + 5] = static_cast<uint16_t>(v + 0);
+						write_ofs += 6;
+					}
+				}
+			} else {
+				for (uint32_t i = 0; i + 5 < wf_index_count; i += 6) {
+					const uint32_t base = i / 2U;
+					wr[i + 0] = static_cast<uint16_t>(base + 0);
+					wr[i + 1] = static_cast<uint16_t>(base + 1);
+					wr[i + 2] = static_cast<uint16_t>(base + 1);
+					wr[i + 3] = static_cast<uint16_t>(base + 2);
+					wr[i + 4] = static_cast<uint16_t>(base + 2);
+					wr[i + 5] = static_cast<uint16_t>(base + 0);
+				}
+			}
+
+			s->wireframe->index_buffer_size = wf_index_count * sizeof(uint16_t);
+			glGenBuffers(1, &s->wireframe->index_buffer);
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: glGenBuffers (wireframe 16-bit)");
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->wireframe->index_buffer);
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: glBindBuffer (wireframe 16-bit)");
+			GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, s->wireframe->index_buffer, s->wireframe->index_buffer_size, wr, GL_STATIC_DRAW, "Mesh wireframe index buffer");
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: buffer_allocate_data (wireframe 16-bit)");
+		} else {
+			Vector<uint32_t> wf_indices;
+			wf_indices.resize(wf_index_count);
+			uint32_t *wr = wf_indices.ptrw();
+
+			if (surface_data.index_count > 0) {
+				const uint8_t *src_idx = surface_data.index_data.ptr();
+				const uint32_t src_bytes = static_cast<uint32_t>(surface_data.index_data.size());
+				for (uint32_t i = 0; i + 5 < wf_index_count; i += 6) {
+					const uint32_t base = i / 2U;
+					const uint32_t byte_ofs = base * sizeof(uint32_t);
+					if (unlikely(byte_ofs + (3U * sizeof(uint32_t)) > src_bytes)) {
+						break;
+					}
+					const uint32_t i0 = unaligned_read<uint32_t>(src_idx + byte_ofs + (0U * sizeof(uint32_t)));
+					const uint32_t i1 = unaligned_read<uint32_t>(src_idx + byte_ofs + (1U * sizeof(uint32_t)));
+					const uint32_t i2 = unaligned_read<uint32_t>(src_idx + byte_ofs + (2U * sizeof(uint32_t)));
+					wr[i + 0] = i0;
+					wr[i + 1] = i1;
+					wr[i + 2] = i1;
+					wr[i + 3] = i2;
+					wr[i + 4] = i2;
+					wr[i + 5] = i0;
+				}
+			} else {
+				for (uint32_t i = 0; i + 5 < wf_index_count; i += 6) {
+					const uint32_t base = i / 2U;
+					wr[i + 0] = base + 0;
+					wr[i + 1] = base + 1;
+					wr[i + 2] = base + 1;
+					wr[i + 3] = base + 2;
+					wr[i + 4] = base + 2;
+					wr[i + 5] = base + 0;
+				}
+			}
+
+			s->wireframe->index_buffer_size = wf_index_count * sizeof(uint32_t);
+			glGenBuffers(1, &s->wireframe->index_buffer);
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: glGenBuffers (wireframe 32-bit)");
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->wireframe->index_buffer);
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: glBindBuffer (wireframe 32-bit)");
+			GLES2::Utilities::get_singleton()->buffer_allocate_data(GL_ELEMENT_ARRAY_BUFFER, s->wireframe->index_buffer, s->wireframe->index_buffer_size, wr, GL_STATIC_DRAW, "Mesh wireframe index buffer");
+			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: buffer_allocate_data (wireframe 32-bit)");
+		}
+	}
+
 	glBindBuffer(GL_ARRAY_BUFFER, prev_array_buffer);
 	GL_CHECK_ERROR("GLES2::MeshStorage::mesh_add_surface: restore prev GL_ARRAY_BUFFER");
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, prev_element_buffer);
@@ -564,6 +679,15 @@ void MeshStorage::mesh_clear(RID p_mesh) {
 			s->index_buffer = 0;
 			GL_CHECK_ERROR("GLES2::MeshStorage::mesh_clear: buffer_free_data (index buffer)");
 		}
+		if (s->wireframe) {
+			if (s->wireframe->index_buffer != 0) {
+				GLES2::Utilities::get_singleton()->buffer_free_data(s->wireframe->index_buffer);
+				s->wireframe->index_buffer = 0;
+				GL_CHECK_ERROR("GLES2::MeshStorage::mesh_clear: buffer_free_data (wireframe index buffer)");
+			}
+			memdelete(s->wireframe);
+			s->wireframe = nullptr;
+		}
 
 		if (s->versions) {
 			// Delete VAOs
@@ -601,6 +725,15 @@ void MeshStorage::_mesh_surface_clear(Mesh *mesh, int p_surface) {
 	}
 	if (s->index_buffer != 0) {
 		GLES2::Utilities::get_singleton()->buffer_free_data(s->index_buffer);
+	}
+	if (s->wireframe) {
+		if (s->wireframe->index_buffer != 0) {
+			GLES2::Utilities::get_singleton()->buffer_free_data(s->wireframe->index_buffer);
+			s->wireframe->index_buffer = 0;
+			GL_CHECK_ERROR("GLES2::MeshStorage::_mesh_surface_clear: buffer_free_data (wireframe index buffer)");
+		}
+		memdelete(s->wireframe);
+		s->wireframe = nullptr;
 	}
 	if (s->skin_buffer != 0) {
 		GLES2::Utilities::get_singleton()->buffer_free_data(s->skin_buffer);

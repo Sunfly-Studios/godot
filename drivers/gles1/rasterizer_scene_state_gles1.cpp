@@ -77,14 +77,36 @@ void RasterizerSceneGLES1::_gl_setup_alpha_scissor(const GLES1::SceneMaterialDat
 }
 
 void RasterizerSceneGLES1::_gl_setup_material_pass(const GLES1::SceneMaterialData *p_material_data, bool p_is_additive, float p_alpha_fade) {
+	if (unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_OVERDRAW)) {
+		// Overdraw debug mode renders all geometry unshaded
+		// with additive cyan-tinted alpha accumulation.
+		glDisable(GL_LIGHTING);
+		glDisable(GL_TEXTURE_2D);
+		glDisable(GL_COLOR_MATERIAL);
+		glDisable(GL_ALPHA_TEST);
+		GLES1::Router::color4(0.4f, 0.8f, 0.8f, 0.2f);
+		scene_state.enable_gl_blend(true);
+		if (GLES1_CONFIG->support_blend_subtract) {
+			glBlendEquationOES(GL_FUNC_ADD_OES);
+		}
+		if (GLES1_CONFIG->support_blend_func_separate) {
+			glBlendFuncSeparateOES(GL_SRC_ALPHA, GL_ONE, GL_ZERO, GL_ONE);
+		} else {
+			glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+		}
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_material_pass: overdraw state");
+		return;
+	}
+
 	const GLfloat mat_default_albedo[] = { 0.6f, 0.6f, 0.6f, CLAMP(p_alpha_fade, 0.0f, 1.0f) };
 	constexpr GLfloat mat_specular[] = { 0.0f, 0.0f, 0.0f, 1.0f };
 	constexpr GLfloat mat_zero[] = { 0.0f, 0.0f, 0.0f, 1.0f };
 
 	bool unshaded = (
-		p_material_data &&
-		p_material_data->shader_data &&
-		p_material_data->shader_data->unshaded
+		get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_UNSHADED ||
+		(p_material_data &&
+			p_material_data->shader_data &&
+			p_material_data->shader_data->unshaded)
 	);
 
 	if (unshaded) {
@@ -186,7 +208,12 @@ void RasterizerSceneGLES1::_gl_setup_fog(const GLES1::SceneMaterialData *p_mater
 		scene_state.is_additive_pass ? 0.0f : scene_state.ubo.fog_light_color[2],
 		1.0f
 	};
-	if (scene_state.ubo.fog_enabled && !(scene_state.current_spec_constants & SceneShaderGLES1::DISABLE_FOG)) {
+
+	if (
+		scene_state.ubo.fog_enabled &&
+		!(scene_state.current_spec_constants & SceneShaderGLES1::DISABLE_FOG) &&
+		get_debug_draw_mode() != RS::VIEWPORT_DEBUG_DRAW_OVERDRAW
+	) {
 		glEnable(GL_FOG);
 		if (scene_state.ubo.fog_mode == uint32_t(RS::ENV_FOG_MODE_DEPTH)) {
 			GLES1::Router::fog(GL_FOG_MODE, static_cast<GLfloat>(GL_LINEAR));

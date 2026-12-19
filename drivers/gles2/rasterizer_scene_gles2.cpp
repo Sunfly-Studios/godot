@@ -233,7 +233,7 @@ void sky() {
 		scene_globals.default_shader = material_storage->shader_allocate();
 		material_storage->shader_initialize(scene_globals.default_shader);
 		material_storage->shader_set_code(scene_globals.default_shader, R"(
-// Default 3D material shader (Compatibility).
+// Default 3D material shader (Legacy).
 
 shader_type spatial;
 
@@ -250,6 +250,7 @@ void fragment() {
 		scene_globals.default_material = material_storage->material_allocate();
 		material_storage->material_initialize(scene_globals.default_material);
 		material_storage->material_set_shader(scene_globals.default_material, scene_globals.default_shader);
+		default_material_data_ptr = static_cast<GLES2::SceneMaterialData *>(material_storage->material_get_data(scene_globals.default_material, RS::SHADER_SPATIAL));
 	}
 
 	{
@@ -257,7 +258,7 @@ void fragment() {
 		scene_globals.overdraw_shader = material_storage->shader_allocate();
 		material_storage->shader_initialize(scene_globals.overdraw_shader);
 		material_storage->shader_set_code(scene_globals.overdraw_shader, R"(
-// 3D editor Overdraw debug draw mode shader (Compatibility).
+// 3D editor Overdraw debug draw mode shader (Legacy).
 
 shader_type spatial;
 
@@ -271,6 +272,7 @@ void fragment() {
 		scene_globals.overdraw_material = material_storage->material_allocate();
 		material_storage->material_initialize(scene_globals.overdraw_material);
 		material_storage->material_set_shader(scene_globals.overdraw_material, scene_globals.overdraw_shader);
+		overdraw_material_data_ptr = static_cast<GLES2::SceneMaterialData *>(material_storage->material_get_data(scene_globals.overdraw_material, RS::SHADER_SPATIAL));
 	}
 
 	// MultiMesh may read from color when color is disabled, so make sure that the color defaults to white instead of black.
@@ -1497,10 +1499,11 @@ void RasterizerSceneGLES2::scene_render_items_implementation(GeometryInstanceSur
 
 		// Unshaded surfaces do not receive lighting. Skip them during the pass-level
 		// directional additive replay to avoid wasted shader binds and discarded draws.
+		const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surfaces[i]);
 		if (
 			_is_any_additive_replay() &&
-			p_surfaces[i]->shader &&
-			p_surfaces[i]->shader->unshaded
+			pass_state.shader &&
+			pass_state.shader->unshaded
 		) {
 			continue;
 		}
@@ -2794,13 +2797,20 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 	bool use_index_buffer = false;
 	int drawn_count = 0;
 	GLenum index_type = 0;
-	_batch_util_bind_surface_static_arrays_and_ibo(first_surf, input_mask, false, 0, use_index_buffer, drawn_count, index_type);
+	const bool wants_wireframe = (
+		(p_primitive == RS::PRIMITIVE_TRIANGLES) &&
+		(scene_state.current_force_wireframe || shader->wireframe)
+	);
+	_batch_util_bind_surface_static_arrays_and_ibo(first_surf, input_mask, false, 0, wants_wireframe, use_index_buffer, drawn_count, index_type);
 
 	// Sterilise instancing attribute slots (12-15)
 	_gl_reset_instancing_attributes();
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_render_same_mesh_group: setup instancing defaults");
 
-	const GLenum primitive_gl = _gl_get_primitive_type(p_primitive);
+	const bool use_wireframe = wants_wireframe && (
+		GLES2::MeshStorage::get_singleton()->mesh_surface_get_index_buffer_wireframe(first_surf->surface) != 0
+	);
+	const GLenum primitive_gl = use_wireframe ? GL_LINES : _gl_get_primitive_type(p_primitive);
 
 	if (drawn_count > 0) {
 		LaneDrawContextGLES2 lane_ctx{};
@@ -2925,15 +2935,19 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 	bool use_index_buffer = false;
 	int drawn_count = 0;
 	GLenum index_type = 0;
-	_batch_util_bind_surface_static_arrays_and_ibo(p_surface, input_mask, true, 0, use_index_buffer, drawn_count, index_type);
+	const bool wants_wireframe = (p_surface->primitive == RS::PRIMITIVE_TRIANGLES) && (scene_state.current_force_wireframe || shader->wireframe);
+	_batch_util_bind_surface_static_arrays_and_ibo(p_surface, input_mask, true, 0, wants_wireframe, use_index_buffer, drawn_count, index_type);
 
-	const GLenum primitive_gl = _gl_get_primitive_type(p_surface->primitive);
+	const bool use_wireframe = wants_wireframe && (
+		GLES2::MeshStorage::get_singleton()->mesh_surface_get_index_buffer_wireframe(p_surface->surface) != 0
+	);
+	const GLenum primitive_gl = use_wireframe ? GL_LINES : _gl_get_primitive_type(p_surface->primitive);
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
 	const Transform3D owner_transform = p_surface->owner->store_transform_cache ? p_surface->owner->transform : Transform3D();
 
 	LaneDrawContextGLES2 lane_ctx{};
 	lane_ctx.surface = p_surface;
-	lane_ctx.material = p_surface->material;
+	lane_ctx.material = pass_state.material;
 	lane_ctx.shader = shader;
 	lane_ctx.primitive = p_surface->primitive;
 	lane_ctx.world_xform = owner_transform;
@@ -3185,7 +3199,23 @@ void RasterizerSceneGLES2::_setup_environment(const RenderDataGLES2 *p_render_da
 		scene_state.tonemap_ubo.exposure *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
 	}
 
-	if (is_environment(p_render_data->environment)) {
+	if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		// Unshaded debug mode overrides environment lighting with flat white ambient light
+		// and binds the default black cubemap,
+		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 2);
+		glBindTexture(GL_TEXTURE_CUBE_MAP, GLES2::TextureStorage::get_singleton()->texture_get_texid(GLES2::TextureStorage::get_singleton()->texture_gl_get_default(GLES2::DEFAULT_GL_TEXTURE_CUBEMAP_BLACK)));
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_setup_environment: glBindTexture unshaded default cubemap");
+		glActiveTexture(GL_TEXTURE0);
+
+		scene_state.ubo.use_ambient_light = 1;
+		scene_state.ubo.ambient_light_color_energy[0] = 1.0f;
+		scene_state.ubo.ambient_light_color_energy[1] = 1.0f;
+		scene_state.ubo.ambient_light_color_energy[2] = 1.0f;
+		scene_state.ubo.ambient_light_color_energy[3] = 1.0f;
+		scene_state.ubo.use_ambient_cubemap = 0;
+		scene_state.ubo.use_reflection_cubemap = 0;
+		scene_state.ubo.fog_enabled = false;
+	} else if (is_environment(p_render_data->environment)) {
 		Sky *sky = sky_owner.get_or_null(environment_get_sky(p_render_data->environment));
 
 		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 2);
@@ -3981,6 +4011,15 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		render_data.render_shadow_count = p_render_shadow_count;
 	}
 
+	PagedArray<RID> empty;
+
+	if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		// Strip lights and reflection probes in unshaded debug mode
+		// so base and replay passes skip lighting.
+		render_data.lights = &empty;
+		render_data.reflection_probes = &empty;
+	}
+
 	Color clear_color = texture_storage->get_default_clear_color();
 	if (
 		!is_reflection_probe &&
@@ -4208,6 +4247,16 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		spec_constant_base_flags |= SceneShaderGLES2::APPLY_TONEMAPPING;
 	}
 
+	if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		// Disable all light and lightmap shader paths when rendering in unshaded debug mode.
+		spec_constant_base_flags |= (
+			SceneShaderGLES2::DISABLE_LIGHT_DIRECTIONAL |
+			SceneShaderGLES2::DISABLE_LIGHT_OMNI |
+			SceneShaderGLES2::DISABLE_LIGHT_SPOT |
+			SceneShaderGLES2::DISABLE_LIGHTMAP
+		);
+	}
+
 	// ==================================
 	// Opaque pass
 	// ==================================
@@ -4330,9 +4379,10 @@ void RasterizerSceneGLES2::_render_list_template(RenderListParameters *p_params,
 	glFrontFace(p_params->reverse_cull ? GL_CW : GL_CCW);
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::RasterizerSceneGLES2::_render_list_template: glFrontFace");
 
-	// Save the spec constant, uv_offset, and render_info
+	// Save the spec constant, uv_offset, wireframe flag, and render_info
 	scene_state.current_spec_constants = p_params->spec_constant_base_flags;
 	scene_state.current_uv_offset = p_params->uv_offset;
+	scene_state.current_force_wireframe = p_params->force_wireframe;
 	scene_state.current_render_info = p_render_data->render_info;
 
 	// Record objects and check redraw requirements before batching
@@ -4359,8 +4409,18 @@ void RasterizerSceneGLES2::_render_list_template(RenderListParameters *p_params,
 	}
 
 	// Dispatch batch processor or immediate drawer
-	batch_scene_render_items<p_pass_mode>(surfaces, count, p_render_data->cam_transform, p_alpha_pass, p_replay);
 
+	// When wireframe debug draw is forced, we must bypass batching and route
+	// through RSII so every mesh binds its static wireframe IBO.
+	if (unlikely(p_params->force_wireframe)) {
+		bdata.pass_mode = p_pass_mode;
+		_render_item_state.reset();
+		scene_render_items_implementation(surfaces, count, p_render_data->cam_transform, p_alpha_pass);
+	} else {
+		batch_scene_render_items<p_pass_mode>(surfaces, count, p_render_data->cam_transform, p_alpha_pass, p_replay);
+	}
+
+	scene_state.current_force_wireframe = false;
 	scene_state.current_render_info = nullptr;
 
 	if (should_request_redraw) {

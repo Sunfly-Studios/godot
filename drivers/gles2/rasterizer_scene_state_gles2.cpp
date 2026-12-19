@@ -134,15 +134,30 @@ RasterizerSceneGLES2::PassSurfaceState RasterizerSceneGLES2::_batch_resolve_pass
 	}
 
 	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
-	state.material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
-	state.shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
+	const bool is_color_pass = (bdata.pass_mode == PASS_MODE_COLOR || bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT);
+
+	if (use_shadow_override) {
+		state.material = p_surface->material_shadow ? p_surface->material_shadow : p_surface->material;
+		state.shader = p_surface->shader_shadow ? p_surface->shader_shadow : p_surface->shader;
+	} else if (is_color_pass && unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_OVERDRAW) && overdraw_material_data_ptr) {
+		// Override all color surfaces with the additive unshaded overdraw material.
+		state.material = overdraw_material_data_ptr;
+		state.shader = overdraw_material_data_ptr->shader_data;
+	} else if (is_color_pass && unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_LIGHTING) && default_material_data_ptr) {
+		// Override all color surfaces with the neutral default lighting material.
+		state.material = default_material_data_ptr;
+		state.shader = default_material_data_ptr->shader_data;
+	} else {
+		state.material = p_surface->material;
+		state.shader = p_surface->shader;
+	}
 
 	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
 		state.cull_mode = RS::CULL_MODE_DISABLED;
-	} else if (p_surface->shader) {
-		state.cull_mode = p_surface->shader->cull_mode;
 	} else if (state.shader) {
 		state.cull_mode = state.shader->cull_mode;
+	} else if (p_surface->shader) {
+		state.cull_mode = p_surface->shader->cull_mode;
 	}
 
 	return state;

@@ -136,8 +136,12 @@ struct Mesh {
 
 		struct Wireframe {
 			GLuint index_buffer = 0;
+			// Client-memory fallback
+			Vector<uint8_t> index_buffer_fallback;
 			uint32_t index_count = 0;
 			uint32_t index_buffer_size = 0;
+			// Stores GL_UNSIGNED_SHORT or GL_UNSIGNED_INT to respect 16-bit index hardware limits.
+			GLenum index_type = GL_UNSIGNED_SHORT;
 		};
 
 		Wireframe *wireframe = nullptr;
@@ -495,13 +499,46 @@ public:
 
 	_FORCE_INLINE_ GLuint mesh_surface_get_index_buffer_wireframe(void *p_surface) const {
 		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
-		ERR_FAIL_NULL_V(s, -1);
+		ERR_FAIL_NULL_V(s, 0);
 
 		if (s->wireframe) {
 			return s->wireframe->index_buffer;
 		}
 
 		return 0;
+	}
+
+	_FORCE_INLINE_ uint32_t mesh_surface_get_index_count_wireframe(void *p_surface) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		ERR_FAIL_NULL_V(s, 0);
+
+		if (s->wireframe) {
+			return s->wireframe->index_count;
+		}
+
+		return 0;
+	}
+
+	_FORCE_INLINE_ GLenum mesh_surface_get_index_type_wireframe(void *p_surface) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		ERR_FAIL_NULL_V(s, GL_UNSIGNED_SHORT);
+
+		if (s->wireframe) {
+			return s->wireframe->index_type;
+		}
+
+		return GL_UNSIGNED_SHORT;
+	}
+
+	_FORCE_INLINE_ const uint8_t *mesh_surface_get_index_array_wireframe(void *p_surface) const {
+		Mesh::Surface *s = reinterpret_cast<Mesh::Surface *>(p_surface);
+		ERR_FAIL_NULL_V(s, nullptr);
+
+		if (s->wireframe && !s->wireframe->index_buffer_fallback.is_empty()) {
+			return s->wireframe->index_buffer_fallback.ptr();
+		}
+
+		return nullptr;
 	}
 
 	_FORCE_INLINE_ uint32_t mesh_surface_get_index_count(void *p_surface, uint32_t p_lod) const {

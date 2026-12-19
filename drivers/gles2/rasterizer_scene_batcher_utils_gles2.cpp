@@ -85,7 +85,7 @@ bool RasterizerSceneGLES2::_batch_util_promote_to_instancing(BatcherEnums::FVF p
 	return false;
 }
 
-void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type) {
+void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool p_use_wireframe, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type) {
 	GLES2::MeshStorage *mesh_storage = GLES2::MeshStorage::get_singleton();
 
 	bool bind_deformed = false;
@@ -108,13 +108,27 @@ void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const 
 		((1ULL << RS::ARRAY_INDEX) - 1ULL)
 	);
 
-	const GLuint index_array_gl = mesh_storage->mesh_surface_get_index_buffer(p_surface->surface, p_surface->lod_index);
-	r_use_index_buffer = index_array_gl != 0;
-	scene_state.bind_gl_element_array_buffer(r_use_index_buffer ? index_array_gl : 0);
-	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo: glBindBuffer GL_ELEMENT_ARRAY_BUFFER");
+	GLuint index_array_gl = 0;
+	if (p_use_wireframe) {
+		index_array_gl = mesh_storage->mesh_surface_get_index_buffer_wireframe(p_surface->surface);
+	}
 
-	r_drawn_count = mesh_storage->mesh_surface_get_vertices_drawn_count(p_surface->surface);
-	r_index_type = r_use_index_buffer ? mesh_storage->mesh_surface_get_index_type(p_surface->surface) : 0;
+	if (index_array_gl != 0) {
+		// Bind wireframe IBO and use its line-expanded index count and index type.
+		r_use_index_buffer = true;
+		scene_state.bind_gl_element_array_buffer(index_array_gl);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo: glBindBuffer GL_ELEMENT_ARRAY_BUFFER wireframe");
+		r_drawn_count = static_cast<int>(mesh_storage->mesh_surface_get_index_count_wireframe(p_surface->surface));
+		r_index_type = mesh_storage->mesh_surface_get_index_type_wireframe(p_surface->surface);
+	} else {
+		index_array_gl = mesh_storage->mesh_surface_get_index_buffer(p_surface->surface, p_surface->lod_index);
+		r_use_index_buffer = index_array_gl != 0;
+		scene_state.bind_gl_element_array_buffer(r_use_index_buffer ? index_array_gl : 0);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo: glBindBuffer GL_ELEMENT_ARRAY_BUFFER");
+
+		r_drawn_count = mesh_storage->mesh_surface_get_vertices_drawn_count(p_surface->surface);
+		r_index_type = r_use_index_buffer ? mesh_storage->mesh_surface_get_index_type(p_surface->surface) : 0;
+	}
 }
 
 void RasterizerSceneGLES2::_batch_util_mpi_flush_chunk(GLint p_palette_loc, const float *p_palette_buf, GLint p_color_palette_loc, const float *p_color_palette_buf, uint32_t &r_chunk_count, RS::PrimitiveType p_primitive, uint32_t p_base_indices, bool p_is_strip, const BatchBoundGeometryStateGLES2 &p_bound_state) {
@@ -732,9 +746,16 @@ void RasterizerSceneGLES2::_batch_util_draw_surface_ranges(const LaneDrawContext
 			uint32_t i_offset = 0;
 
 			if (use_ranges) {
-				_batch_util_bind_surface_static_arrays_and_ibo(p_ctx.surface, p_ctx.input_mask, p_lane == LANE_RSII, range->vertex_offset, use_ibo, draw_cnt, idx_type);
-				i_offset = range->index_offset;
-				draw_cnt = (range->index_count > 0) ? static_cast<int>(range->index_count) : static_cast<int>(range->vertex_count);
+				const bool use_wireframe = (p_ctx.primitive_gl == GL_LINES && p_ctx.primitive == RS::PRIMITIVE_TRIANGLES);
+				_batch_util_bind_surface_static_arrays_and_ibo(p_ctx.surface, p_ctx.input_mask, p_lane == LANE_RSII, range->vertex_offset, use_wireframe, use_ibo, draw_cnt, idx_type);
+				if (use_wireframe) {
+					// Wireframe IBO stores 2 line indices per triangle index (or per unindexed vertex).
+					i_offset = (range->index_count > 0) ? (range->index_offset * 2U) : (range->vertex_offset * 2U);
+					draw_cnt = static_cast<int>((range->index_count > 0 ? range->index_count : range->vertex_count) * 2U);
+				} else {
+					i_offset = range->index_offset;
+					draw_cnt = (range->index_count > 0) ? static_cast<int>(range->index_count) : static_cast<int>(range->vertex_count);
+				}
 			}
 
 			if constexpr (p_lane == LANE_SMSG) {

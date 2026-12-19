@@ -83,7 +83,7 @@ void RasterizerSceneGLES1::_batch_util_mpi_push_transform(const Transform3D &p_w
 	}
 }
 
-void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr) {
+void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool p_use_wireframe, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr) {
 	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
 
 	bool bind_deformed = false;
@@ -117,6 +117,24 @@ void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo: secondary texcoord state");
 	}
 
+	const uint32_t wf_count = p_use_wireframe ? mesh_storage->mesh_surface_get_index_count_wireframe(p_surface->surface) : 0U;
+	if (wf_count > 0U) {
+		// Bind wireframe IBO (or client-memory fallback) with its line-expanded count and index type.
+		r_has_indices = true;
+		const GLuint wf_ibo = GLES1_CONFIG->support_vbo ? mesh_storage->mesh_surface_get_index_buffer_wireframe(p_surface->surface) : 0;
+		r_use_index_buffer = wf_ibo != 0;
+		if (r_use_index_buffer) {
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, wf_ibo);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo: glBindBuffer GL_ELEMENT_ARRAY_BUFFER wireframe");
+		} else if (GLES1_CONFIG->support_vbo) {
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+		}
+		r_drawn_count = static_cast<int>(wf_count);
+		r_index_type = mesh_storage->mesh_surface_get_index_type_wireframe(p_surface->surface);
+		r_index_client_ptr = r_use_index_buffer ? nullptr : mesh_storage->mesh_surface_get_index_array_wireframe(p_surface->surface);
+		return;
+	}
+
 	const uint32_t index_count = mesh_storage->mesh_surface_get_index_count(p_surface->surface, p_surface->lod_index);
 	r_has_indices = index_count > 0;
 	const GLuint index_array_gl = GLES1_CONFIG->support_vbo ? mesh_storage->mesh_surface_get_index_buffer(p_surface->surface, p_surface->lod_index) : 0;
@@ -143,7 +161,11 @@ bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanc
 	const uint32_t range_count = (p_surface->lod_index == 0) ? mesh_storage->mesh_surface_get_draw_range_count(p_surface->surface) : 0;
 	const bool use_ranges = (range_count > 0 && p_offset == 0);
 	const uint32_t loop_count = use_ranges ? range_count : 1U;
-	const GLenum primitive_gl = _gl_get_primitive_type(p_primitive);
+
+	const GLES1::SceneShaderData *active_shader = (p_material_data && p_material_data->shader_data) ? p_material_data->shader_data : p_surface->shader;
+	const bool wants_wireframe = (p_primitive == RS::PRIMITIVE_TRIANGLES) && (scene_state.current_force_wireframe || (active_shader && active_shader->wireframe));
+	const bool use_wireframe = wants_wireframe && (mesh_storage->mesh_surface_get_index_count_wireframe(p_surface->surface) > 0U);
+	const GLenum primitive_gl = use_wireframe ? GL_LINES : _gl_get_primitive_type(p_primitive);
 
 	bool any_used_index_buffer = false;
 
@@ -158,8 +180,14 @@ bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanc
 				continue;
 			}
 			v_offset = range->vertex_offset;
-			i_offset = range->index_offset;
-			range_draw_count = (range->index_count > 0) ? static_cast<int>(range->index_count) : static_cast<int>(range->vertex_count);
+			if (use_wireframe) {
+				// Wireframe IBO stores 2 line indices per triangle index (or per unindexed vertex).
+				i_offset = (range->index_count > 0) ? (range->index_offset * 2U) : (range->vertex_offset * 2U);
+				range_draw_count = static_cast<int>((range->index_count > 0 ? range->index_count : range->vertex_count) * 2U);
+			} else {
+				i_offset = range->index_offset;
+				range_draw_count = (range->index_count > 0) ? static_cast<int>(range->index_count) : static_cast<int>(range->vertex_count);
+			}
 		}
 
 		bool has_indices = false;
@@ -167,7 +195,7 @@ bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanc
 		int drawn_count = 0;
 		GLenum index_type = 0;
 		const uint8_t *index_client_ptr = nullptr;
-		_batch_util_bind_surface_static_arrays_and_ibo(p_surface, p_input_mask, p_allow_deformed_instance, v_offset, has_indices, use_index_buffer, drawn_count, index_type, index_client_ptr);
+		_batch_util_bind_surface_static_arrays_and_ibo(p_surface, p_input_mask, p_allow_deformed_instance, v_offset, use_wireframe, has_indices, use_index_buffer, drawn_count, index_type, index_client_ptr);
 		any_used_index_buffer = any_used_index_buffer || use_index_buffer;
 
 		const int effective_count = (range_draw_count > 0) ? range_draw_count : drawn_count;
@@ -188,7 +216,7 @@ bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanc
 		} else if (p_instances > 0 && p_view_matrix != nullptr) {
 			// RSII lane: draw all instances of the immediate surface for this range.
 			GLMatrixScope mod_scope(GL_MODELVIEW);
-			_gl_rsii_apply_modulated_vertex_colors(p_surface, p_surface->material, p_input_mask, v_offset);
+			_gl_rsii_apply_modulated_vertex_colors(p_surface, p_material_data ? p_material_data : p_surface->material, p_input_mask, v_offset);
 			_batch_util_draw_surface_instances(p_surface, p_surface->owner->transform, *p_view_matrix, p_instances, p_mm, has_indices, use_index_buffer, primitive_gl, effective_count, index_type, index_client_ptr, i_offset);
 		} else {
 			// SMDD lane: single direct draw using the already-loaded MODELVIEW matrix.
@@ -576,15 +604,34 @@ RasterizerSceneGLES1::PassSurfaceState RasterizerSceneGLES1::_batch_resolve_pass
 	}
 
 	const bool use_shadow_override = (bdata.pass_mode == PASS_MODE_SHADOW);
-	state.material = (use_shadow_override && p_surface->material_shadow) ? p_surface->material_shadow : p_surface->material;
-	state.shader = (use_shadow_override && p_surface->shader_shadow) ? p_surface->shader_shadow : p_surface->shader;
+	const bool is_color_pass = (
+		bdata.pass_mode == PASS_MODE_COLOR ||
+		bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT ||
+		bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION
+	);
+
+	if (use_shadow_override) {
+		state.material = p_surface->material_shadow ? p_surface->material_shadow : p_surface->material;
+		state.shader = p_surface->shader_shadow ? p_surface->shader_shadow : p_surface->shader;
+	} else if (is_color_pass && unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_OVERDRAW) && overdraw_material_data_ptr) {
+		// Override all color surfaces with the additive unshaded overdraw material.
+		state.material = overdraw_material_data_ptr;
+		state.shader = overdraw_material_data_ptr->shader_data;
+	} else if (is_color_pass && unlikely(get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_LIGHTING) && default_material_data_ptr) {
+		// Override all color surfaces with the neutral default lighting material.
+		state.material = default_material_data_ptr;
+		state.shader = default_material_data_ptr->shader_data;
+	} else {
+		state.material = p_surface->material;
+		state.shader = p_surface->shader;
+	}
 
 	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
 		state.cull_mode = RS::CULL_MODE_DISABLED;
-	} else if (p_surface->shader) {
-		state.cull_mode = p_surface->shader->cull_mode;
 	} else if (state.shader) {
 		state.cull_mode = state.shader->cull_mode;
+	} else if (p_surface->shader) {
+		state.cull_mode = p_surface->shader->cull_mode;
 	}
 
 	return state;

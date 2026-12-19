@@ -531,7 +531,7 @@ void sky() {
 		scene_globals.default_shader = material_storage->shader_allocate();
 		material_storage->shader_initialize(scene_globals.default_shader);
 		material_storage->shader_set_code(scene_globals.default_shader, R"(
-// Default 3D material shader (Compatibility).
+// Default 3D material shader (Classic).
 
 shader_type spatial;
 
@@ -548,6 +548,7 @@ void fragment() {
 		scene_globals.default_material = material_storage->material_allocate();
 		material_storage->material_initialize(scene_globals.default_material);
 		material_storage->material_set_shader(scene_globals.default_material, scene_globals.default_shader);
+		default_material_data_ptr = static_cast<GLES1::SceneMaterialData *>(material_storage->material_get_data(scene_globals.default_material, RS::SHADER_SPATIAL));
 	}
 
 	{
@@ -555,7 +556,7 @@ void fragment() {
 		scene_globals.overdraw_shader = material_storage->shader_allocate();
 		material_storage->shader_initialize(scene_globals.overdraw_shader);
 		material_storage->shader_set_code(scene_globals.overdraw_shader, R"(
-// 3D editor Overdraw debug draw mode shader (Compatibility).
+// 3D editor Overdraw debug draw mode shader (Classic).
 
 shader_type spatial;
 
@@ -569,6 +570,7 @@ void fragment() {
 		scene_globals.overdraw_material = material_storage->material_allocate();
 		material_storage->material_initialize(scene_globals.overdraw_material);
 		material_storage->material_set_shader(scene_globals.overdraw_material, scene_globals.overdraw_shader);
+		overdraw_material_data_ptr = static_cast<GLES1::SceneMaterialData *>(material_storage->material_get_data(scene_globals.overdraw_material, RS::SHADER_SPATIAL));
 	}
 
 #ifdef TOOLS_ENABLED
@@ -3033,9 +3035,11 @@ RasterizerSceneGLES1::BatchType::BatchColor RasterizerSceneGLES1::batch_get_surf
 	// meshes are joined into a multi-item batch and promoted to tier2.
 	col.set(0.6f, 0.6f, 0.6f, 1.0f);
 
+	GLES1::SceneMaterialData *active_material = _batch_resolve_pass_surface_state(p_surface).material;
+
 	// Extract and quantise the material's base albedo color once per BItemRef3D
 	// so Tier 1 (uncolored) and Tier 2+ (colored) vertices have pre-evaluated modulation.
-	if (p_surface->material) {
+	if (active_material) {
 		GLES1::SceneMaterialData *spatial_material_data = static_cast<GLES1::SceneMaterialData *>(
 			GLES1::MaterialStorage::get_singleton()->material_get_data(
 				scene_globals.default_material,
@@ -3044,12 +3048,12 @@ RasterizerSceneGLES1::BatchType::BatchColor RasterizerSceneGLES1::batch_get_surf
 		);
 
 		if (
-			p_surface->material->approx_type != GLES1::SceneMaterialData::APPROX_NONE &&
-			p_surface->material->approx_data
+			active_material->approx_type != GLES1::SceneMaterialData::APPROX_NONE &&
+			active_material->approx_data
 		) {
-			const GLES1::StandardMaterialState *state = static_cast<const GLES1::StandardMaterialState *>(p_surface->material->approx_data);
+			const GLES1::StandardMaterialState *state = static_cast<const GLES1::StandardMaterialState *>(active_material->approx_data);
 			col.set(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3] * p_surface->distance_fade_alpha);
-		} else if (p_surface->material != spatial_material_data) {
+		} else if (active_material != spatial_material_data) {
 			// Promote to white for this tier if our materials are different.
 			col.set(1.0f, 1.0f, 1.0f, p_surface->distance_fade_alpha);
 		} else if (p_surface->distance_fade_alpha < 0.999f) {
@@ -4611,8 +4615,15 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 }
 
 void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSurface *p_surface) {
-	GLES1::SceneShaderData *shader = p_surface->shader;
-	if (!shader || !p_surface->surface || !p_surface->owner) {
+	if (!p_surface || !p_surface->surface || !p_surface->owner) {
+		return;
+	}
+
+	// Resolve pass-level material and shader overrides (shadow, lighting, overdraw)
+	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
+	GLES1::SceneShaderData *shader = pass_state.shader;
+
+	if (!shader) {
 		return;
 	}
 
@@ -4640,7 +4651,6 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 		!p_surface->color_cache.is_empty() ||
 		(p_surface->owner->data->base_type == RS::INSTANCE_MULTIMESH && GLES1::MeshStorage::get_singleton()->multimesh_uses_colors(p_surface->owner->data->base))
 	);
-	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
 
 	scene_state.immediate_distance_fade_alpha = p_surface->distance_fade_alpha;
 	_batch_bind_material(pass_state.material, p_surface->owner->transform, is_transparent);
@@ -4668,7 +4678,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 	_gl_reconstruct_view_matrix(view_matrix, scene_state.ubo.view_matrix);
 
 	// Dispatch all hardware-safe draw ranges for this immediate surface.
-	const bool any_used_index_buffer = _batch_util_draw_surface_ranges(p_surface, input_mask, p_surface->primitive, true, 0, 0, nullptr, nullptr, instances, &mm, &view_matrix);
+	const bool any_used_index_buffer = _batch_util_draw_surface_ranges(p_surface, input_mask, p_surface->primitive, true, 0, 0, pass_state.material, nullptr, instances, &mm, &view_matrix);
 
 	_batch_util_unbind_surface_static_arrays_and_ibo(p_surface, any_used_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
 }
@@ -5686,7 +5696,20 @@ void RasterizerSceneGLES1::_setup_environment(const RenderDataGLES1 *p_render_da
 		scene_state.tonemap_ubo.exposure *= RSG::camera_attributes->camera_attributes_get_exposure_normalization_factor(p_render_data->camera_attributes);
 	}
 
-	if (is_environment(p_render_data->environment)) {
+	if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		// Unshaded debug mode overrides environment lighting with flat white ambient light
+		// and disables fog so surfaces render with raw albedo.
+		scene_state.ubo.use_ambient_light = 1;
+		scene_state.ubo.ambient_light_color_energy[0] = 1.0f;
+		scene_state.ubo.ambient_light_color_energy[1] = 1.0f;
+		scene_state.ubo.ambient_light_color_energy[2] = 1.0f;
+		scene_state.ubo.ambient_light_color_energy[3] = 1.0f;
+		scene_state.ubo.use_ambient_cubemap = 0;
+		scene_state.ubo.use_reflection_cubemap = 0;
+		scene_state.ubo.fog_enabled = false;
+		scene_state.sky_top_color = Color(1.0f, 1.0f, 1.0f, 1.0f);
+		scene_state.ground_bottom_color = Color(1.0f, 1.0f, 1.0f, 1.0f);
+	} else if (is_environment(p_render_data->environment)) {
 		RS::EnvironmentBG env_bg = environment_get_background(p_render_data->environment);
 		RS::EnvironmentAmbientSource ambient_src = environment_get_ambient_source(p_render_data->environment);
 		float bg_energy_multiplier = environment_get_bg_energy_multiplier(p_render_data->environment);
@@ -6376,6 +6399,15 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		render_data.render_shadow_count = p_render_shadow_count;
 	}
 
+	PagedArray<RID> empty;
+
+	if (get_debug_draw_mode() == RS::VIEWPORT_DEBUG_DRAW_UNSHADED) {
+		// Strip lights and reflection probes in unshaded debug mode
+		// so base and additive passes skip lighting.
+		render_data.lights = &empty;
+		render_data.reflection_probes = &empty;
+	}
+
 	Color clear_color = texture_storage->get_default_clear_color();
 	if (
 		!is_reflection_probe &&
@@ -6522,11 +6554,12 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	bool can_render_shadows = (
 		GLES1_CONFIG->support_fbo &&
 		GLES1_CONFIG->support_shadow &&
-		GLES1_CONFIG->support_depth_texture
+		GLES1_CONFIG->support_depth_texture &&
+		get_debug_draw_mode() != RS::VIEWPORT_DEBUG_DRAW_UNSHADED
 	);
 	if (can_render_shadows) {
 		_render_shadows(&render_data, screen_size);
-	} else {
+	} else if (get_debug_draw_mode() != RS::VIEWPORT_DEBUG_DRAW_UNSHADED) {
 		// Sorry...
 		WARN_PRINT_ONCE("Shadows cannot be rendered on this device. Visual changes may occur.");
 	}
@@ -6684,8 +6717,10 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	// ==================================
 	// Transparent additive light pass
 	// ==================================
-	RENDER_TIMESTAMP("Render 3D Transparent Additive Light Pass");
-	_execute_scene_additive_light_pass<PASS_MODE_COLOR_TRANSPARENT>(&render_list_params_alpha, &render_data, render_list[RENDER_LIST_ALPHA].elements.size(), true);
+	if (likely(get_debug_draw_mode() != RS::VIEWPORT_DEBUG_DRAW_OVERDRAW)) {
+		RENDER_TIMESTAMP("Render 3D Transparent Additive Light Pass");
+		_execute_scene_additive_light_pass<PASS_MODE_COLOR_TRANSPARENT>(&render_list_params_alpha, &render_data, render_list[RENDER_LIST_ALPHA].elements.size(), true);
+	}
 
 	scene_state.is_additive_pass = false;
 #ifdef TOOLS_ENABLED
@@ -7143,9 +7178,10 @@ void RasterizerSceneGLES1::_render_list_template(RenderListParameters *p_params,
 	glFrontFace(p_params->reverse_cull ? GL_CW : GL_CCW);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_list_template: glFrontFace");
 
-	// Save the spec constant, uv_offset, and render_info
+	// Save the spec constant, uv_offset, wireframe flag, and render_info
 	scene_state.current_spec_constants = p_params->spec_constant_base_flags;
 	scene_state.current_uv_offset = p_params->uv_offset;
+	scene_state.current_force_wireframe = p_params->force_wireframe;
 	scene_state.current_render_info = p_render_data->render_info;
 
 	// Record objects and check redraw requirements before batching
@@ -7179,8 +7215,18 @@ void RasterizerSceneGLES1::_render_list_template(RenderListParameters *p_params,
 	}
 
 	// Dispatch batch processor or immediate drawer
-	batch_scene_render_items<p_pass_mode>(surfaces, count, p_render_data->cam_transform, p_alpha_pass, p_replay);
+	
+	// When wireframe debug draw is forced, we must bypass batching and
+	// binds its static wireframe IBO (or client-memory fallback).
+	if (unlikely(p_params->force_wireframe)) {
+		bdata.pass_mode = p_pass_mode;
+		_render_item_state.reset();
+		scene_render_items_implementation(surfaces, count, p_render_data->cam_transform, p_alpha_pass);
+	} else {
+		batch_scene_render_items<p_pass_mode>(surfaces, count, p_render_data->cam_transform, p_alpha_pass, p_replay);
+	}
 
+	scene_state.current_force_wireframe = false;
 	scene_state.current_render_info = nullptr;
 
 	if (should_request_redraw) {
