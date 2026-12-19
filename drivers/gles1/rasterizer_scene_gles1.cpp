@@ -5113,8 +5113,8 @@ void RasterizerSceneGLES1::_setup_gizmo_surface_material(const GeometryInstanceS
 
 void RasterizerSceneGLES1::_draw_editor_lines(const RenderDataGLES1 *p_render_data, bool p_flip_y) {
 	// Restrict to viewports requesting the gizmo grid layer
-	// (Node3DEditorViewport::GIZMO_BASE_LAYER == 27).
-	if (!(p_render_data->camera_visible_layers & (1 << 27))) {
+	// (Node3DEditorViewport::GIZMO_BASE_LAYER == 25).
+	if (!(p_render_data->camera_visible_layers & (1 << 25))) {
 		return;
 	}
 	_gl_setup_editor_state(p_render_data, p_flip_y);
@@ -5544,9 +5544,10 @@ void RasterizerSceneGLES1::_fill_render_list(const RenderDataGLES1 *p_render_dat
 		GeometryInstanceSurface *surf = inst->surface_caches;
 
 #ifdef TOOLS_ENABLED
-		// Intercept gizmos and bypass the standard batching queues.
-		// (Node3DEditorViewport::GIZMO_BASE_LAYER == 27).
-		if (inst->layer_mask & (1 << 27)) {
+		// Intercept gizmos across all 4 split editor viewports and bypass the standard batching queues.
+		// (Node3DEditorViewport::GIZMO_BASE_LAYER == 27, layers 27..30).
+		constexpr uint32_t GIZMO_VIEWPORT_LAYERS_MASK = (0xFU << 27);
+		if (inst->layer_mask & GIZMO_VIEWPORT_LAYERS_MASK) {
 			while (surf) {
 				if constexpr (p_pass_mode == PASS_MODE_COLOR) {
 					render_list[RENDER_LIST_GIZMOS].add_element(surf);
