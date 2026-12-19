@@ -49,6 +49,8 @@
 //
 // tuple_get<I> works through a template deduction for TupleLeaf<I, T>, it works because
 // every tuple element is a distinct base class.
+// 
+// Original implementation by NoctemCat (adapted for our 4.4 fork)
 
 #include "core/typedefs.h"
 
