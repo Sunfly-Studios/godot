@@ -103,6 +103,8 @@ void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const 
 
 	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
 		_gl_rsii_setup_shadow_projection_texcoords(p_surface, p_input_mask, bind_deformed, bind_deformed ? 0U : p_vertex_offset);
+	} else if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
+		_gl_rsii_setup_light_projective_texcoords(p_surface, p_input_mask, bind_deformed, bind_deformed ? 0U : p_vertex_offset);
 	} else if (GLES1_CONFIG->max_texture_units > 1) {
 		// Enforce the secondary texture unit client states clean-ups
 		if (bdata.pass_mode == PASS_MODE_SHADOW || bdata.pass_mode == PASS_MODE_DEPTH) {
@@ -111,6 +113,10 @@ void RasterizerSceneGLES1::_batch_util_bind_surface_static_arrays_and_ibo(const 
 		}
 		if (GLES1_CONFIG->max_texture_units > 2) {
 			glClientActiveTexture(GL_TEXTURE2);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		if (GLES1_CONFIG->max_texture_units > 3) {
+			glClientActiveTexture(GL_TEXTURE3);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
 		glClientActiveTexture(GL_TEXTURE0);
@@ -242,13 +248,17 @@ bool RasterizerSceneGLES1::_batch_util_draw_surface_ranges(const GeometryInstanc
 void RasterizerSceneGLES1::_batch_util_unbind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, bool p_use_index_buffer, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test) {
 	GLES1::MeshStorage::get_singleton()->mesh_surface_unbind_arrays_gles1(p_surface->surface);
 
-	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
+	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION || bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glClientActiveTexture(GL_TEXTURE1);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
 		if (GLES1_CONFIG->max_texture_units > 2) {
 			glClientActiveTexture(GL_TEXTURE2);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		if (GLES1_CONFIG->max_texture_units > 3) {
+			glClientActiveTexture(GL_TEXTURE3);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
 		if (GLES1_CONFIG->max_texture_units > 1) {
@@ -260,7 +270,11 @@ void RasterizerSceneGLES1::_batch_util_unbind_surface_static_arrays_and_ibo(cons
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	}
 
-	if (bdata.pass_mode != PASS_MODE_SHADOW && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+	if (
+		bdata.pass_mode != PASS_MODE_SHADOW &&
+		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
+	) {
 		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 		_gl_setup_fog(nullptr);
 	}
@@ -318,10 +332,12 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		// of TU1 (shadow map) and TU2 (Z-bound gradient) so local vertex
 		// positions project into light clip-space.
 		_gl_push_shadow_projection_matrices(effective_world);
+		_gl_push_light_projective_matrices(effective_world);
 
 		// Issue the draw call, record, and pop
 		_batch_util_draw_surface_instances_draw_call(p_has_indices, p_use_index_buffer, p_index_client_ptr, p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset);
 		_record_draw_call_info(scene_state.current_render_info);
+		_gl_pop_light_projective_matrices();
 		_gl_pop_shadow_projection_matrices();
 		return;
 	}
@@ -340,6 +356,7 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		mm->uses_colors &&
 		bdata.pass_mode != PASS_MODE_SHADOW &&
 		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE &&
 		bdata.pass_mode != PASS_MODE_MATERIAL
 	);
 
@@ -365,6 +382,7 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 		}
 
 		_gl_push_shadow_projection_matrices(effective_world);
+		_gl_push_light_projective_matrices(effective_world);
 
 		if (apply_inst_color) {
 			GLES1::Router::color4(inst_color.r, inst_color.g, inst_color.b, inst_color.a);
@@ -372,6 +390,7 @@ void RasterizerSceneGLES1::_batch_util_draw_surface_instances(const GeometryInst
 
 		_batch_util_draw_surface_instances_draw_call(p_has_indices, p_use_index_buffer, p_index_client_ptr, p_primitive_gl, p_drawn_count, p_index_type, index_byte_offset);
 		_record_draw_call_info(scene_state.current_render_info);
+		_gl_pop_light_projective_matrices();
 		_gl_pop_shadow_projection_matrices();
 	}
 }
@@ -385,6 +404,7 @@ void RasterizerSceneGLES1::_batch_util_draw_particle_instances(const GeometryIns
 	const bool apply_particle_color = (
 		bdata.pass_mode != PASS_MODE_SHADOW &&
 		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE &&
 		bdata.pass_mode != PASS_MODE_MATERIAL
 	);
 
@@ -453,6 +473,7 @@ void RasterizerSceneGLES1::_batch_util_draw_particle_instances(const GeometryIns
 		}
 
 		_gl_push_shadow_projection_matrices(effective_world);
+		_gl_push_light_projective_matrices(effective_world);
 
 		if (apply_particle_color) {
 			GLES1::Router::color4(
@@ -465,6 +486,7 @@ void RasterizerSceneGLES1::_batch_util_draw_particle_instances(const GeometryIns
 
 		_batch_util_draw_surface_instances_draw_call(p_has_indices, p_use_index_buffer, p_index_client_ptr, p_primitive_gl, p_drawn_count, p_index_type, p_index_byte_offset);
 		_record_draw_call_info(scene_state.current_render_info);
+		_gl_pop_light_projective_matrices();
 		_gl_pop_shadow_projection_matrices();
 	}
 
@@ -607,7 +629,8 @@ RasterizerSceneGLES1::PassSurfaceState RasterizerSceneGLES1::_batch_resolve_pass
 	const bool is_color_pass = (
 		bdata.pass_mode == PASS_MODE_COLOR ||
 		bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT ||
-		bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION
+		bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION ||
+		bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE
 	);
 
 	if (use_shadow_override) {

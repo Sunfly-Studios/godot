@@ -141,6 +141,7 @@ void RasterizerSceneGLES2::initialize() {
 		scene_state.directional_lights = memnew_arr(DirectionalLightData, MAX_DIRECTIONAL_LIGHTS);
 
 		scene_state.positional_shadows = memnew_arr(ShadowData, config->max_renderable_lights * 2);
+		scene_state.spot_projectors = memnew_arr(SpotProjectorData, config->max_renderable_lights);
 		scene_state.directional_shadows = memnew_arr(DirectionalShadowData, MAX_DIRECTIONAL_LIGHTS);
 	}
 
@@ -311,17 +312,20 @@ void RasterizerSceneGLES2::GeometryInstanceGLES2::pair_light_instances(const RID
 	paired_omni_lights.clear();
 	paired_spot_lights.clear();
 
+	// Allow pairing up to the max lights per instance so large meshes are not truncated in arrival order.
+	// The additive pass chunks paired lights into batches up until the maximum allowed (MAX_ADDITIVE_BATCH_LIGHTS).
+	const uint32_t max_paired = static_cast<uint32_t>(config->max_renderable_lights);
 	for (uint32_t i = 0; i < p_light_instance_count; i++) {
 		RS::LightType type = GLES2::LightStorage::get_singleton()->light_instance_get_type(p_light_instances[i]);
 		switch (type) {
 			case RS::LIGHT_OMNI: {
-				if (paired_omni_light_count < (uint32_t)config->max_lights_per_object) {
+				if (paired_omni_light_count < max_paired) {
 					paired_omni_lights.push_back(p_light_instances[i]);
 					paired_omni_light_count++;
 				}
 			} break;
 			case RS::LIGHT_SPOT: {
-				if (paired_spot_light_count < (uint32_t)config->max_lights_per_object) {
+				if (paired_spot_light_count < max_paired) {
 					paired_spot_lights.push_back(p_light_instances[i]);
 					paired_spot_light_count++;
 				}
@@ -1575,6 +1579,44 @@ uint64_t RasterizerSceneGLES2::batch_get_state_hash(const GeometryInstanceSurfac
 	hash |= (primitive & 0xFFFF);
 
 	return hash;
+}
+
+uint64_t RasterizerSceneGLES2::batch_get_light_pair_hash(const GeometryInstanceSurface *p_surface) const {
+	// Only isolate by paired positional lights during color passes.
+	if (
+		!p_surface ||
+		!p_surface->owner ||
+		(bdata.pass_mode != PASS_MODE_COLOR && bdata.pass_mode != PASS_MODE_COLOR_TRANSPARENT)
+	) {
+		return 0ULL;
+	}
+
+	const GeometryInstanceGLES2 *owner = p_surface->owner;
+	if (owner->omni_light_gl_cache.is_empty() && owner->spot_light_gl_cache.is_empty()) {
+		return 0ULL;
+	}
+
+	// Order-independent hash over paired omni and spot light IDs
+	// so meshes sharing identical light sets still merge.
+	uint64_t xor_acc = 0ULL;
+	uint64_t sum_acc = 0ULL;
+	for (uint32_t i = 0; i < owner->omni_light_gl_cache.size(); i++) {
+		const uint64_t h = BatchType::_fnv1a_64_mix(
+			BatchType::FNV1A_64_OFFSET_BASIS,
+			static_cast<uint64_t>(owner->omni_light_gl_cache[i]) | (1ULL << 32)
+		);
+		xor_acc ^= h;
+		sum_acc += h;
+	}
+	for (uint32_t i = 0; i < owner->spot_light_gl_cache.size(); i++) {
+		const uint64_t h = BatchType::_fnv1a_64_mix(
+			BatchType::FNV1A_64_OFFSET_BASIS,
+			static_cast<uint64_t>(owner->spot_light_gl_cache[i]) | (2ULL << 32)
+		);
+		xor_acc ^= h;
+		sum_acc += h;
+	}
+	return BatchType::_fnv1a_64_mix(xor_acc, sum_acc);
 }
 
 uint32_t RasterizerSceneGLES2::batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const {
@@ -3040,11 +3082,6 @@ void RasterizerSceneGLES2::_fill_render_list(const RenderDataGLES2 *p_render_dat
 					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
 						continue;
 					}
-					RID light = light_storage->light_instance_get_base_light(light_instance);
-					int32_t shadow_id = light_storage->light_instance_get_shadow_id(light_instance);
-					if (light_storage->light_has_shadow(light) && shadow_id >= 0) {
-						continue;
-					}
 					gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
 				}
 			}
@@ -3569,6 +3606,35 @@ void RasterizerSceneGLES2::_setup_lights(const RenderDataGLES2 *p_render_data, b
 			}
 		} else {
 			li->shadow_id = -1;
+		}
+
+		// Populate per-spotlight projector matrix (view space -> light clip [0, 1] UV space).
+		if (type == RS::LIGHT_SPOT && scene_state.spot_projectors != nullptr) {
+			SpotProjectorData &proj_data = scene_state.spot_projectors[index];
+			proj_data.active = false;
+			proj_data.texture = RID();
+
+			if (light_storage->light_has_projector(base)) {
+				const RID proj_rid = light_storage->light_get_projector(base);
+				if (proj_rid.is_valid()) {
+					const Transform3D modelview = (inverse_transform * light_transform).inverse();
+					const float fov_deg = CLAMP(light_storage->light_get_param(base, RS::LIGHT_PARAM_SPOT_ANGLE) * 2.0f, 1.0f, 178.0f);
+
+					Projection spot_proj;
+					spot_proj.set_perspective(fov_deg, 1.0f, MAX(0.01f, radius * 0.005f), radius);
+
+					Projection bias;
+					bias.set_light_bias();
+
+					Projection correction;
+					correction.set_depth_correction(false, true, false);
+
+					const Projection proj_mtx = bias * correction * spot_proj * modelview;
+					GLES2::MaterialStorage::store_camera(proj_mtx, proj_data.matrix);
+					proj_data.texture = proj_rid;
+					proj_data.active = true;
+				}
+			}
 		}
 	}
 
@@ -4143,6 +4209,8 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		_setup_sky(&render_data, *render_data.lights, sky_proj, render_data.cam_transform, screen_size);
 	}
 
+	// Save the shadow atlas before it gets mutated
+	scene_state.current_shadow_atlas = render_data.shadow_atlas;
 	_render_shadows(&render_data, screen_size);
 	_setup_lights(&render_data, true, render_data.directional_light_count, render_data.omni_light_count, render_data.spot_light_count, render_data.directional_shadow_count);
 	_setup_environment(&render_data, is_reflection_probe, screen_size, flip_y, clear_color, false);
@@ -4313,7 +4381,8 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		_render_post_processing(&render_data);
 	}
 
-	// Clean up GL state
+	// Clean up state
+	scene_state.current_shadow_atlas = RID();
 	scene_state.reset_gl_state();
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
@@ -5040,6 +5109,7 @@ RasterizerSceneGLES2::~RasterizerSceneGLES2() {
 	memdelete_arr(scene_state.omni_light_sort);
 	memdelete_arr(scene_state.spot_light_sort);
 	memdelete_arr(scene_state.positional_shadows);
+	memdelete_arr(scene_state.spot_projectors);
 	memdelete_arr(scene_state.directional_shadows);
 
 	// Overdraw Shader

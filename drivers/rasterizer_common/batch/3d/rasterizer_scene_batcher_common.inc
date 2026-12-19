@@ -301,6 +301,9 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		// Compute coarse world-space spatial cell ID
 		s->spatial_cell_id = _compute_spatial_cell_id(s->aabb);
 
+		// Compute order-independent paired positional light set hash
+		s->light_pair_hash = get_this()->batch_get_light_pair_hash(surface);
+
 		// Get mesh ID
 		s->mesh_id = surface->surface ? static_cast<uint32_t>((uintptr_t)surface->surface >> 4) : 0;
 		s->surface_index = surface->surface_index;
@@ -331,7 +334,8 @@ bool RasterizerSceneBatcherCommon<T_API>::_sort_items_match_3d(const BSortItem3D
 	}
 	return (
 		(p_a.is_dynamic == p_b.is_dynamic) &&
-		(p_a.spatial_cell_id == p_b.spatial_cell_id)
+		(p_a.spatial_cell_id == p_b.spatial_cell_id) &&
+		(p_a.light_pair_hash == p_b.light_pair_hash)
 	);
 }
 
@@ -613,6 +617,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 						!prevent_join &&
 						item_is_dynamic == curr_joined->is_dynamic &&
 						bdata.sort_items[i].spatial_cell_id == curr_joined->spatial_cell_id &&
+						bdata.sort_items[i].light_pair_hash == curr_joined->light_pair_hash &&
 						surface->primitive == _render_item_state.current_primitive &&
 						masked_item_hash == masked_curr_hash
 					) {
@@ -634,6 +639,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				curr_joined->flags = surf_flags;
 				curr_joined->state_hash = bdata.sort_items[i].state_hash;
 				curr_joined->spatial_cell_id = bdata.sort_items[i].spatial_cell_id;
+				curr_joined->light_pair_hash = bdata.sort_items[i].light_pair_hash;
 				curr_joined->mesh_id = bdata.sort_items[i].mesh_id;
 				curr_joined->surface_index = bdata.sort_items[i].surface_index;
 				curr_joined->priority = bdata.sort_items[i].priority;

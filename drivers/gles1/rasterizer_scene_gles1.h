@@ -148,12 +148,19 @@ public:
 		uint32_t index = 0;
 	};
 
+	enum PositionalLightTier : uint8_t {
+		LIGHT_TIER_LOW = 0, // Chunked hardware GL_LIGHT0..N (<= 2 TUs or no tex_env_combine)
+		LIGHT_TIER_MID = 1, // Projective XY/Z attenuation + Reverse-Z shadow (>= 3 TUs + tex_env_combine)
+		LIGHT_TIER_HIGH = 2, // Per-pixel DOT3 N.L + projective attenuation/projector + Reverse-Z shadow (>= 4 TUs + dot3 + cubemap)
+	};
+
 	static constexpr PassMode PASS_MODE_COLOR = BatcherEnums::PASS_MODE_COLOR;
 	static constexpr PassMode PASS_MODE_COLOR_TRANSPARENT = BatcherEnums::PASS_MODE_COLOR_TRANSPARENT;
 	static constexpr PassMode PASS_MODE_SHADOW = BatcherEnums::PASS_MODE_SHADOW;
 	static constexpr PassMode PASS_MODE_DEPTH = BatcherEnums::PASS_MODE_DEPTH;
 	static constexpr PassMode PASS_MODE_MATERIAL = BatcherEnums::PASS_MODE_MATERIAL;
 	static constexpr PassMode PASS_MODE_SHADOW_PROJECTION = BatcherEnums::PASS_MODE_SHADOW_PROJECTION;
+	static constexpr PassMode PASS_MODE_LIGHT_PROJECTIVE = BatcherEnums::PASS_MODE_LIGHT_PROJECTIVE;
 
 	// These should share as much as possible with SkyUniform Location
 	enum SceneUniformLocation {
@@ -441,6 +448,24 @@ private:
 		virtual void set_softshadow_projector_pairing(bool p_softshadow, bool p_projector) override {}
 	};
 
+	struct RenderListParameters {
+		GeometryInstanceSurface **elements = nullptr;
+		int element_count = 0;
+		bool reverse_cull = false;
+		uint64_t spec_constant_base_flags = 0;
+		bool force_wireframe = false;
+		Vector2 uv_offset = Vector2(0, 0);
+
+		RenderListParameters(GeometryInstanceSurface **p_elements, int p_element_count, bool p_reverse_cull, uint64_t p_spec_constant_base_flags, bool p_force_wireframe = false, Vector2 p_uv_offset = Vector2()) {
+			elements = p_elements;
+			element_count = p_element_count;
+			reverse_cull = p_reverse_cull;
+			spec_constant_base_flags = p_spec_constant_base_flags;
+			force_wireframe = p_force_wireframe;
+			uv_offset = p_uv_offset;
+		}
+	};
+
 	enum {
 		INSTANCE_DATA_FLAGS_DYNAMIC = 1 << 3,
 		INSTANCE_DATA_FLAGS_NON_UNIFORM_SCALE = 1 << 4,
@@ -575,6 +600,14 @@ private:
 
 	/* GL LIGHTING STATE & CLUSTERING */
 
+	PositionalLightTier _get_positional_light_tier() const;
+	void _init_projective_light_luts();
+	void _free_projective_light_luts();
+	void _compute_projective_light_energy_scale(const float p_color[3], float r_scaled_color[4], float &r_rgb_scale) const;
+	void _build_projective_light_matrices(const GlActiveLight &p_light, const RenderDataGLES1 *p_render_data, bool &r_has_shadow, GLuint &r_shadow_tex, float r_xy_mat[16], float r_z_mat[16], float r_shadow_mat[16]) const;
+	void _render_positional_light_mid_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light);
+	void _render_positional_light_high_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light);
+	void _render_positional_lights_projective(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const LocalVector<GlActiveLight> &p_positional_lights);
 	int _get_light_chunk_capacity() const;
 	void _gl_set_light_chunk_state(int p_active_count);
 	void _gl_setup_light(bool p_two_sided = false);
@@ -601,10 +634,17 @@ private:
 	void _gl_push_shadow_projection_matrices(const Transform3D &p_world_xform);
 	void _gl_pop_shadow_projection_matrices();
 
+	/* GL PROJECTIVE LIGHT PASS STATE */
+
+	void _gl_bind_light_projective_material(GLES1::SceneMaterialData *p_material_data, const Transform3D &p_world_transform, bool p_transparent);
+	void _gl_push_light_projective_matrices(const Transform3D &p_world_xform);
+	void _gl_pop_light_projective_matrices();
+
 	/* GL IMMEDIATE-MODE (RSII) HELPERS */
 
 	void _gl_rsii_setup_shadow_projection_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset = 0);
 	void _gl_rsii_apply_modulated_vertex_colors(const GeometryInstanceSurface *p_surface, const GLES1::SceneMaterialData *p_material_data, uint64_t p_input_mask, uint32_t p_vertex_offset = 0);
+	void _gl_rsii_setup_light_projective_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset = 0);
 
 	/* UTILITIES */
 
@@ -685,6 +725,19 @@ private:
 				if (bdata.pass_mode == PASS_MODE_SHADOW && (eff_flags & BatcherEnums::BTF_3D_USES_COLORS)) {
 					input_mask |= (1ULL << RS::ARRAY_COLOR);
 				}
+			}
+		} else if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
+			// Projective light passes evaluate surface normals and TU0 albedo/alpha-clip without vertex color overrides.
+			input_mask &= ~(1ULL << RS::ARRAY_COLOR);
+			input_mask |= (1ULL << RS::ARRAY_NORMAL);
+			const GLES1::SceneMaterialData *tex_mat = p_is_batch ? p_material_data : p_surface->material;
+			if (
+				(tex_mat && tex_mat->texture_cache.size() > 0) ||
+				!p_surface->uv_cache.is_empty() ||
+				(shader && (shader->uses_alpha_clip || shader->uses_depth_prepass_alpha || shader->uses_discard)) ||
+				(eff_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP)
+			) {
+				input_mask |= (1ULL << RS::ARRAY_TEX_UV);
 			}
 		} else {
 			input_mask |= (1ULL << RS::ARRAY_NORMAL);
@@ -771,7 +824,6 @@ private:
 	bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT);
 	bool _batch_util_resolve_batch_buffers(const BatchType::Batch3D *p_batch, GLuint &r_gl_vbo, GLuint &r_gl_ibo);
 	const uint8_t *_batch_util_resolve_base_ptr(GLuint &r_gl_vbo, const uint32_t &r_offset);
-	void _batch_util_cleanup_transient_pools();
 	void _batch_util_reset_vbo_pools();
 
 	/* BATCH PASS & FVF QUERIES */
@@ -879,6 +931,31 @@ private:
 			float saturation = 1.0;
 		};
 		static_assert(sizeof(TonemapUBO) % 16 == 0, "Tonemap UBO size must be a multiple of 16 bytes");
+
+		struct ProjectiveLightState {
+			bool active = false;
+			PositionalLightTier tier = LIGHT_TIER_LOW;
+			RS::LightType light_type = RS::LIGHT_OMNI;
+			bool has_shadow = false;
+			bool has_projector = false;
+			uint32_t active_tu_count = 0;
+
+			GLuint xy_texture = 0;
+			GLuint z_texture = 0;
+			GLuint shadow_texture = 0;
+			GLuint norm_cubemap = 0;
+
+			float xy_matrix[16] = {};
+			float z_matrix[16] = {};
+			float shadow_matrix[16] = {};
+			float color_scaled[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+			float rgb_scale = 1.0f;
+
+			// Shared persistent procedural LUTs (owned by RasterizerSceneGLES1)
+			GLuint lut_radial_xy = 0;
+			GLuint lut_z_ramp = 0;
+			GLuint lut_norm_cubemap = 0;
+		} projective_light;
 
 		UBO ubo;
 		MultiviewUBO multiview_ubo;
@@ -1005,24 +1082,6 @@ private:
 		RS::ShadowQuality directional_shadow_quality = RS::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
 	} scene_state;
 
-	struct RenderListParameters {
-		GeometryInstanceSurface **elements = nullptr;
-		int element_count = 0;
-		bool reverse_cull = false;
-		uint64_t spec_constant_base_flags = 0;
-		bool force_wireframe = false;
-		Vector2 uv_offset = Vector2(0, 0);
-
-		RenderListParameters(GeometryInstanceSurface **p_elements, int p_element_count, bool p_reverse_cull, uint64_t p_spec_constant_base_flags, bool p_force_wireframe = false, Vector2 p_uv_offset = Vector2()) {
-			elements = p_elements;
-			element_count = p_element_count;
-			reverse_cull = p_reverse_cull;
-			spec_constant_base_flags = p_spec_constant_base_flags;
-			force_wireframe = p_force_wireframe;
-			uv_offset = p_uv_offset;
-		}
-	};
-
 	struct RenderList {
 		LocalVector<GeometryInstanceSurface *> elements;
 
@@ -1121,6 +1180,7 @@ private:
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
 	uint64_t _batch_compute_canonical_material_id(const GLES1::SceneMaterialData *p_material, const GLES1::SceneShaderData *p_shader) const;
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);
+	uint64_t batch_get_light_pair_hash(const GeometryInstanceSurface *p_surface) const;
 	uint32_t batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const;
 	BatchType::BatchColor batch_get_surface_modulate(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool batch_requires_palette_fvf() const {

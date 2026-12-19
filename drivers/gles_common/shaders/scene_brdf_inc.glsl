@@ -89,7 +89,7 @@ void light_process_omni(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal,
 #endif
 
 #ifndef DISABLE_LIGHT_SPOT
-void light_process_spot(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 albedo, vec3 backlight, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
+void light_process_spot(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal, vec3 f0, float roughness, float metallic, float shadow, vec3 projector_color, vec3 albedo, vec3 backlight, inout float alpha, inout vec3 diffuse_light, inout vec3 specular_light) {
 	vec3 light_rel_vec = light.position_inv_radius.xyz - vertex;
 	float light_length = length(light_rel_vec);
 	vec3 light_dir = light_rel_vec * (1.0 / max(light_length, 0.0001));
@@ -100,6 +100,6 @@ void light_process_spot(LightData light, vec3 vertex, vec3 eye_vec, vec3 normal,
 	spot_attenuation *= (1.0 - pow(spot_rim, light.cone_attenuation_angle_specular_shadow.x)) * shadow;
 
 	float size_A = get_light_angular_size(light.direction_size.w, light_length);
-	light_compute(normal, light_dir, eye_vec, size_A, light.color_attenuation.xyz, spot_attenuation, f0, roughness, metallic, light.cone_attenuation_angle_specular_shadow.z, albedo, backlight, alpha, diffuse_light, specular_light);
+	light_compute(normal, light_dir, eye_vec, size_A, light.color_attenuation.xyz * projector_color, spot_attenuation, f0, roughness, metallic, light.cone_attenuation_angle_specular_shadow.z, albedo, backlight, alpha, diffuse_light, specular_light);
 }
 #endif

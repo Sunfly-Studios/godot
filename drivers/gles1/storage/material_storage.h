@@ -407,6 +407,7 @@ struct SceneMaterialData : public MaterialData {
 	virtual void set_next_pass(RID p_pass);
 	virtual void update_parameters(const HashMap<StringName, Variant> &p_parameters, bool p_uniform_dirty, bool p_textures_dirty);
 	virtual void bind_uniforms();
+	void bind_albedo_only();
 	virtual ~SceneMaterialData();
 };
 

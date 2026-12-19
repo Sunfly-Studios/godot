@@ -313,6 +313,7 @@ void RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors(const Geometry
 	if (
 		bdata.pass_mode == PASS_MODE_SHADOW ||
 		bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION ||
+		bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE ||
 		bdata.pass_mode == PASS_MODE_MATERIAL
 	) {
 		return;
@@ -494,11 +495,18 @@ void RasterizerSceneGLES1::_gl_setup_common_light_params(int p_gl_light, const f
 	GLES1::Router::lightv(p_gl_light, GL_DIFFUSE, light_col);
 	GLES1::Router::lightv(p_gl_light, GL_SPECULAR, light_col);
 
+	// Clamp
+	const float safe_lin_att = (Math::is_finite(p_linear_attenuation) && p_linear_attenuation > 0.0f) ? p_linear_attenuation : 0.0f;
+	const float safe_quad_att = (Math::is_finite(p_quadratic_attenuation) && p_quadratic_attenuation > 0.0f) ? p_quadratic_attenuation : 0.0f;
+	const float safe_spot_cutoff = (!Math::is_finite(p_spot_cutoff) || p_spot_cutoff >= 180.0f) ? 180.0f : CLAMP(p_spot_cutoff, 0.0f, 90.0f);
+	const float safe_spot_exponent = Math::is_finite(p_spot_exponent) ? CLAMP(p_spot_exponent, 0.0f, 128.0f) : 0.0f;
+
 	GLES1::Router::light(p_gl_light, GL_CONSTANT_ATTENUATION, 1.0f);
-	GLES1::Router::light(p_gl_light, GL_LINEAR_ATTENUATION, p_linear_attenuation);
-	GLES1::Router::light(p_gl_light, GL_QUADRATIC_ATTENUATION, p_quadratic_attenuation);
-	GLES1::Router::light(p_gl_light, GL_SPOT_CUTOFF, p_spot_cutoff);
-	GLES1::Router::light(p_gl_light, GL_SPOT_EXPONENT, p_spot_exponent);
+	GLES1::Router::light(p_gl_light, GL_LINEAR_ATTENUATION, safe_lin_att);
+	GLES1::Router::light(p_gl_light, GL_QUADRATIC_ATTENUATION, safe_quad_att);
+	GLES1::Router::light(p_gl_light, GL_SPOT_CUTOFF, safe_spot_cutoff);
+	GLES1::Router::light(p_gl_light, GL_SPOT_EXPONENT, safe_spot_exponent);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_common_light_params: light scalar params");
 }
 
 void RasterizerSceneGLES1::_gl_setup_directional_light(const DirectionalLightData &p_light, int p_light_idx) {
@@ -512,8 +520,9 @@ void RasterizerSceneGLES1::_gl_setup_directional_light(const DirectionalLightDat
 void RasterizerSceneGLES1::_gl_setup_omni_light(const LightData &p_light, int p_light_idx) {
 	const int gl_light = GL_LIGHT0 + p_light_idx;
 	const float light_pos[4] = { p_light.position[0], p_light.position[1], p_light.position[2], 1.0f };
-	const float lin_att = p_light.attenuation * p_light.inv_radius;
-	const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
+	const float eff_att = (p_light.attenuation > 0.0f) ? p_light.attenuation : 1.0f;
+	const float lin_att = eff_att * p_light.inv_radius;
+	const float quad_att = 16.0f * eff_att * p_light.inv_radius * p_light.inv_radius;
 	_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att);
 
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_omni_light: setup omni light");
@@ -525,10 +534,15 @@ void RasterizerSceneGLES1::_gl_setup_spot_light(const LightData &p_light, int p_
 	const float spot_dir[3] = { -p_light.direction[0], -p_light.direction[1], -p_light.direction[2] };
 	GLES1::Router::lightv(gl_light, GL_SPOT_DIRECTION, spot_dir);
 
-	const float cutoff = Math::rad_to_deg(Math::acos(p_light.cos_spot_angle));
-	const float lin_att = p_light.attenuation * p_light.inv_radius;
-	const float quad_att = 16.0f * p_light.attenuation * p_light.inv_radius * p_light.inv_radius;
-	_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att, cutoff, p_light.inv_spot_attenuation * 128.0f);
+	// Clamp
+	const float clamped_cos = CLAMP(p_light.cos_spot_angle, -1.0f, 1.0f);
+	const float cutoff = CLAMP(Math::rad_to_deg(Math::acos(clamped_cos)), 0.0f, 90.0f);
+	const float eff_att = (p_light.attenuation > 0.0f) ? p_light.attenuation : 1.0f;
+	const float lin_att = eff_att * p_light.inv_radius;
+	const float quad_att = 16.0f * eff_att * p_light.inv_radius * p_light.inv_radius;
+	const float spot_attenuation = (p_light.inv_spot_attenuation > 0.0f) ? (1.0f / p_light.inv_spot_attenuation) : 1.0f;
+	const float spot_exponent = CLAMP(spot_attenuation, 0.0f, 128.0f);
+	_gl_setup_common_light_params(gl_light, light_pos, p_light.color, lin_att, quad_att, cutoff, spot_exponent);
 
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_spot_light: setup spot light");
 }
@@ -635,6 +649,10 @@ void RasterizerSceneGLES1::_gl_cleanup_batch_draw_state(bool p_use_palette) {
 	_gl_set_client_states(0);
 
 	if (GLES1_CONFIG->max_texture_units > 1) {
+		if (GLES1_CONFIG->max_texture_units > 3) {
+			glClientActiveTexture(GL_TEXTURE3);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
 		if (GLES1_CONFIG->max_texture_units > 2) {
 			glClientActiveTexture(GL_TEXTURE2);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -655,7 +673,11 @@ void RasterizerSceneGLES1::_gl_cleanup_batch_draw_state(bool p_use_palette) {
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 	}
 
-	if (bdata.pass_mode != PASS_MODE_SHADOW && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+	if (
+		bdata.pass_mode != PASS_MODE_SHADOW &&
+		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
+	) {
 		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	}
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_cleanup_batch_draw_state: Unbind state");
@@ -843,6 +865,11 @@ void RasterizerSceneGLES1::SceneState::reset_gl_state() {
 			glClientActiveTexture(GL_TEXTURE0 + i);
 		}
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		if (GLES1_CONFIG->support_texture_env_combine) {
+			// Reset combiner scaling factors so high-energy light passes cannot leak into subsequent draws.
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		}
 		glDisable(GL_TEXTURE_2D);
 		glBindTexture(GL_TEXTURE_2D, 0);
 		if (GLES1_CONFIG->support_cubemap) {
@@ -861,6 +888,8 @@ void RasterizerSceneGLES1::SceneState::reset_gl_state() {
 		glDisableClientState(GL_MATRIX_INDEX_ARRAY_OES);
 		glDisableClientState(GL_WEIGHT_ARRAY_OES);
 	}
+	projective_light.active = false;
+	projective_light.active_tu_count = 0;
 	base_pass_directional_light_mask = 0;
 	glDisable(GL_COLOR_MATERIAL);
 	glDisable(GL_LIGHTING);

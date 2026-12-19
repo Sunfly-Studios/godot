@@ -625,6 +625,9 @@ void fragment() {
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::initialize: setup z-bound gradient");
 	}
 
+	// Initialize shared procedural LUTs and normalization cubemap for projective positional lighting.
+	_init_projective_light_luts();
+
 	// MultiMesh may read from color when color is disabled, so make sure that the color defaults to white instead of black.
 	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 
@@ -2957,6 +2960,46 @@ uint64_t RasterizerSceneGLES1::batch_get_state_hash(const GeometryInstanceSurfac
 	return hash;
 }
 
+uint64_t RasterizerSceneGLES1::batch_get_light_pair_hash(const GeometryInstanceSurface *p_surface) const {
+	// Only isolate by paired positional lights during color and shadow projection passes.
+	if (
+		!p_surface ||
+		!p_surface->owner ||
+		(bdata.pass_mode != PASS_MODE_COLOR &&
+		 bdata.pass_mode != PASS_MODE_COLOR_TRANSPARENT &&
+		 bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION)
+	) {
+		return 0ULL;
+	}
+
+	const GeometryInstanceGLES1 *owner = p_surface->owner;
+	if (owner->omni_light_gl_cache.is_empty() && owner->spot_light_gl_cache.is_empty()) {
+		return 0ULL;
+	}
+
+	// Order-independent hash over paired omni and spot light IDs
+	// so meshes sharing identical light sets still merge.
+	uint64_t xor_acc = 0ULL;
+	uint64_t sum_acc = 0ULL;
+	for (uint32_t i = 0; i < owner->omni_light_gl_cache.size(); i++) {
+		const uint64_t h = BatchType::_fnv1a_64_mix(
+			BatchType::FNV1A_64_OFFSET_BASIS,
+			static_cast<uint64_t>(owner->omni_light_gl_cache[i]) | (1ULL << 32)
+		);
+		xor_acc ^= h;
+		sum_acc += h;
+	}
+	for (uint32_t i = 0; i < owner->spot_light_gl_cache.size(); i++) {
+		const uint64_t h = BatchType::_fnv1a_64_mix(
+			BatchType::FNV1A_64_OFFSET_BASIS,
+			static_cast<uint64_t>(owner->spot_light_gl_cache[i]) | (2ULL << 32)
+		);
+		xor_acc ^= h;
+		sum_acc += h;
+	}
+	return BatchType::_fnv1a_64_mix(xor_acc, sum_acc);
+}
+
 uint32_t RasterizerSceneGLES1::batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const {
 	// Inspects the surface's mesh caches, shader requirements, and material approximation state
 	// to build a bitmask of BatchFlags3D. Used during Stage 1 joining to determine the
@@ -3934,6 +3977,13 @@ void RasterizerSceneGLES1::batch_threshold_flush() {
 void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_material_data, const Transform3D &p_world_transform, bool p_transparent) {
 	// Binds shader state, uniforms, textures, culling, depth, and fog for the active pass mode
 	// (color, transparent, shadow map generation, shadow projection, or UV2 material bake).
+
+	// Isolate projective positional lighting from the standard material and shadow projection pipeline.
+	if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
+		_gl_bind_light_projective_material(p_material_data, p_world_transform, p_transparent);
+		return;
+	}
+
 	if (p_material_data) {
 		uint64_t spec_constants = scene_state.current_spec_constants;
 		if (bdata.pass_mode == PASS_MODE_MATERIAL) {
@@ -4168,7 +4218,11 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: glLoadMatrixf MODELVIEW single-item");
 
 		_gl_push_shadow_projection_matrices(effective_world);
+		_gl_push_light_projective_matrices(effective_world);
+
 		const bool ok = _batch_render_generic(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
+
+		_gl_pop_light_projective_matrices();
 		_gl_pop_shadow_projection_matrices();
 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: single-item");
@@ -4223,7 +4277,8 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 		p_has_color &&
 		!is_tier1 &&
 		!is_depth_only &&
-		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION
+		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
 	);
 
 	if (is_depth_alpha) {
@@ -4242,23 +4297,40 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	_gl_set_client_states(flags);
 
 	// Configure secondary texture unit client states
-	// (TU1 for multi-texture/shadow map, TU2 for Z-bound gradient).
+	// (TU1 for multi-texture/shadow map, TU2 for Z-bound gradient, TU1..TU3 for projective lighting).
 	if (GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE1);
-		if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		} else if (!is_depth_only && !is_depth_alpha && bdata.pass_mode != PASS_MODE_SHADOW) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+		if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
+			const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
+			for (uint32_t tu = 1; tu < static_cast<uint32_t>(GLES1_CONFIG->max_texture_units) && tu <= 3U; tu++) {
+				glClientActiveTexture(GL_TEXTURE0 + tu);
+				if (tu <= max_proj_tu) {
+					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				} else {
+					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+				}
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: projective light client texcoord setup");
 		} else {
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glClientActiveTexture GL_TEXTURE1 setup");
-
-		if (GLES1_CONFIG->max_texture_units > 2) {
-			glClientActiveTexture(GL_TEXTURE2);
+			glClientActiveTexture(GL_TEXTURE1);
 			if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+			} else if (!is_depth_only && !is_depth_alpha && bdata.pass_mode != PASS_MODE_SHADOW) {
+				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 			} else {
+				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glClientActiveTexture GL_TEXTURE1 setup");
+
+			if (GLES1_CONFIG->max_texture_units > 2) {
+				glClientActiveTexture(GL_TEXTURE2);
+				if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
+					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+				} else {
+					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+				}
+			}
+			if (GLES1_CONFIG->max_texture_units > 3) {
+				glClientActiveTexture(GL_TEXTURE3);
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 			}
 		}
@@ -4301,10 +4373,17 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 		}
 	}
 
-	// Route 3D vertex positions into TU1 and TU2 texture coordinates during shadow projection passes
-	// so the hardware texture matrices project world/local vertices into light clip-space.
+	// Route 3D vertex positions into TU1 and TU2 texture coordinates during shadow projection passes,
+	// or TU1..TU3 during projective light passes so hardware texture matrices project vertices into light space.
 	// Otherwise, bind primary UVs to TU1 for multi-texture combine passes.
-	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
+	if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
+		const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
+		for (uint32_t tu = 1; tu <= max_proj_tu && tu <= 3U; tu++) {
+			glClientActiveTexture(GL_TEXTURE0 + tu);
+			glTexCoordPointer(3, coord_type, stride, base_ptr + ofs.pos);
+		}
+		glClientActiveTexture(GL_TEXTURE0);
+	} else if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glClientActiveTexture(GL_TEXTURE1);
 			glTexCoordPointer(3, coord_type, stride, base_ptr + ofs.pos);
@@ -4373,12 +4452,20 @@ bool RasterizerSceneGLES1::_batch_render_single_mesh_draw(RS::PrimitiveType p_pr
 	uint64_t input_mask = RS::ARRAY_FORMAT_VERTEX;
 	if (is_depth_alpha) {
 		input_mask |= RS::ARRAY_FORMAT_TEX_UV;
-		if (p_has_color && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		if (
+			p_has_color &&
+			bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
+		) {
 			input_mask |= RS::ARRAY_FORMAT_COLOR;
 		}
 	} else if (!is_depth_only) {
 		input_mask |= RS::ARRAY_FORMAT_NORMAL | RS::ARRAY_FORMAT_TEX_UV;
-		if (p_has_color && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		if (
+			p_has_color &&
+			bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
+		) {
 			input_mask |= RS::ARRAY_FORMAT_COLOR;
 		}
 		if (batch.flags & BatcherEnums::BTF_3D_USES_UV2) {
@@ -4484,6 +4571,7 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 	const bool use_color = (
 		!is_depth_only &&
 		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE &&
 		(is_depth_alpha ? ((p_batch.flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) : (bdata.pass_mode != PASS_MODE_SHADOW))
 	);
 	if (is_depth_alpha) {
@@ -4501,13 +4589,23 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glClientActiveTexture(GL_TEXTURE1);
-		if (!is_depth_only && !is_depth_alpha && bdata.pass_mode != PASS_MODE_SHADOW && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		if (
+			!is_depth_only &&
+			!is_depth_alpha &&
+			bdata.pass_mode != PASS_MODE_SHADOW &&
+			bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
+		) {
 			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 		} else {
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
 		if (GLES1_CONFIG->max_texture_units > 2) {
 			glClientActiveTexture(GL_TEXTURE2);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+		if (GLES1_CONFIG->max_texture_units > 3) {
+			glClientActiveTexture(GL_TEXTURE3);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		}
 		glClientActiveTexture(GL_TEXTURE0);
@@ -4531,7 +4629,11 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 		if (use_color) {
 			glColorPointer(4, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.col);
 		}
-		if (GLES1_CONFIG->max_texture_units > 1 && bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+		if (
+			GLES1_CONFIG->max_texture_units > 1 &&
+			bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
+			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
+		) {
 			glClientActiveTexture(GL_TEXTURE1);
 			glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
 			glClientActiveTexture(GL_TEXTURE0);
@@ -6025,7 +6127,8 @@ void RasterizerSceneGLES1::_setup_lights(const RenderDataGLES1 *p_render_data, b
 		light_data.color[2] = srgb_col.b * energy;
 
 		light_data.attenuation = light_storage->light_get_param(base, RS::LIGHT_PARAM_ATTENUATION);
-		light_data.inv_spot_attenuation = 1.0f / light_storage->light_get_param(base, RS::LIGHT_PARAM_SPOT_ATTENUATION);
+		const float spot_attenuation = MAX(0.0001f, light_storage->light_get_param(base, RS::LIGHT_PARAM_SPOT_ATTENUATION));
+		light_data.inv_spot_attenuation = 1.0f / spot_attenuation;
 		float spot_angle = light_storage->light_get_param(base, RS::LIGHT_PARAM_SPOT_ANGLE);
 		light_data.cos_spot_angle = Math::cos(Math::deg_to_rad(spot_angle));
 
@@ -6942,6 +7045,15 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 		scene_state.spot_light_count
 	);
 
+	// Resolve hardware tier for positional lighting, falling back to Low Tier if LUTs are unavailable.
+	PositionalLightTier light_tier = _get_positional_light_tier();
+	if (
+		light_tier != LIGHT_TIER_LOW &&
+		(scene_state.projective_light.lut_radial_xy == 0 || scene_state.projective_light.lut_z_ramp == 0)
+	) {
+		light_tier = LIGHT_TIER_LOW;
+	}
+
 	// Keep directional and positional queues separate so trailing directional lights
 	// never disable chunk wide AABB culling for positional light chunks.
 	LocalVector<GlActiveLight> directional_active_lights;
@@ -6968,15 +7080,15 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 		}
 	}
 	for (uint32_t i = 0; i < scene_state.omni_light_count; i++) {
-		if (scene_state.omni_lights[i].shadow_opacity <= 0.0f) {
-			positional_active_lights.push_back({ RS::LIGHT_OMNI, i });
-		} else {
-			shadow_lights.push_back({ RS::LIGHT_OMNI, i });
-			shadow_light_idx++;
-		}
+		// 2D projective shadow passes on the first texture only apply to directional and spot lights.
+		positional_active_lights.push_back({ RS::LIGHT_OMNI, i });
 	}
 	for (uint32_t i = 0; i < scene_state.spot_light_count; i++) {
-		if (scene_state.spot_lights[i].shadow_opacity <= 0.0f) {
+		if (light_tier != LIGHT_TIER_LOW) {
+			// Mid and High tiers handle both unshadowed and shadowed
+			// spot lights in the isolated projective pass.
+			positional_active_lights.push_back({ RS::LIGHT_SPOT, i });
+		} else if (scene_state.spot_lights[i].shadow_opacity <= 0.0f) {
 			positional_active_lights.push_back({ RS::LIGHT_SPOT, i });
 		} else {
 			shadow_lights.push_back({ RS::LIGHT_SPOT, i });
@@ -6984,12 +7096,18 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 		}
 	}
 
-	// Minimise merged chunk AABBs first,
-	_cluster_positional_lights(positional_active_lights);
-
-	// then render,
+	// Render unshadowed directional lights first,
 	_render_active_light_chunks<p_pass_mode>(directional_active_lights, chunk_capacity, p_params, p_render_data, p_element_count, p_alpha_pass);
-	_render_active_light_chunks<p_pass_mode>(positional_active_lights, chunk_capacity, p_params, p_render_data, p_element_count, p_alpha_pass);
+
+	// dispatch positional lights according to hardware tier,
+	if (light_tier == LIGHT_TIER_LOW) {
+		// minimise merged chunk AABBs,
+		_cluster_positional_lights(positional_active_lights);
+		// then render,
+		_render_active_light_chunks<p_pass_mode>(positional_active_lights, chunk_capacity, p_params, p_render_data, p_element_count, p_alpha_pass);
+	} else {
+		_render_positional_lights_projective(p_params, p_render_data, p_element_count, p_alpha_pass, positional_active_lights);
+	}
 
 	// then clean them up,
 	scene_state.has_active_light_bounds = false;
@@ -7238,6 +7356,10 @@ void RasterizerSceneGLES1::_render_list_template(RenderListParameters *p_params,
 	glFrontFace(GL_CCW);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_list_template: glFrontFace restore");
 }
+
+// HACK:
+// Explicit instantiation for the lights rasteriser (used there but not here)
+template void RasterizerSceneGLES1::_render_list_template<RasterizerSceneGLES1::PASS_MODE_LIGHT_PROJECTIVE>(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_from_element, uint32_t p_to_element, bool p_alpha_pass, bool p_replay);
 
 void RasterizerSceneGLES1::render_material(const Transform3D &p_cam_transform, const Projection &p_cam_projection, bool p_cam_orthogonal, const PagedArray<RenderGeometryInstance *> &p_instances, RID p_framebuffer, const Rect2i &p_region) {
 }
@@ -8160,6 +8282,7 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 		}
 		scene_state.z_bound_texture = 0;
 	}
+	_free_projective_light_luts();
 }
 
 #endif // GLES1_ENABLED

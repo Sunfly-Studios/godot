@@ -64,6 +64,9 @@ public:
 
 		// Specifically for FFP multi-pass shadows architecture
 		PASS_MODE_SHADOW_PROJECTION,
+
+		// Dedicated per-pixel projective positional lighting pass
+		PASS_MODE_LIGHT_PROJECTIVE,
 	};
 
 	// these flags are specifically for batching

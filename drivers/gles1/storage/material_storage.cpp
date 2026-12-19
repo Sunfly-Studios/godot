@@ -2832,6 +2832,68 @@ void SceneMaterialData::bind_uniforms() {
 	bind_uniforms_and_textures_generic_gles1(texture_cache, shader_data->texture_uniforms);
 }
 
+void SceneMaterialData::bind_albedo_only() {
+	// Binds only the primary albedo texture on TU0 with its declared filter/repeat modes,
+	// leaving TU1..max_texture_units untouched for projective lighting passes.
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE0);
+	}
+
+	if (!shader_data || !shader_data->valid || texture_cache.is_empty() || shader_data->texture_uniforms.is_empty()) {
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		GL_CHECK_ERROR("GLES1::SceneMaterialData::bind_albedo_only: empty albedo");
+		return;
+	}
+
+	RID tex_unit0_rid;
+	RS::CanvasItemTextureFilter filter0 = RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS;
+	RS::CanvasItemTextureRepeat repeat0 = RS::CANVAS_ITEM_TEXTURE_REPEAT_ENABLED;
+
+	int texture_uniform_index = 0;
+	int texture_uniform_count = 0;
+
+	for (int ti = 0; ti < texture_cache.size(); ti++) {
+		if (texture_uniform_index >= shader_data->texture_uniforms.size()) {
+			break;
+		}
+		const ShaderCompiler::GeneratedCode::Texture &texture_uniform = shader_data->texture_uniforms[texture_uniform_index];
+		const int array_span = texture_uniform.array_size > 0 ? texture_uniform.array_size : 1;
+
+		RS::CanvasItemTextureFilter cur_filter;
+		RS::CanvasItemTextureRepeat cur_repeat;
+		_gles1_convert_shader_filter_repeat(texture_uniform.filter, texture_uniform.repeat, cur_filter, cur_repeat);
+
+		if (ti == 0) {
+			tex_unit0_rid = texture_cache[ti];
+			filter0 = cur_filter;
+			repeat0 = cur_repeat;
+		}
+
+		if (texture_uniform.name == "texture_albedo" || texture_uniform.name == "albedo_texture") {
+			tex_unit0_rid = texture_cache[ti];
+			filter0 = cur_filter;
+			repeat0 = cur_repeat;
+			break;
+		}
+
+		texture_uniform_count++;
+		if (texture_uniform_count >= array_span) {
+			texture_uniform_index++;
+			texture_uniform_count = 0;
+		}
+	}
+
+	if (tex_unit0_rid.is_valid()) {
+		GLES1::TextureStorage::get_singleton()->texture_bind_and_validate(tex_unit0_rid, GL_TEXTURE0, filter0, repeat0);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	} else {
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+	}
+	GL_CHECK_ERROR("GLES1::SceneMaterialData::bind_albedo_only: Unit 0 Bind");
+}
+
 /* Particles SHADER */
 
 void ParticlesShaderData::set_code(const String &p_code) {

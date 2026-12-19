@@ -802,8 +802,64 @@ void RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms(cons
 
 		material_storage->shaders.scene_shader.version_set_uniform(count_uniform, static_cast<int>(p_count), p_version, p_variant, p_spec_constants);
 		// Vertex-stage shadow coordinate is only valid for single-light shadowed draws.
-		const bool pos_shadow_active = (p_count == 1U && lights[p_light_ids[0]].shadow_opacity > 0.001f);
+		bool pos_shadow_active = (p_count == 1U && lights[p_light_ids[0]].shadow_opacity > 0.001f);
+		if (pos_shadow_active) {
+			const uint32_t light_id = p_light_ids[0];
+			GLES2::LightInstance *li = (p_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_light_sort[light_id].instance : scene_state.spot_light_sort[light_id].instance;
+
+			if (li && li->shadow_id >= 0 && scene_state.current_shadow_atlas.is_valid()) {
+				const ShadowData &shadow_data = scene_state.positional_shadows[li->shadow_id];
+				const Projection shadow_mtx = _gl_array_to_projection(shadow_data.shadow_matrix);
+				const Vector3 light_pos(shadow_data.light_position[0], shadow_data.light_position[1], shadow_data.light_position[2]);
+
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_MATRIX, shadow_mtx, p_version, p_variant, p_spec_constants);
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_LIGHT_POSITION, light_pos, p_version, p_variant, p_spec_constants);
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_NORMAL_BIAS, shadow_data.shadow_normal_bias, p_version, p_variant, p_spec_constants);
+				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_ATLAS_PIXEL_SIZE, shadow_data.shadow_atlas_pixel_size, p_version, p_variant, p_spec_constants);
+
+				// Bind positional shadow map to texunit:-3 and immediately restore
+				// active texture unit to GL_TEXTURE0.
+				const GLuint shadow_tex = GLES2::LightStorage::get_singleton()->light_instance_get_shadow_texture(li->self, scene_state.current_shadow_atlas);
+				glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
+				if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI) {
+					glBindTexture(GL_TEXTURE_CUBE_MAP, shadow_tex);
+				} else {
+					glBindTexture(GL_TEXTURE_2D, shadow_tex);
+				}
+				glActiveTexture(GL_TEXTURE0);
+				GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: bind positional shadow texture");
+			} else {
+				pos_shadow_active = false;
+			}
+		}
 		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_ENABLED, pos_shadow_active, p_version, p_variant, p_spec_constants);
+
+		if constexpr (p_light_type == ADDITIVE_LIGHT_SPOT) {
+			bool spot_projector_active = (
+				p_count == 1U &&
+				scene_state.spot_projectors != nullptr &&
+				scene_state.spot_projectors[p_light_ids[0]].active
+			);
+			if (spot_projector_active) {
+				const SpotProjectorData &proj_data = scene_state.spot_projectors[p_light_ids[0]];
+				const GLuint proj_tex = GLES2::TextureStorage::get_singleton()->texture_get_texid(proj_data.texture);
+				if (proj_tex != 0) {
+					const Projection proj_mtx = _gl_array_to_projection(proj_data.matrix);
+					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::SPOT_PROJECTOR_MATRIX, proj_mtx, p_version, p_variant, p_spec_constants);
+
+					// Bind spot projector texture to texunit:-7 and immediately restore GL_TEXTURE0.
+					glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
+					glBindTexture(GL_TEXTURE_2D, proj_tex);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+					glActiveTexture(GL_TEXTURE0);
+					GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: bind spot projector texture");
+				} else {
+					spot_projector_active = false;
+				}
+			}
+			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::SPOT_PROJECTOR_ENABLED, spot_projector_active, p_version, p_variant, p_spec_constants);
+		}
 
 		GLint current_program = 0;
 		glGetIntegerv(GL_CURRENT_PROGRAM, &current_program);
@@ -838,13 +894,67 @@ void RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks(const Lo
 	if (light_count == 0) {
 		return;
 	}
+	const LightData *lights = (p_light_type == ADDITIVE_LIGHT_OMNI) ? scene_state.omni_lights : scene_state.spot_lights;
 	const uint32_t max_chunk = MAX(1U, MIN(SceneState::MAX_ADDITIVE_BATCH_LIGHTS, static_cast<uint32_t>(GLES2_CONFIG->max_lights_per_object)));
 	const uint32_t *ids_ptr = p_unique_lights.ptr();
-	for (uint32_t start = 0; start < light_count; start += max_chunk) {
-		const uint32_t chunk_count = MIN(max_chunk, light_count - start);
-		const uint32_t *chunk_ids = ids_ptr + start;
-		_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(chunk_ids, chunk_count, p_ctx.shader->version, p_additive_variant, p_pass_spec);
-		_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, chunk_ids, chunk_count);
+
+	// Pack unshadowed lights into multi-light chunks and dispatch shadowed or projector lights individually
+	// so slot 0 shadow coord, texunit:-3 shadow maps, and texunit:-7 spot projectors stay isolated per light.
+	uint32_t unshadowed_chunk[SceneState::MAX_ADDITIVE_BATCH_LIGHTS] = {};
+	uint32_t unshadowed_count = 0;
+	bool bound_shadow_texture = false;
+	bool bound_projector_texture = false;
+
+	for (uint32_t i = 0; i < light_count; i++) {
+		const uint32_t light_id = ids_ptr[i];
+		const bool has_shadow = (lights[light_id].shadow_opacity > 0.001f);
+		const bool has_projector = (
+			p_light_type == ADDITIVE_LIGHT_SPOT &&
+			scene_state.spot_projectors != nullptr &&
+			scene_state.spot_projectors[light_id].active
+		);
+		if (has_shadow || has_projector) {
+			_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(&light_id, 1U, p_ctx.shader->version, p_additive_variant, p_pass_spec);
+			_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, &light_id, 1U);
+			if (has_shadow) {
+				bound_shadow_texture = true;
+			}
+			if (has_projector) {
+				bound_projector_texture = true;
+			}
+		} else {
+			unshadowed_chunk[unshadowed_count++] = light_id;
+			if (unshadowed_count == max_chunk) {
+				_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(unshadowed_chunk, unshadowed_count, p_ctx.shader->version, p_additive_variant, p_pass_spec);
+				_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, unshadowed_chunk, unshadowed_count);
+				unshadowed_count = 0;
+			}
+		}
+	}
+
+	if (unshadowed_count > 0) {
+		_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(unshadowed_chunk, unshadowed_count, p_ctx.shader->version, p_additive_variant, p_pass_spec);
+		_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, unshadowed_chunk, unshadowed_count);
+	}
+
+	// Unbind positional shadow texture from texunit:-3
+	if (bound_shadow_texture) {
+		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
+		if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI) {
+			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+		} else {
+			glBindTexture(GL_TEXTURE_2D, 0);
+		}
+		glActiveTexture(GL_TEXTURE0);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks: unbind positional shadow texture");
+	}
+
+	// Unbind spot projector texture from texunit:-7
+	if (bound_projector_texture) {
+		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(GL_TEXTURE0);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks: unbind spot projector texture");
 	}
 }
 

@@ -315,6 +315,7 @@ struct BSortItem3D {
 		depth = o.depth;
 		state_hash = o.state_hash;
 		spatial_cell_id = o.spatial_cell_id;
+		light_pair_hash = o.light_pair_hash;
 		mesh_id = o.mesh_id;
 		surface_index = o.surface_index;
 		priority = o.priority;
@@ -327,6 +328,7 @@ struct BSortItem3D {
 	float depth;
 	uint64_t state_hash;
 	uint64_t spatial_cell_id;
+	uint64_t light_pair_hash;
 	uint32_t mesh_id;
 	uint32_t surface_index;
 	uint8_t priority;
@@ -346,6 +348,7 @@ struct BItemJoined3D {
 	uint32_t flags;
 	uint64_t state_hash;
 	uint64_t spatial_cell_id;
+	uint64_t light_pair_hash;
 	uint64_t batch_content_hash;
 	uint32_t mesh_id;
 	uint32_t surface_index;

@@ -871,6 +871,11 @@ Config::Config() {
 		support_npot_repeat_mipmap = extensions.has("GL_OES_texture_npot") && _probe_npot();
 	}
 	support_mirrored_repeat = _probe_texture_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_MIRRORED_REPEAT);
+	support_texture_border_clamp = is_desktop_gl && (
+		extensions.has("GL_ARB_texture_border_clamp") ||
+		extensions.has("GL_EXT_texture_border_clamp") ||
+		extensions.has("GL_OES_texture_border_clamp")
+	) && _probe_texture_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
 	support_texture_env_add = _probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
 	if (!is_gles_1_0 || extensions.has("GL_OES_texture_env_crossbar") || extensions.has("GL_ARB_texture_env_combine")) {
 		support_texture_env_combine = _probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);

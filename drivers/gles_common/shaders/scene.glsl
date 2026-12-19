@@ -420,7 +420,8 @@ void main() {
 		shadow_coord = positional_shadow_matrix * vec4(vertex_interp + normal_offset, 1.0);
 #endif
 #ifdef ADDITIVE_OMNI
-		shadow_coord = vec4(vertex_interp + normal_offset, 1.0);
+		// Transform view-space vertex into light-local cubemap space so the xyz positions is the cubemap sample ray.
+		shadow_coord = positional_shadow_matrix * vec4(vertex_interp + normal_offset, 1.0);
 #endif
 	} else {
 		shadow_coord = vec4(0.0);
@@ -614,6 +615,12 @@ uniform highp mat4 positional_shadow_matrix;
 uniform highp vec3 positional_light_position;
 uniform highp float positional_shadow_normal_bias;
 uniform highp float positional_shadow_atlas_pixel_size;
+#endif
+
+#if defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_SPOT)
+uniform bool spot_projector_enabled;
+uniform highp mat4 spot_projector_matrix;
+uniform highp sampler2D spot_projector_texture; // texunit:-7
 #endif
 
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) && (defined(BASE_PASS) || (defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_DIRECTIONAL)))
@@ -1023,11 +1030,22 @@ void main() {
 			break;
 		}
 		float omni_shadow = 1.0;
-		// Skip cubemap shadow fetch and depth test when the omni light is unshadowed (shadow_coord is only valid for slot 0).
+		// Skip cubemap shadow fetch and depth test when the omni light is unshadowed (slot 0 only).
 		if (i == 0 && omni_lights.data[0].cone_attenuation_angle_specular_shadow.w > 0.001) {
-			vec3 light_ray = shadow_coord.xyz - omni_lights.data[0].position_inv_radius.xyz;
+			vec3 light_rel_vec = positional_light_position - vertex;
+			float light_length = length(light_rel_vec);
+#ifdef NORMAL_USED
+			float aNdotL = abs(dot(normal, light_rel_vec * (1.0 / max(light_length, 0.0001))));
+			vec3 normal_offset = (1.0 - aNdotL) * positional_shadow_normal_bias * light_length * normal;
+#else
+			vec3 normal_offset = vec3(0.0);
+#endif
+			vec3 light_ray = (positional_shadow_matrix * vec4(vertex + normal_offset, 1.0)).xyz;
 			float sm = textureCube(omni_shadow_texture, light_ray).r;
-			float depth = (length(light_ray) - 0.01) * omni_lights.data[0].position_inv_radius.w;
+			float dominant_axis = max(abs(light_ray.x), max(abs(light_ray.y), abs(light_ray.z)));
+			float far_plane = 1.0 / max(omni_lights.data[0].position_inv_radius.w, 0.0001);
+			float near_plane = 0.025;
+			float depth = (near_plane * (far_plane - dominant_axis)) / max(dominant_axis * (far_plane - near_plane), 0.0001);
 			omni_shadow = mix(1.0, step(sm, depth), omni_lights.data[0].cone_attenuation_angle_specular_shadow.w);
 		}
 
@@ -1043,13 +1061,39 @@ void main() {
 			break;
 		}
 		float spot_shadow = 1.0;
-		// Skip shadow map fetch (and PCF taps) when the spot light is unshadowed (shadow_coord is only valid for slot 0).
+		// Skip shadow map fetch (and PCF taps) when the spot light is unshadowed (slot 0 only).
 		if (i == 0 && spot_lights.data[0].cone_attenuation_angle_specular_shadow.w > 0.001) {
-			spot_shadow = sample_shadow(spot_shadow_texture, positional_shadow_atlas_pixel_size, shadow_coord);
+			vec3 light_rel_vec = positional_light_position - vertex;
+			float light_length = length(light_rel_vec);
+#ifdef NORMAL_USED
+			float aNdotL = abs(dot(normal, light_rel_vec * (1.0 / max(light_length, 0.0001))));
+			vec3 normal_offset = (1.0 - aNdotL) * positional_shadow_normal_bias * light_length * normal;
+#else
+			vec3 normal_offset = vec3(0.0);
+#endif
+			vec4 spot_shadow_coord = positional_shadow_matrix * vec4(vertex + normal_offset, 1.0);
+			spot_shadow = sample_shadow(spot_shadow_texture, positional_shadow_atlas_pixel_size, spot_shadow_coord);
 			spot_shadow = mix(1.0, spot_shadow, spot_lights.data[0].cone_attenuation_angle_specular_shadow.w);
 		}
 
-		light_process_spot(spot_lights.data[i], vertex, view, normal, f0, roughness, metallic, spot_shadow, albedo, backlight, alpha, diffuse_light, specular_light);
+		// Spot texture projector
+		vec3 spot_projector_color = vec3(1.0);
+		if (i == 0 && spot_projector_enabled) {
+			vec4 proj_coord = spot_projector_matrix * vec4(vertex, 1.0);
+			if (proj_coord.w > 0.0) {
+				vec2 proj_uv = proj_coord.xy / proj_coord.w;
+				proj_uv.y = 1.0 - proj_uv.y;
+				if (proj_uv.x >= 0.0 && proj_uv.x <= 1.0 && proj_uv.y >= 0.0 && proj_uv.y <= 1.0) {
+					spot_projector_color = srgb_to_linear(texture2D(spot_projector_texture, proj_uv).rgb);
+				} else {
+					spot_projector_color = vec3(0.0);
+				}
+			} else {
+				spot_projector_color = vec3(0.0);
+			}
+		}
+
+		light_process_spot(spot_lights.data[i], vertex, view, normal, f0, roughness, metallic, spot_shadow, spot_projector_color, albedo, backlight, alpha, diffuse_light, specular_light);
 	}
 #endif
 #endif // !DISABLE_LIGHT_SPOT

@@ -255,6 +255,13 @@ private:
 	};
 	static_assert(sizeof(ShadowData) % 16 == 0, "ShadowData size must be a multiple of 16 bytes");
 
+	// Per-spotlight projector state evaluated in view space during additive spot passes.
+	struct SpotProjectorData {
+		bool active = false;
+		RID texture;
+		float matrix[16] = {};
+	};
+
 	struct DirectionalShadowData {
 		float direction[3];
 		float shadow_atlas_pixel_size;
@@ -823,6 +830,7 @@ private:
 		LightData *omni_lights = nullptr;
 		LightData *spot_lights = nullptr;
 		ShadowData *positional_shadows = nullptr;
+		SpotProjectorData *spot_projectors = nullptr;
 
 		LocalVector<uint32_t> group_omni_lights_scratch;
 		LocalVector<uint32_t> group_spot_lights_scratch;
@@ -834,6 +842,7 @@ private:
 		GLuint positional_shadow_buffer = 0;
 		uint32_t omni_light_count = 0;
 		uint32_t spot_light_count = 0;
+		RID current_shadow_atlas;
 		RS::ShadowQuality positional_shadow_quality = RS::ShadowQuality::SHADOW_QUALITY_SOFT_LOW;
 
 		DirectionalLightData *directional_lights = nullptr;
@@ -1009,6 +1018,7 @@ private:
 	PassSurfaceState _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const;
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);
+	uint64_t batch_get_light_pair_hash(const GeometryInstanceSurface *p_surface) const;
 	uint32_t batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const;
 	BatchType::BatchColor batch_get_surface_modulate(const GeometryInstanceSurface *p_surface) const;
 	_FORCE_INLINE_ bool batch_requires_palette_fvf() const {

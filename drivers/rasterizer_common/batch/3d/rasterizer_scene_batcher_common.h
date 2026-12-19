@@ -545,6 +545,9 @@ protected:
 			if (A.spatial_cell_id != B.spatial_cell_id) {
 				return A.spatial_cell_id < B.spatial_cell_id;
 			}
+			if (A.light_pair_hash != B.light_pair_hash) {
+				return A.light_pair_hash < B.light_pair_hash;
+			}
 			if (A.mesh_id != B.mesh_id) {
 				return A.mesh_id < B.mesh_id;
 			}
