@@ -102,6 +102,7 @@ void RasterizerSceneGLES2::_batch_util_bind_surface_static_arrays_and_ibo(const 
 		mesh_storage->mesh_surface_bind_arrays_gles2(p_surface->surface, p_input_mask, p_vertex_offset);
 	}
 
+	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	scene_state.current_array_buffer = 0;
 	scene_state.enabled_vertex_attrib_mask = static_cast<uint32_t>(
 		(p_input_mask & mesh_storage->mesh_surface_get_format(p_surface->surface)) &

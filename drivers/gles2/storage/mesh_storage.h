@@ -604,6 +604,13 @@ public:
 		s->version_index_map.insert(effective_mask, version);
 
 		if (GLES2_CONFIG->support_vao) {
+			GLint prev_vao = 0;
+			GLint prev_array_buffer = 0;
+			GLint prev_element_array_buffer = 0;
+			glGetIntegerv(GL_VERTEX_ARRAY_BINDING, &prev_vao);
+			glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &prev_array_buffer);
+			glGetIntegerv(GL_ELEMENT_ARRAY_BUFFER_BINDING, &prev_element_array_buffer);
+
 			glGenVertexArrays(1, &s->versions[version].vertex_array);
 			glBindVertexArray(s->versions[version].vertex_array);
 
@@ -638,9 +645,9 @@ public:
 				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->index_buffer);
 			}
 
-			glBindVertexArray(0);
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			glBindVertexArray(static_cast<GLuint>(prev_vao));
+			glBindBuffer(GL_ARRAY_BUFFER, static_cast<GLuint>(prev_array_buffer));
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, static_cast<GLuint>(prev_element_array_buffer));
 		}
 
 		r_vertex_array_gl = s->versions[version].vertex_array;
