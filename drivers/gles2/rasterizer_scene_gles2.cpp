@@ -3840,7 +3840,7 @@ void RasterizerSceneGLES2::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	scene_state.reset_gl_state();
 	scene_state.enable_gl_depth_test(true);
 	scene_state.enable_gl_depth_draw(true);
-	glDepthFunc(GL_GREATER);
+	glDepthFunc(GL_GEQUAL);
 
 	if (GLES2_CONFIG->support_depth_texture) {
 		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
@@ -4264,9 +4264,7 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	scene_state.enable_gl_depth_draw(true);
 
 	// Near (1.0) is less than far (0.0)
-	// Use GL_GREATER for the base pass to not override
-	// geometry order.
-	glDepthFunc(GL_GREATER);
+	glDepthFunc(GL_GEQUAL);
 
 	if (render_data.directional_shadow_count > 0) {
 		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
@@ -4672,7 +4670,7 @@ void RasterizerSceneGLES2::_render_uv2(const PagedArray<RenderGeometryInstance *
 		scene_state.reset_gl_state();
 		scene_state.enable_gl_depth_test(true);
 		scene_state.enable_gl_depth_draw(true);
-		glDepthFunc(GL_GREATER);
+		glDepthFunc(GL_GEQUAL);
 		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_render_uv2: glDepthFunc");
 
 		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);

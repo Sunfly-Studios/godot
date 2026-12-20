@@ -1744,7 +1744,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	}
 
 	// Restore state
-	glDepthFunc(GL_GREATER);
+	glDepthFunc(GL_GEQUAL);
 	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: state restore");
 }
@@ -6369,7 +6369,7 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	scene_state.reset_gl_state();
 	scene_state.enable_gl_depth_test(true);
 	scene_state.enable_gl_depth_draw(true);
-	glDepthFunc(GL_GREATER);
+	glDepthFunc(GL_GEQUAL);
 
 	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	GLES1::Router::clear_color(1.0f, 1.0f, 1.0f, 1.0f);
@@ -6739,7 +6739,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	scene_state.enable_gl_depth_draw(true);
 
 	// Near (1.0) is greater than far (0.0)
-	glDepthFunc(GL_GREATER);
+	glDepthFunc(GL_GEQUAL);
 
 	uint64_t spec_constant_base_flags = 0;
 
@@ -6973,7 +6973,7 @@ void RasterizerSceneGLES1::_execute_scene_additive_light_pass(RenderListParamete
 	}
 
 	glDisable(GL_POLYGON_OFFSET_FILL);
-	glDepthFunc(GL_GREATER); // Restore depth test for following passes
+	glDepthFunc(GL_GEQUAL); // Restore depth test for following passes
 	scene_state.enable_gl_blend(false);
 	scene_state.enable_gl_depth_draw(true);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_execute_scene_additive_light_pass: additive pass complete");
@@ -7471,7 +7471,7 @@ void RasterizerSceneGLES1::_render_uv2(const PagedArray<RenderGeometryInstance *
 			scene_state.reset_gl_state();
 			scene_state.enable_gl_depth_test(true);
 			scene_state.enable_gl_depth_draw(true);
-			glDepthFunc(GL_GREATER);
+			glDepthFunc(GL_GEQUAL);
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_uv2: glDepthFunc");
 
 			glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
@@ -7534,7 +7534,7 @@ void RasterizerSceneGLES1::_render_uv2(const PagedArray<RenderGeometryInstance *
 					glScissor(0, 0, cur_w, cur_h);
 					scene_state.enable_gl_depth_test(true);
 					scene_state.enable_gl_depth_draw(true);
-					glDepthFunc(GL_GREATER);
+					glDepthFunc(GL_GEQUAL);
 					GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_uv2: glDepthFunc fallback");
 
 					glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
