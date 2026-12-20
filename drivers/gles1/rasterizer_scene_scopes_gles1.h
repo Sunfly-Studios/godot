@@ -128,6 +128,31 @@ struct GLClipPlaneScope {
 	}
 };
 
+struct GLOmniClipPlaneScope {
+	bool active = false;
+	_FORCE_INLINE_ GLOmniClipPlaneScope(bool p_active, const GLfloat p_planes[4][4]) {
+		if (p_active && GLES1_CONFIG->support_clip_planes && GLES1_CONFIG->max_clip_planes >= 4) {
+			enable(p_planes);
+		}
+	}
+	_FORCE_INLINE_ void enable(const GLfloat p_planes[4][4]) {
+		active = true;
+		for (int i = 0; i < 4; i++) {
+			glEnable(GL_CLIP_PLANE0 + i);
+			GLES1::Router::clip_plane(GL_CLIP_PLANE0 + i, p_planes[i]);
+		}
+		GL_CHECK_ERROR("GLES1::GLOmniClipPlaneScope::enable: glClipPlanef");
+	}
+	_FORCE_INLINE_ ~GLOmniClipPlaneScope() {
+		if (active) {
+			for (int i = 0; i < 4; i++) {
+				glDisable(GL_CLIP_PLANE0 + i);
+			}
+			GL_CHECK_ERROR("GLES1::GLOmniClipPlaneScope::~GLOmniClipPlaneScope: glDisable");
+		}
+	}
+};
+
 struct GLMatrixPaletteScope {
 	bool active = false;
 	bool *state_flag = nullptr;

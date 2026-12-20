@@ -665,6 +665,85 @@ void RasterizerSceneGLES1::_build_projective_light_matrices(const GlActiveLight 
 	memcpy(r_z_mat, z_m, sizeof(float) * 16);
 }
 
+bool RasterizerSceneGLES1::_can_use_omni_6face_shadow(const GlActiveLight &p_light, const RenderDataGLES1 *p_render_data, GLES1::LightInstance *&r_omni_li) const {
+	r_omni_li = nullptr;
+	if (
+		p_light.type != RS::LIGHT_OMNI ||
+		!GLES1_CONFIG->support_shadow ||
+		!GLES1_CONFIG->support_clip_planes ||
+		GLES1_CONFIG->max_clip_planes < 4 ||
+		p_light.index >= static_cast<uint32_t>(GLES1_CONFIG->max_renderable_lights) ||
+		scene_state.omni_lights[p_light.index].shadow_opacity <= 0.0f
+	) {
+		return false;
+	}
+
+	GLES1::LightInstance *li = scene_state.omni_light_sort[p_light.index].instance;
+	if (!li || li->shadow_id < 0) {
+		return false;
+	}
+	if (GLES1::LightStorage::get_singleton()->light_instance_get_omni_shadow_texture(li->self, p_render_data->shadow_atlas, 0) == 0) {
+		return false;
+	}
+
+	r_omni_li = li;
+	return true;
+}
+
+void RasterizerSceneGLES1::_compute_omni_face_clip_planes(const Transform3D &p_face_transform, GLfloat r_planes[4][4]) const {
+	// 4 diagonal pyramid boundary planes in face-camera local space
+	// (right-handed, -Z forward, 90-degree FOV).
+	static const Vector3 LOCAL_NORMALS[4] = {
+		Vector3(1.0f, 0.0f, -1.0f),
+		Vector3(-1.0f, 0.0f, -1.0f),
+		Vector3(0.0f, 1.0f, -1.0f),
+		Vector3(0.0f, -1.0f, -1.0f),
+	};
+
+	const Vector3 origin = p_face_transform.origin;
+	for (int i = 0; i < 4; i++) {
+		Vector3 world_n = p_face_transform.basis.xform(LOCAL_NORMALS[i]);
+		const float len_sq = world_n.length_squared();
+		if (len_sq > 1e-8f) {
+			world_n *= (1.0f / Math::sqrt(len_sq));
+		}
+		r_planes[i][0] = static_cast<GLfloat>(world_n.x);
+		r_planes[i][1] = static_cast<GLfloat>(world_n.y);
+		r_planes[i][2] = static_cast<GLfloat>(world_n.z);
+		r_planes[i][3] = static_cast<GLfloat>(-world_n.dot(origin));
+	}
+}
+
+void RasterizerSceneGLES1::_render_omni_6face_projective_passes(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, uint32_t p_light_index, const GLES1::LightInstance *p_omni_li, GLenum p_shadow_tu) {
+	GLES1::LightStorage *light_storage = GLES1::LightStorage::get_singleton();
+
+	for (int face = 0; face < 6; face++) {
+		const GLuint face_tex = light_storage->light_instance_get_omni_shadow_texture(p_omni_li->self, p_render_data->shadow_atlas, face);
+		if (face_tex == 0) {
+			continue;
+		}
+
+		GLProjectiveTextureScope face_shadow_scope(true, p_shadow_tu);
+		glBindTexture(GL_TEXTURE_2D, face_tex);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
+		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+		GLES1::Router::load_matrix(scene_state.omni_shadows[p_light_index].shadow_matrices[face]);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+		glMatrixMode(GL_MODELVIEW);
+		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+		glActiveTexture(GL_TEXTURE0);
+		glClientActiveTexture(GL_TEXTURE0);
+
+		GLfloat face_planes[4][4] = {};
+		_compute_omni_face_clip_planes(p_omni_li->shadow_transform[face].transform, face_planes);
+		GLOmniClipPlaneScope clip_scope(true, face_planes);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_omni_6face_projective_passes: setup omni face pass");
+
+		_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
+	}
+}
+
 void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light) {
 	const LightData &ld = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_lights[p_light.index] : scene_state.spot_lights[p_light.index];
 	const AABB light_bounds = _compute_positional_light_aabb(ld);
@@ -710,6 +789,12 @@ void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameter
 	float shadow_mat[16] = {};
 	_build_projective_light_matrices(p_light, p_render_data, has_shadow, shadow_tex, xy_mat, z_mat, shadow_mat);
 
+	GLES1::LightInstance *omni_li = nullptr;
+	const bool use_omni_6face_shadow = _can_use_omni_6face_shadow(p_light, p_render_data, omni_li);
+	if (use_omni_6face_shadow) {
+		has_shadow = true;
+	}
+
 	const bool use_tu3_shadow = (has_shadow && GLES1_CONFIG->max_texture_units >= 4);
 	const bool use_tu2_shadow = (has_shadow && !use_tu3_shadow);
 
@@ -734,41 +819,54 @@ void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameter
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	}
 
-	// TU2: 1D Z-Distance Ramp LUT (or Reverse-Z shadow map when limited to 3 texture units).
-	GLProjectiveTextureScope tu2_scope(true, GL_TEXTURE2);
-	if (use_tu2_shadow) {
-		glBindTexture(GL_TEXTURE_2D, shadow_tex);
-		if (GLES1_CONFIG->support_shadow) {
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+	if (use_omni_6face_shadow) {
+		// TU2: 1D Z-Distance Ramp LUT when 4+ texture units are available.
+		GLProjectiveTextureScope tu2_z_scope(use_tu3_shadow, GL_TEXTURE2);
+		if (use_tu3_shadow) {
+			glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_z_ramp);
+			GLES1::Router::load_matrix(z_mat);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 		}
-		GLES1::Router::load_matrix(shadow_mat);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+		const GLenum shadow_tu = use_tu3_shadow ? GL_TEXTURE3 : GL_TEXTURE2;
+		_render_omni_6face_projective_passes(p_params, p_render_data, p_element_count, p_alpha_pass, p_light.index, omni_li, shadow_tu);
 	} else {
-		glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_z_ramp);
-		GLES1::Router::load_matrix(z_mat);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	}
-
-	// TU3: Reverse-Z shadow map when 4+ texture units are available.
-	GLProjectiveTextureScope tu3_scope(use_tu3_shadow, GL_TEXTURE3);
-	if (use_tu3_shadow) {
-		glBindTexture(GL_TEXTURE_2D, shadow_tex);
-		if (GLES1_CONFIG->support_shadow) {
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+		// TU2: 1D Z-Distance Ramp LUT (or Reverse-Z shadow map when limited to 3 texture units).
+		GLProjectiveTextureScope tu2_scope(true, GL_TEXTURE2);
+		if (use_tu2_shadow) {
+			glBindTexture(GL_TEXTURE_2D, shadow_tex);
+			if (GLES1_CONFIG->support_shadow) {
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+			}
+			GLES1::Router::load_matrix(shadow_mat);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		} else {
+			glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_z_ramp);
+			GLES1::Router::load_matrix(z_mat);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 		}
-		GLES1::Router::load_matrix(shadow_mat);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+		// TU3: Reverse-Z shadow map when 4+ texture units are available.
+		GLProjectiveTextureScope tu3_scope(use_tu3_shadow, GL_TEXTURE3);
+		if (use_tu3_shadow) {
+			glBindTexture(GL_TEXTURE_2D, shadow_tex);
+			if (GLES1_CONFIG->support_shadow) {
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+			}
+			GLES1::Router::load_matrix(shadow_mat);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		}
+
+		glMatrixMode(GL_MODELVIEW);
+		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+		glActiveTexture(GL_TEXTURE0);
+		glClientActiveTexture(GL_TEXTURE0);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_mid_tier: setup projective pass");
+
+		_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 	}
-
-	glMatrixMode(GL_MODELVIEW);
-	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
-	glActiveTexture(GL_TEXTURE0);
-	glClientActiveTexture(GL_TEXTURE0);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_mid_tier: setup projective pass");
-
-	_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 
 	// Reset combiner scaling on TU1 before scopes pop.
 	if (rgb_scale > 1.0f && GLES1_CONFIG->support_texture_env_combine) {
@@ -832,6 +930,12 @@ void RasterizerSceneGLES1::_render_positional_light_high_tier(RenderListParamete
 	float z_mat[16] = {};
 	float shadow_mat[16] = {};
 	_build_projective_light_matrices(p_light, p_render_data, has_shadow, shadow_tex, xy_mat, z_mat, shadow_mat);
+
+	GLES1::LightInstance *omni_li = nullptr;
+	const bool use_omni_6face_shadow = _can_use_omni_6face_shadow(p_light, p_render_data, omni_li);
+	if (use_omni_6face_shadow) {
+		has_shadow = true;
+	}
 
 	// Resolve optional SpotLight3D projector texture.
 	RID projector_rid;
@@ -905,25 +1009,30 @@ void RasterizerSceneGLES1::_render_positional_light_high_tier(RenderListParamete
 	GLES1::Router::load_matrix(z_mat);
 	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-	// TU3: Reverse-Z Shadow Map when the light casts shadows.
-	GLProjectiveTextureScope tu3_scope(has_shadow, GL_TEXTURE3);
-	if (has_shadow) {
-		glBindTexture(GL_TEXTURE_2D, shadow_tex);
-		if (GLES1_CONFIG->support_shadow) {
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+	if (use_omni_6face_shadow) {
+		// TU3: Per-face Reverse-Z Shadow Map.
+		_render_omni_6face_projective_passes(p_params, p_render_data, p_element_count, p_alpha_pass, p_light.index, omni_li, GL_TEXTURE3);
+	} else {
+		// TU3: Reverse-Z Shadow Map when the light casts shadows.
+		GLProjectiveTextureScope tu3_scope(has_shadow, GL_TEXTURE3);
+		if (has_shadow) {
+			glBindTexture(GL_TEXTURE_2D, shadow_tex);
+			if (GLES1_CONFIG->support_shadow) {
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
+			}
+			GLES1::Router::load_matrix(shadow_mat);
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 		}
-		GLES1::Router::load_matrix(shadow_mat);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+
+		glMatrixMode(GL_MODELVIEW);
+		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+		glActiveTexture(GL_TEXTURE0);
+		glClientActiveTexture(GL_TEXTURE0);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_high_tier: setup projective pass");
+
+		_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 	}
-
-	glMatrixMode(GL_MODELVIEW);
-	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
-	glActiveTexture(GL_TEXTURE0);
-	glClientActiveTexture(GL_TEXTURE0);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_high_tier: setup projective pass");
-
-	_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 
 	// Restore projector wrap mode and reset combiner scaling and env mode on TU1 before scopes pop.
 	if (used_projector_border_clamp || (rgb_scale > 1.0f && GLES1_CONFIG->support_texture_env_combine)) {

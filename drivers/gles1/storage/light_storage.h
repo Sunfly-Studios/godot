@@ -257,10 +257,17 @@ private:
 				Shadow() {}
 			};
 
+			struct OmniShadowSlot {
+				GLuint textures[6] = { 0, 0, 0, 0, 0, 0 };
+				GLuint color_texture = 0;
+				GLuint fbos[6] = { 0, 0, 0, 0, 0, 0 };
+			};
+
 			Vector<Shadow> shadows;
 			LocalVector<GLuint> textures;
 			LocalVector<GLuint> color_textures;
 			LocalVector<GLuint> fbos;
+			LocalVector<OmniShadowSlot> omni_slots;
 
 			Quadrant() {}
 		} quadrants[4];
@@ -282,6 +289,7 @@ private:
 	uint64_t shadow_atlas_realloc_tolerance_msec = 500;
 	RID_Owner<ShadowAtlas> shadow_atlas_owner;
 
+	void _shadow_atlas_free_quadrant_omni_slots(ShadowAtlas::Quadrant &p_quadrant);
 	void _shadow_atlas_invalidate_shadow(ShadowAtlas::Quadrant::Shadow *p_shadow, RID p_atlas, ShadowAtlas *p_shadow_atlas, uint32_t p_quadrant, uint32_t p_shadow_idx);
 	bool _shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_in_quadrants, int p_quadrant_count, int p_current_subdiv, uint64_t p_tick, bool p_omni, int &r_quadrant, int &r_shadow);
 
@@ -516,6 +524,27 @@ public:
 		ERR_FAIL_COND_V(shadow >= (uint32_t)shadow_atlas->quadrants[quadrant].shadows.size(), 0);
 
 		return shadow_atlas_get_quadrant_shadow_texture(p_shadow_atlas, quadrant, shadow);
+	}
+
+	_FORCE_INLINE_ GLuint light_instance_get_omni_shadow_texture(RID p_light_instance, RID p_shadow_atlas, int p_face) {
+		ERR_FAIL_INDEX_V(p_face, 6, 0);
+#ifdef DEBUG_ENABLED
+		LightInstance *li = light_instance_owner.get_or_null(p_light_instance);
+		ERR_FAIL_COND_V(!li->shadow_atlases.has(p_shadow_atlas), 0);
+#endif
+		ShadowAtlas *shadow_atlas = shadow_atlas_owner.get_or_null(p_shadow_atlas);
+		ERR_FAIL_NULL_V(shadow_atlas, 0);
+#ifdef DEBUG_ENABLED
+		ERR_FAIL_COND_V(!shadow_atlas->shadow_owners.has(p_light_instance), 0);
+#endif
+		uint32_t key = shadow_atlas->shadow_owners[p_light_instance];
+
+		uint32_t quadrant = (key >> QUADRANT_SHIFT) & 0x3;
+		uint32_t shadow = key & SHADOW_INDEX_MASK;
+
+		ERR_FAIL_COND_V(shadow >= (uint32_t)shadow_atlas->quadrants[quadrant].shadows.size(), 0);
+
+		return shadow_atlas_get_quadrant_omni_shadow_texture(p_shadow_atlas, quadrant, shadow, p_face);
 	}
 
 	_FORCE_INLINE_ bool light_instance_has_shadow_atlas(RID p_light_instance, RID p_shadow_atlas) {
@@ -918,6 +947,24 @@ public:
 		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
 		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].fbos.size(), 0);
 		return atlas->quadrants[p_quadrant].fbos[p_shadow];
+	}
+
+	_FORCE_INLINE_ GLuint shadow_atlas_get_quadrant_omni_shadow_texture(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow, int p_face) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, 0);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].omni_slots.size(), 0);
+		ERR_FAIL_INDEX_V(p_face, 6, 0);
+		return atlas->quadrants[p_quadrant].omni_slots[p_shadow].textures[p_face];
+	}
+
+	_FORCE_INLINE_ GLuint shadow_atlas_get_quadrant_omni_shadow_fb(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow, int p_face) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, 0);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, 0);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].omni_slots.size(), 0);
+		ERR_FAIL_INDEX_V(p_face, 6, 0);
+		return atlas->quadrants[p_quadrant].omni_slots[p_shadow].fbos[p_face];
 	}
 
 	_FORCE_INLINE_ int shadow_atlas_get_quadrant_shadow_size(RID p_atlas, uint32_t p_quadrant) {

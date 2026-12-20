@@ -1301,10 +1301,11 @@ void LightStorage::shadow_atlas_set_size(RID p_atlas, int p_size, bool p_16_bits
 			} else if (color_tex != 0) {
 				glDeleteTextures(1, &color_tex);
 			}
-			if (GLES1_CONFIG->support_fbo) {
+			if (GLES1_CONFIG->support_fbo && shadow_atlas->quadrants[i].fbos[j] != 0) {
 				glDeleteFramebuffersOES(1, &shadow_atlas->quadrants[i].fbos[j]);
 			}
 		}
+		_shadow_atlas_free_quadrant_omni_slots(shadow_atlas->quadrants[i]);
 		shadow_atlas->quadrants[i].textures.clear();
 		shadow_atlas->quadrants[i].color_textures.clear();
 		shadow_atlas->quadrants[i].fbos.clear();
@@ -1389,10 +1390,11 @@ void LightStorage::shadow_atlas_set_quadrant_subdivision(RID p_atlas, int p_quad
 		} else if (color_tex != 0) {
 			glDeleteTextures(1, &color_tex);
 		}
-		if (GLES1_CONFIG->support_fbo) {
+		if (GLES1_CONFIG->support_fbo && shadow_atlas->quadrants[p_quadrant].fbos[j] != 0) {
 			glDeleteFramebuffersOES(1, &shadow_atlas->quadrants[p_quadrant].fbos[j]);
 		}
 	}
+	_shadow_atlas_free_quadrant_omni_slots(shadow_atlas->quadrants[p_quadrant]);
 
 	shadow_atlas->quadrants[p_quadrant].textures.clear();
 	shadow_atlas->quadrants[p_quadrant].color_textures.clear();
@@ -1556,6 +1558,101 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 				depth_bpp = 2U;
 			}
 
+			if (is_omni) {
+				// Omni shadow slots own 6 separate 2D depth faces + 1 shared dummy color texture + 6 FBOs.
+				const int face_size = MAX(1, size / 2);
+				const uint64_t color_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * 4ULL;
+				const uint64_t depth_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * depth_bpp;
+				const uint64_t total_bytes = color_bytes + (depth_bytes * 6ULL);
+				if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, total_bytes)) {
+					continue;
+				}
+
+				ShadowAtlas::Quadrant::OmniShadowSlot slot;
+				glGenTextures(1, &slot.color_texture);
+				glGenTextures(6, slot.textures);
+				if (GLES1_CONFIG->support_fbo) {
+					glGenFramebuffersOES(6, slot.fbos);
+				}
+				GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni gen textures and fbos");
+
+				if (GLES1_CONFIG->max_texture_units > 1) {
+					glActiveTexture(GL_TEXTURE0);
+				}
+
+				// Shared dummy color texture attachment for FBO completeness across all 6 faces
+				glBindTexture(GL_TEXTURE_2D, slot.color_texture);
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, face_size, face_size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+				if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+					utils->vram_gov_report_oom(color_bytes, total_bytes);
+					glBindTexture(GL_TEXTURE_2D, 0);
+					if (GLES1_CONFIG->support_fbo) {
+						glDeleteFramebuffersOES(6, slot.fbos);
+					}
+					glDeleteTextures(6, slot.textures);
+					glDeleteTextures(1, &slot.color_texture);
+					return false;
+				}
+				GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glTexImage2D color");
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+				for (int f = 0; f < 6; f++) {
+					glBindTexture(GL_TEXTURE_2D, slot.textures[f]);
+					glTexImage2D(GL_TEXTURE_2D, 0, format, face_size, face_size, 0, format, type, nullptr);
+					if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+						utils->vram_gov_report_oom(depth_bytes, total_bytes);
+						glBindTexture(GL_TEXTURE_2D, 0);
+						if (GLES1_CONFIG->support_fbo) {
+							GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+							glDeleteFramebuffersOES(6, slot.fbos);
+						}
+						glDeleteTextures(6, slot.textures);
+						glDeleteTextures(1, &slot.color_texture);
+						return false;
+					}
+					GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glTexImage2D depth face");
+					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+					if (GLES1_CONFIG->support_fbo) {
+						GLES1::TextureStorage::get_singleton()->bind_framebuffer(slot.fbos[f]);
+						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, slot.color_texture, 0);
+						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_TEXTURE_2D, slot.textures[f], 0);
+						GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+						if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+							ERR_PRINT("Could not create omni shadow atlas framebuffer, status: " + GLES1::TextureStorage::get_singleton()->get_framebuffer_error(status));
+						}
+						GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glCheckFramebufferStatusOES");
+					}
+				}
+
+				glBindTexture(GL_TEXTURE_2D, 0);
+				if (GLES1_CONFIG->support_fbo) {
+					GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+					GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni bind_framebuffer_system");
+				}
+
+				utils->texture_allocated_data(slot.color_texture, static_cast<uint32_t>(color_bytes), "Shadow atlas omni color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+				for (int f = 0; f < 6; f++) {
+					utils->texture_allocated_data(slot.textures[f], static_cast<uint32_t>(depth_bytes), "Shadow atlas omni depth face", VRAM_DOMAIN_SCENE_PERSISTENT);
+				}
+
+				r_quadrant = qidx;
+				r_shadow = shadow_atlas->quadrants[qidx].textures.size();
+
+				shadow_atlas->quadrants[qidx].textures.push_back(0);
+				shadow_atlas->quadrants[qidx].color_textures.push_back(0);
+				shadow_atlas->quadrants[qidx].fbos.push_back(0);
+				shadow_atlas->quadrants[qidx].omni_slots.push_back(slot);
+
+				return true;
+			}
+
 			const uint64_t color_bytes = static_cast<uint64_t>(size) * static_cast<uint64_t>(size) * 4ULL;
 			const uint64_t depth_bytes = static_cast<uint64_t>(size) * static_cast<uint64_t>(size) * depth_bpp;
 			if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, color_bytes + depth_bytes)) {
@@ -1648,6 +1745,7 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			shadow_atlas->quadrants[qidx].textures.push_back(texture_id);
 			shadow_atlas->quadrants[qidx].color_textures.push_back(color_texture_id);
 			shadow_atlas->quadrants[qidx].fbos.push_back(fbo_id);
+			shadow_atlas->quadrants[qidx].omni_slots.push_back(ShadowAtlas::Quadrant::OmniShadowSlot());
 
 			return true;
 		}
@@ -1686,6 +1784,31 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 	}
 
 	return false;
+}
+
+void LightStorage::_shadow_atlas_free_quadrant_omni_slots(ShadowAtlas::Quadrant &p_quadrant) {
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+	for (uint32_t j = 0; j < p_quadrant.omni_slots.size(); j++) {
+		ShadowAtlas::Quadrant::OmniShadowSlot &slot = p_quadrant.omni_slots[j];
+		for (int f = 0; f < 6; f++) {
+			GLuint face_tex = slot.textures[f];
+			if (utils->has_texture_data(face_tex)) {
+				utils->texture_free_data(face_tex);
+			} else if (face_tex != 0) {
+				glDeleteTextures(1, &face_tex);
+			}
+			if (GLES1_CONFIG->support_fbo && slot.fbos[f] != 0) {
+				glDeleteFramebuffersOES(1, &slot.fbos[f]);
+			}
+		}
+		if (utils->has_texture_data(slot.color_texture)) {
+			utils->texture_free_data(slot.color_texture);
+		} else if (slot.color_texture != 0) {
+			glDeleteTextures(1, &slot.color_texture);
+		}
+	}
+	p_quadrant.omni_slots.clear();
+	GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_free_quadrant_omni_slots: cleanup");
 }
 
 void LightStorage::_shadow_atlas_invalidate_shadow(ShadowAtlas::Quadrant::Shadow *p_shadow, RID p_atlas, ShadowAtlas *p_shadow_atlas, uint32_t p_quadrant, uint32_t p_shadow_idx) {

@@ -272,6 +272,17 @@ private:
 	};
 	static_assert(sizeof(ShadowData) % 16 == 0, "ShadowData size must be a multiple of 16 bytes");
 
+	struct OmniShadowData {
+		float shadow_matrices[6][16];
+
+		float light_position[3];
+		float shadow_normal_bias;
+
+		float pad[3];
+		float shadow_atlas_pixel_size;
+	};
+	static_assert(sizeof(OmniShadowData) % 16 == 0, "OmniShadowData size must be a multiple of 16 bytes");
+
 	struct DirectionalShadowData {
 		float direction[3];
 		float shadow_atlas_pixel_size;
@@ -559,6 +570,7 @@ private:
 	using GLMatrixScope = GLES1Scene::GLMatrixScope;
 	using GLProjectiveTextureScope = GLES1Scene::GLProjectiveTextureScope;
 	using GLClipPlaneScope = GLES1Scene::GLClipPlaneScope;
+	using GLOmniClipPlaneScope = GLES1Scene::GLOmniClipPlaneScope;
 	using GLMatrixPaletteScope = GLES1Scene::GLMatrixPaletteScope;
 	using GLClientStateFlags = GLES1Scene::GLClientStateFlags;
 
@@ -605,6 +617,9 @@ private:
 	void _free_projective_light_luts();
 	void _compute_projective_light_energy_scale(const float p_color[3], float r_scaled_color[4], float &r_rgb_scale) const;
 	void _build_projective_light_matrices(const GlActiveLight &p_light, const RenderDataGLES1 *p_render_data, bool &r_has_shadow, GLuint &r_shadow_tex, float r_xy_mat[16], float r_z_mat[16], float r_shadow_mat[16]) const;
+	bool _can_use_omni_6face_shadow(const GlActiveLight &p_light, const RenderDataGLES1 *p_render_data, GLES1::LightInstance *&r_omni_li) const;
+	void _compute_omni_face_clip_planes(const Transform3D &p_face_transform, GLfloat r_planes[4][4]) const;
+	void _render_omni_6face_projective_passes(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, uint32_t p_light_index, const GLES1::LightInstance *p_omni_li, GLenum p_shadow_tu);
 	void _render_positional_light_mid_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light);
 	void _render_positional_light_high_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light);
 	void _render_positional_lights_projective(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const LocalVector<GlActiveLight> &p_positional_lights);
@@ -1070,6 +1085,7 @@ private:
 		LightData *omni_lights = nullptr;
 		LightData *spot_lights = nullptr;
 		ShadowData *positional_shadows = nullptr;
+		OmniShadowData *omni_shadows = nullptr;
 
 		InstanceSort<GLES1::LightInstance> *omni_light_sort;
 		InstanceSort<GLES1::LightInstance> *spot_light_sort;

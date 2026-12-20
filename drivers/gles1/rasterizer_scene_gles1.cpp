@@ -202,6 +202,7 @@ void RasterizerSceneGLES1::initialize() {
 		scene_state.directional_lights = memnew_arr(DirectionalLightData, MAX_DIRECTIONAL_LIGHTS);
 
 		scene_state.positional_shadows = memnew_arr(ShadowData, config->max_renderable_lights * 2);
+		scene_state.omni_shadows = memnew_arr(OmniShadowData, config->max_renderable_lights);
 		scene_state.directional_shadows = memnew_arr(DirectionalShadowData, MAX_DIRECTIONAL_LIGHTS);
 	}
 
@@ -6163,6 +6164,29 @@ void RasterizerSceneGLES1::_setup_lights(const RenderDataGLES1 *p_render_data, b
 				if (type == RS::LIGHT_OMNI) {
 					Transform3D proj = light_transform.affine_inverse();
 					GLES1::MaterialStorage::store_transform(proj, shadow_data.shadow_matrix);
+
+					if (index < (uint32_t)GLES1_CONFIG->max_renderable_lights) {
+						OmniShadowData &omni_shadow = scene_state.omni_shadows[index];
+						omni_shadow.shadow_atlas_pixel_size = shadow_texel_size;
+						omni_shadow.shadow_normal_bias = shadow_data.shadow_normal_bias;
+						omni_shadow.light_position[0] = light_data.position[0];
+						omni_shadow.light_position[1] = light_data.position[1];
+						omni_shadow.light_position[2] = light_data.position[2];
+
+						Projection bias;
+						bias.set_light_bias();
+
+						Projection correction;
+						correction.set_depth_correction(false, true, false);
+
+						// Build all projective shadow matrices for per-face 2D shadow mapping.
+						for (int f = 0; f < 6; f++) {
+							Transform3D face_modelview = li->shadow_transform[f].transform.affine_inverse();
+							Projection face_cm = correction * li->shadow_transform[f].camera;
+							Projection face_shadow_mtx = bias * face_cm * face_modelview;
+							GLES1::MaterialStorage::store_camera(face_shadow_mtx, omni_shadow.shadow_matrices[f]);
+						}
+					}
 				} else if (type == RS::LIGHT_SPOT) {
 					Transform3D modelview = light_transform.affine_inverse();
 					Projection bias;
@@ -6317,11 +6341,14 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		reverse_cull = !light_storage->light_get_reverse_cull_face_mode(base);
 
 		if (light_storage->light_get_type(base) == RS::LIGHT_OMNI) {
-			if (light_storage->light_omni_get_shadow_mode(base) == RS::LIGHT_OMNI_SHADOW_CUBE && GLES1_CONFIG->support_cubemap) {
-				light_projection = light_storage->light_instance_get_shadow_camera(p_light, p_pass);
-				light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
-				shadow_size = shadow_size / 2;
+			ERR_FAIL_INDEX(p_pass, 6);
+			shadow_fb = light_storage->shadow_atlas_get_quadrant_omni_shadow_fb(p_shadow_atlas, quadrant, shadow, p_pass);
+			if (shadow_fb == 0) {
+				return;
 			}
+			light_projection = light_storage->light_instance_get_shadow_camera(p_light, p_pass);
+			light_transform = light_storage->light_instance_get_shadow_transform(p_light, p_pass);
+			shadow_size = MAX(1, shadow_size / 2);
 			shadow_bias = light_storage->light_get_param(base, RS::LIGHT_PARAM_SHADOW_BIAS);
 		} else if (light_storage->light_get_type(base) == RS::LIGHT_SPOT) {
 			light_projection = light_storage->light_instance_get_shadow_camera(p_light, 0);
@@ -7686,6 +7713,7 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 	memdelete_arr(scene_state.omni_light_sort);
 	memdelete_arr(scene_state.spot_light_sort);
 	memdelete_arr(scene_state.positional_shadows);
+	memdelete_arr(scene_state.omni_shadows);
 	memdelete_arr(scene_state.directional_shadows);
 
 	// Overdraw Shader

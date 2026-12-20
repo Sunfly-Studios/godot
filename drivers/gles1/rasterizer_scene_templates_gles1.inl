@@ -251,8 +251,18 @@ void RasterizerSceneGLES1::_render_additive_light_passes(RenderListParameters *p
 		}
 	}
 	for (uint32_t i = 0; i < scene_state.omni_light_count; i++) {
-		// 2D projective shadow passes on the first texture only apply to directional and spot lights.
-		positional_active_lights.push_back({ RS::LIGHT_OMNI, i });
+		const GlActiveLight omni_light = { RS::LIGHT_OMNI, i };
+		GLES1::LightInstance *omni_li = nullptr;
+		if (light_tier != LIGHT_TIER_LOW) {
+			// Mid and High tiers handle both unshadowed and 6-face shadowed
+			// omni lights in the isolated projective pass.
+			positional_active_lights.push_back(omni_light);
+		} else if (_can_use_omni_6face_shadow(omni_light, p_render_data, omni_li)) {
+			shadow_lights.push_back(omni_light);
+			shadow_light_idx++;
+		} else {
+			positional_active_lights.push_back(omni_light);
+		}
 	}
 	for (uint32_t i = 0; i < scene_state.spot_light_count; i++) {
 		if (light_tier != LIGHT_TIER_LOW) {
@@ -328,8 +338,15 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		shadow_opacity = ld->shadow_opacity;
 
 		GLES1::LightInstance *li = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_light_sort[p_light.index].instance : scene_state.spot_light_sort[p_light.index].instance;
-		if (shadow_opacity > 0.0f && li->shadow_id >= 0) {
+		if (shadow_opacity > 0.0f && li && li->shadow_id >= 0) {
 			shadow_idx = li->shadow_id;
+		}
+		if (p_light.type == RS::LIGHT_OMNI) {
+			GLES1::LightInstance *omni_li = nullptr;
+			if (!_can_use_omni_6face_shadow(p_light, p_render_data, omni_li)) {
+				return;
+			}
+			num_splits = 6;
 		}
 	}
 
@@ -360,8 +377,12 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		if (p_light.type == RS::LIGHT_DIRECTIONAL) {
 			shadow_texture = GLES1::LightStorage::get_singleton()->directional_shadow_get_texture();
 			memcpy(shadow_matrix, scene_state.directional_shadows[shadow_idx].shadow_matrices[split], sizeof(float) * MAX_CHUNK_SHADOWS);
+		} else if (p_light.type == RS::LIGHT_OMNI) {
+			GLES1::LightInstance *li = scene_state.omni_light_sort[p_light.index].instance;
+			shadow_texture = GLES1::LightStorage::get_singleton()->light_instance_get_omni_shadow_texture(li->self, p_render_data->shadow_atlas, split);
+			memcpy(shadow_matrix, scene_state.omni_shadows[p_light.index].shadow_matrices[split], sizeof(float) * MAX_CHUNK_SHADOWS);
 		} else {
-			GLES1::LightInstance *li = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_light_sort[p_light.index].instance : scene_state.spot_light_sort[p_light.index].instance;
+			GLES1::LightInstance *li = scene_state.spot_light_sort[p_light.index].instance;
 			shadow_texture = GLES1::LightStorage::get_singleton()->light_instance_get_shadow_texture(li->self, p_render_data->shadow_atlas);
 			memcpy(shadow_matrix, scene_state.positional_shadows[shadow_idx].shadow_matrix, sizeof(float) * MAX_CHUNK_SHADOWS);
 		}
@@ -438,6 +459,14 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 
 		glMatrixMode(GL_MODELVIEW);
 		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+
+		GLfloat omni_planes[4][4] = {};
+		const bool use_omni_clip = (p_light.type == RS::LIGHT_OMNI && GLES1_CONFIG->support_clip_planes && GLES1_CONFIG->max_clip_planes >= 4);
+		if (use_omni_clip) {
+			GLES1::LightInstance *li = scene_state.omni_light_sort[p_light.index].instance;
+			_compute_omni_face_clip_planes(li->shadow_transform[split].transform, omni_planes);
+		}
+		GLOmniClipPlaneScope omni_clip_scope(use_omni_clip, omni_planes);
 
 		_render_list_template<p_pass_mode>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 
