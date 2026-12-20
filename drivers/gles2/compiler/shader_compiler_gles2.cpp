@@ -239,6 +239,13 @@ ShaderLanguage::DataType ShaderCompilerGLES2::_get_variable_type(const StringNam
 	return static_cast<ShaderLanguage::DataType>(RS::global_shader_uniform_type_get_shader_datatype(gvt));
 }
 
+void ShaderCompilerGLES2::_emit_polyfill_define(const StringName &p_define, ShaderCompiler::GeneratedCode &r_gen_code) {
+	if (!used_polyfill_defines.has(p_define)) {
+		r_gen_code.defines.push_back(String("#define ") + String(p_define) + "\n");
+		used_polyfill_defines.insert(p_define);
+	}
+}
+
 String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_level, ShaderCompiler::GeneratedCode &r_gen_code, ShaderCompiler::IdentifierActions &p_actions, const ShaderCompiler::DefaultIdentifierActions &p_default_actions, bool p_assigning, bool p_use_scope) {
 	if (!p_node) {
 		return "";
@@ -935,10 +942,7 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 						fn = "_gles2_bit_or";
 						def_name = "BOR_USED";
 					}
-					if (!used_name_defines.has(def_name)) {
-						r_gen_code.defines.push_back(String("#define ") + String(def_name) + "\n");
-						used_name_defines.insert(def_name);
-					}
+					_emit_polyfill_define(def_name, r_gen_code);
 					code += a + " = " + fn + "(" + a + ", " + b + ")";
 				} break;
 
@@ -950,11 +954,7 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 				case ShaderLanguage::OP_EMPTY: {
 				} break;
 				case ShaderLanguage::OP_BIT_INVERT: {
-					StringName def_name = "BNOT_USED";
-					if (!used_name_defines.has(def_name)) {
-						r_gen_code.defines.push_back("#define BNOT_USED\n");
-						used_name_defines.insert(def_name);
-					}
+					_emit_polyfill_define("BNOT_USED", r_gen_code);
 					code += "_gles2_bit_not(" + _dump_node_code(op_node->arguments[0], p_level, r_gen_code, p_actions, p_default_actions, p_assigning) + ")";
 				} break;
 				case ShaderLanguage::OP_NEGATE:
@@ -1047,14 +1047,17 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 							switch (op_node->arguments[3]->get_datatype()) {
 								case ShaderLanguage::TYPE_BVEC2: {
 									code += "select2";
+									_emit_polyfill_define("SELECT_USED", r_gen_code);
 								} break;
 
 								case ShaderLanguage::TYPE_BVEC3: {
 									code += "select3";
+									_emit_polyfill_define("SELECT_USED", r_gen_code);
 								} break;
 
 								case ShaderLanguage::TYPE_BVEC4: {
 									code += "select4";
+									_emit_polyfill_define("SELECT_USED", r_gen_code);
 								} break;
 
 								case ShaderLanguage::TYPE_VEC2:
@@ -1075,6 +1078,9 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 							code += p_default_actions.renames[var_node->name];
 						} else if (internal_functions.has(var_node->name)) {
 							code += var_node->name;
+							if (polyfill_defines.has(var_node->name)) {
+								_emit_polyfill_define(polyfill_defines[var_node->name], r_gen_code);
+							}
 						} else {
 							code += _mkid(var_node->name);
 						}
@@ -1166,10 +1172,7 @@ String ShaderCompilerGLES2::_dump_node_code(ShaderLanguage::Node *p_node, int p_
 						fn = "_gles2_bit_or";
 						def_name = "BOR_USED";
 					}
-					if (!used_name_defines.has(def_name)) {
-						r_gen_code.defines.push_back(String("#define ") + String(def_name) + "\n");
-						used_name_defines.insert(def_name);
-					}
+					_emit_polyfill_define(def_name, r_gen_code);
 					code += String(fn) + "(" + a + ", " + b + ")";
 				} break;
 
@@ -1325,6 +1328,7 @@ Error ShaderCompilerGLES2::compile(RS::ShaderMode p_mode, const String &p_code, 
 	used_name_defines.clear();
 	used_rmode_defines.clear();
 	used_flag_pointers.clear();
+	used_polyfill_defines.clear();
 	in_const_initializer = false;
 
 	_dump_node_code(parser.get_shader(), 1, r_gen_code, *p_actions, actions, false);
@@ -1347,6 +1351,25 @@ void ShaderCompilerGLES2::initialize(const ShaderCompiler::DefaultIdentifierActi
 		internal_functions.insert(E);
 	}
 
+	// HACK: We define it regardless because we don't
+	// know what user shader or generated visual shader
+	// will use any of this.
+	polyfill_defines.clear();
+	polyfill_defines["sinh"] = "SINH_USED";
+	polyfill_defines["cosh"] = "COSH_USED";
+	polyfill_defines["tanh"] = "TANH_USED";
+	polyfill_defines["asinh"] = "ASINH_USED";
+	polyfill_defines["acosh"] = "ACOSH_USED";
+	polyfill_defines["atanh"] = "ATANH_USED";
+	polyfill_defines["round"] = "ROUND_USED";
+	polyfill_defines["roundEven"] = "ROUND_EVEN_USED";
+	polyfill_defines["isinf"] = "IS_INF_USED";
+	polyfill_defines["isnan"] = "IS_NAN_USED";
+	polyfill_defines["trunc"] = "TRUNC_USED";
+	polyfill_defines["determinant"] = "DETERMINANT_USED";
+	polyfill_defines["inverse"] = "INVERSE_USED";
+	polyfill_defines["transpose"] = "TRANSPOSE_USED";
+	polyfill_defines["outerProduct"] = "OUTER_PRODUCT_USED";
 }
 
 ShaderCompilerGLES2::ShaderCompilerGLES2() {

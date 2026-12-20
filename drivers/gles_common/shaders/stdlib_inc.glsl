@@ -203,10 +203,10 @@ highp float roundEven(highp float x) {
 	highp float f = floor(t);
 	highp float r;
 	if (t == f) {
-		if (x > 0)
-			r = f - mod(f, 2);
+		if (x > 0.0)
+			r = f - mod(f, 2.0);
 		else
-			r = f + mod(f, 2);
+			r = f + mod(f, 2.0);
 	} else
 		r = f;
 	return r;
@@ -229,19 +229,19 @@ highp vec4 roundEven(highp vec4 x) {
 #if defined(IS_INF_USED)
 
 bool isinf(highp float x) {
-	return (2 * x == x) && (x != 0);
+	return (2.0 * x == x) && (x != 0.0);
 }
 
 bvec2 isinf(highp vec2 x) {
-	return bvec2((2 * x.x == x.x) && (x.x != 0), (2 * x.y == x.y) && (x.y != 0));
+	return bvec2((2.0 * x.x == x.x) && (x.x != 0.0), (2.0 * x.y == x.y) && (x.y != 0.0));
 }
 
 bvec3 isinf(highp vec3 x) {
-	return bvec3((2 * x.x == x.x) && (x.x != 0), (2 * x.y == x.y) && (x.y != 0), (2 * x.z == x.z) && (x.z != 0));
+	return bvec3((2.0 * x.x == x.x) && (x.x != 0.0), (2.0 * x.y == x.y) && (x.y != 0.0), (2.0 * x.z == x.z) && (x.z != 0.0));
 }
 
 bvec4 isinf(highp vec4 x) {
-	return bvec4((2 * x.x == x.x) && (x.x != 0), (2 * x.y == x.y) && (x.y != 0), (2 * x.z == x.z) && (x.z != 0), (2 * x.w == x.w) && (x.w != 0));
+	return bvec4((2.0 * x.x == x.x) && (x.x != 0.0), (2.0 * x.y == x.y) && (x.y != 0.0), (2.0 * x.z == x.z) && (x.z != 0.0), (2.0 * x.w == x.w) && (x.w != 0.0));
 }
 
 #endif // IS_INF_USED
@@ -269,19 +269,19 @@ bvec4 isnan(highp vec4 x) {
 #if defined(TRUNC_USED)
 
 highp float trunc(highp float x) {
-	return x < 0 ? -floor(-x) : floor(x);
+	return x < 0.0 ? -floor(-x) : floor(x);
 }
 
 highp vec2 trunc(highp vec2 x) {
-	return vec2(x.x < 0 ? -floor(-x.x) : floor(x.x), x.y < 0 ? -floor(-x.y) : floor(x.y));
+	return vec2(x.x < 0.0 ? -floor(-x.x) : floor(x.x), x.y < 0.0 ? -floor(-x.y) : floor(x.y));
 }
 
 highp vec3 trunc(highp vec3 x) {
-	return vec3(x.x < 0 ? -floor(-x.x) : floor(x.x), x.y < 0 ? -floor(-x.y) : floor(x.y), x.z < 0 ? -floor(-x.z) : floor(x.z));
+	return vec3(x.x < 0.0 ? -floor(-x.x) : floor(x.x), x.y < 0.0 ? -floor(-x.y) : floor(x.y), x.z < 0.0 ? -floor(-x.z) : floor(x.z));
 }
 
 highp vec4 trunc(highp vec4 x) {
-	return vec4(x.x < 0 ? -floor(-x.x) : floor(x.x), x.y < 0 ? -floor(-x.y) : floor(x.y), x.z < 0 ? -floor(-x.z) : floor(x.z), x.w < 0 ? -floor(-x.w) : floor(x.w));
+	return vec4(x.x < 0.0 ? -floor(-x.x) : floor(x.x), x.y < 0.0 ? -floor(-x.y) : floor(x.y), x.z < 0.0 ? -floor(-x.z) : floor(x.z), x.w < 0.0 ? -floor(-x.w) : floor(x.w));
 }
 
 #endif // TRUNC_USED

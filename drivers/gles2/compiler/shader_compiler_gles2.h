@@ -54,10 +54,15 @@ private:
 	HashSet<StringName> used_name_defines;
 	HashSet<StringName> used_flag_pointers;
 	HashSet<StringName> used_rmode_defines;
+	HashSet<StringName> used_polyfill_defines;
 	HashSet<StringName> internal_functions;
+	HashMap<StringName, StringName> polyfill_defines;
 	bool in_const_initializer = false;
 
 	ShaderCompiler::DefaultIdentifierActions actions;
+
+	// adds in missing GLSL 1.00 functions
+	void _emit_polyfill_define(const StringName &p_define, ShaderCompiler::GeneratedCode &r_gen_code);
 
 	// compatibility with godot 4
 	static ShaderLanguage::DataType _get_variable_type(const StringName &p_type);
