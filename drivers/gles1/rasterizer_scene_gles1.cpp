@@ -4279,7 +4279,6 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 		p_has_color &&
 		!is_tier1 &&
 		!is_depth_only &&
-		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
 		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
 	);
 
@@ -4572,7 +4571,6 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 	uint32_t client_flags = GL_CLIENT_STATE_VERTEX;
 	const bool use_color = (
 		!is_depth_only &&
-		bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
 		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE &&
 		(is_depth_alpha ? ((p_batch.flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) : (bdata.pass_mode != PASS_MODE_SHADOW))
 	);
@@ -5541,7 +5539,13 @@ void RasterizerSceneGLES1::_bind_scene_camera_uniforms(RID p_version, SceneShade
 
 	material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::TIME, (float)scene_state.ubo.time, p_version, p_variant, p_spec_constants);
 
-	material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::AMBIENT_LIGHT_COLOR_ENERGY, Color(scene_state.ubo.ambient_light_color_energy[0], scene_state.ubo.ambient_light_color_energy[1], scene_state.ubo.ambient_light_color_energy[2], scene_state.ubo.ambient_light_color_energy[3]), p_version, p_variant, p_spec_constants);
+	// Zero global ambient during additive passes so GL_COLOR_MATERIAL batches
+	// do not re-accumulate ambient light on top of the base pass
+	const Color ambient_col = scene_state.is_additive_pass
+			? Color(0.0f, 0.0f, 0.0f, 1.0f)
+			: Color(scene_state.ubo.ambient_light_color_energy[0], scene_state.ubo.ambient_light_color_energy[1], scene_state.ubo.ambient_light_color_energy[2], scene_state.ubo.ambient_light_color_energy[3]);
+
+	material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::AMBIENT_LIGHT_COLOR_ENERGY, ambient_col, p_version, p_variant, p_spec_constants);
 	material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::AMBIENT_COLOR_SKY_MIX, scene_state.ubo.ambient_color_sky_mix, p_version, p_variant, p_spec_constants);
 	material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::USE_AMBIENT_LIGHT, (bool)scene_state.ubo.use_ambient_light, p_version, p_variant, p_spec_constants);
 	material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::USE_AMBIENT_CUBEMAP, (bool)scene_state.ubo.use_ambient_cubemap, p_version, p_variant, p_spec_constants);
@@ -5560,6 +5564,8 @@ void RasterizerSceneGLES1::_bind_scene_camera_uniforms(RID p_version, SceneShade
 		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::FOG_DEPTH_CURVE, scene_state.ubo.fog_depth_curve, p_version, p_variant, p_spec_constants);
 		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::FOG_DEPTH_BEGIN, scene_state.ubo.fog_depth_begin, p_version, p_variant, p_spec_constants);
 		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES1::FOG_DEPTH_END, scene_state.ubo.fog_depth_end, p_version, p_variant, p_spec_constants);
+
+		// Same for fog
 		const Vector3 fog_color_vec = scene_state.is_additive_pass
 				? Vector3(0.0f, 0.0f, 0.0f)
 				: Vector3(scene_state.ubo.fog_light_color[0], scene_state.ubo.fog_light_color[1], scene_state.ubo.fog_light_color[2]);

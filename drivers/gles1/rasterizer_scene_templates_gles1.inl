@@ -323,7 +323,7 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 				}
 			}
 
-			if (GLES1_CONFIG->max_clip_planes > 1) {
+			if (GLES1_CONFIG->support_clip_planes && GLES1_CONFIG->max_clip_planes > 1) {
 				// Determine active splits by checking offset uniqueness.
 				if (scene_state.directional_shadows[shadow_idx].shadow_split_offsets[1] != scene_state.directional_shadows[shadow_idx].shadow_split_offsets[0]) {
 					num_splits = 2;
@@ -433,7 +433,7 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		}
 
 		int max_clip_planes = GLES1_CONFIG->max_clip_planes;
-		bool use_clip_planes = p_light.type == RS::LIGHT_DIRECTIONAL && max_clip_planes > 1;
+		bool use_clip_planes = p_light.type == RS::LIGHT_DIRECTIONAL && GLES1_CONFIG->support_clip_planes && max_clip_planes > 1;
 
 		GLfloat plane_near[4] = { 0.0f, 0.0f, -1.0f, 0.0f };
 		GLfloat plane_far[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
@@ -473,6 +473,33 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		if (use_proj_tex) {
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_light_shadows: projective texturing execution");
 		}
+	}
+
+	// Render unshadowed directional light beyond the final shadow split far distance
+	// so geometry past shadow max_distance remains lit instead of dropping to ambient.
+	if (p_light.type == RS::LIGHT_DIRECTIONAL && GLES1_CONFIG->support_clip_planes && GLES1_CONFIG->max_clip_planes > 1) {
+		const float last_split_far = scene_state.directional_shadows[shadow_idx].shadow_split_offsets[num_splits - 1];
+		const GLfloat far_plane_near[4] = { 0.0f, 0.0f, -1.0f, -last_split_far };
+
+		{
+			GLMatrixScope mod_scope(GL_MODELVIEW, true);
+			glLoadIdentity();
+			glEnable(GL_CLIP_PLANE0);
+			GLES1::Router::clip_plane(GL_CLIP_PLANE0, far_plane_near);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_light_shadows: glClipPlanef far unshadowed pass");
+		}
+
+		glMatrixMode(GL_MODELVIEW);
+		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+
+		if (p_alpha_pass) {
+			_render_list_template<PASS_MODE_COLOR_TRANSPARENT>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
+		} else {
+			_render_list_template<PASS_MODE_COLOR>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
+		}
+
+		glDisable(GL_CLIP_PLANE0);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_light_shadows: glDisable GL_CLIP_PLANE0 far unshadowed pass");
 	}
 
 	// Clean up
