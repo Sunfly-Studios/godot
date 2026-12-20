@@ -34,8 +34,11 @@
 #include "storage/light_storage.h"
 #include "storage/texture_storage.h"
 #include "storage/utilities.h"
+#include "rasterizer_scene_templates_gles1.inl"
 
 #ifdef GLES1_ENABLED
+
+/* GLES1 3D LIGHT API */
 
 RasterizerSceneGLES1::PositionalLightTier RasterizerSceneGLES1::_get_positional_light_tier() const {
 	if (
@@ -331,6 +334,40 @@ void RasterizerSceneGLES1::_free_projective_light_luts() {
 		}
 		scene_state.projective_light.lut_norm_cubemap = 0;
 	}
+}
+
+void RasterizerSceneGLES1::_setup_base_lighting_pass(const RenderDataGLES1 *p_render_data) {
+	scene_state.is_additive_pass = false;
+	_gl_setup_light(false);
+	_gl_setup_ambient_model(scene_state.ground_bottom_color);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_setup_base_lighting_pass: glLightModelfv");
+
+	// Ensure the camera view matrix is loaded on GL_MODELVIEW before specifying
+	// world-space light directions so GL transforms them into eye space.
+	glMatrixMode(GL_MODELVIEW);
+	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
+
+	// Fold the first chunk of unshadowed directional lights directly into the base pass
+	// to avoid a full additive replay when directional lighting fits in available slots.
+	scene_state.base_pass_directional_light_mask = 0;
+	scene_state.active_chunk_light_count = 0;
+	scene_state.active_chunk_directional_mask = 0;
+	scene_state.active_chunk_positional_mask = 0;
+
+	const int chunk_capacity = _get_light_chunk_capacity();
+	int folded_count = 0;
+	for (uint32_t i = 0; i < scene_state.ubo.directional_light_count && i < SceneState::MAX_CHUNK_LIGHTS && folded_count < chunk_capacity; i++) {
+		if (scene_state.directional_lights[i].shadow_opacity <= 0.0f) {
+			_gl_setup_directional_light(scene_state.directional_lights[i], folded_count);
+			scene_state.base_pass_directional_light_mask |= (1U << i);
+			folded_count++;
+		}
+	}
+
+	// Enable folded directional light slots and disable all remaining standard slots (0 to max_lights - 2) for the base pass.
+	_gl_set_light_chunk_state(folded_count);
+	_gl_setup_sky_fill_light(scene_state.sky_top_color, scene_state.ground_bottom_color);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_setup_base_lighting_pass: setup folded base lights and sky fill");
 }
 
 void RasterizerSceneGLES1::_compute_projective_light_energy_scale(const float p_color[3], float r_scaled_color[4], float &r_rgb_scale) const {
@@ -868,7 +905,7 @@ void RasterizerSceneGLES1::_render_positional_light_high_tier(RenderListParamete
 	GLES1::Router::load_matrix(z_mat);
 	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 
-	// TU3: Reverse-Z Shadow Map (GL_GEQUAL) when the light casts shadows.
+	// TU3: Reverse-Z Shadow Map when the light casts shadows.
 	GLProjectiveTextureScope tu3_scope(has_shadow, GL_TEXTURE3);
 	if (has_shadow) {
 		glBindTexture(GL_TEXTURE_2D, shadow_tex);

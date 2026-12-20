@@ -38,6 +38,7 @@
 #include "storage/particles_storage.h"
 #include "storage/texture_storage.h"
 #include "rasterizer_scene_batcher_helpers_gles2.h"
+#include "rasterizer_scene_batcher_utils_gles2.inl"
 
 #include "core/config/project_settings.h"
 #include "core/templates/sort_array.h"
