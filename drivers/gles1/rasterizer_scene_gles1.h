@@ -1121,7 +1121,10 @@ private:
 
 		struct SortByReverseDepthAndPriority {
 			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurface *A, const GeometryInstanceSurface *B) const {
-				return (A->sort.priority == B->sort.priority) ? (A->owner->depth > B->owner->depth) : (A->sort.priority < B->sort.priority);
+				if (A->sort.priority == B->sort.priority) {
+					return (A->owner->depth > B->owner->depth);
+				}
+				return (static_cast<int8_t>(A->sort.priority) < static_cast<int8_t>(B->sort.priority));
 			}
 		};
 

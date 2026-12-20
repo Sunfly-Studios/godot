@@ -913,9 +913,9 @@ private:
 					if (A->owner->depth == B->owner->depth) {
 						return (A->sort.sort_key2 == B->sort.sort_key2) ? (A->sort.sort_key1 < B->sort.sort_key1) : (A->sort.sort_key2 < B->sort.sort_key2);
 					}
-					return A->owner->depth > B->owner->depth;
+					return (A->owner->depth > B->owner->depth);
 				}
-				return A->sort.priority < B->sort.priority;
+				return (static_cast<int8_t>(A->sort.priority) < static_cast<int8_t>(B->sort.priority));
 			}
 		};
 

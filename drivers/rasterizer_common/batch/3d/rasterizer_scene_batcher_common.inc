@@ -307,7 +307,7 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 		// Get mesh ID
 		s->mesh_id = surface->surface ? static_cast<uint32_t>((uintptr_t)surface->surface >> 4) : 0;
 		s->surface_index = surface->surface_index;
-		s->priority = static_cast<uint8_t>(surface->sort.priority);
+		s->priority = static_cast<int8_t>(surface->sort.priority);
 		s->use_static_vbo_loop = wants_static_lane;
 		s->use_mpi = wants_mpi;
 		s->is_dynamic = is_dynamic;
@@ -1354,7 +1354,7 @@ void RasterizerSceneBatcherCommon<T_API>::_bypass_surface(T_SURFACE *p_surface, 
 		BSortItem3D bypassed_trans{};
 		bypassed_trans.item = (void *)p_surface;
 		bypassed_trans.depth = p_depth;
-		bypassed_trans.priority = static_cast<uint8_t>(p_surface->sort.priority);
+		bypassed_trans.priority = static_cast<int8_t>(p_surface->sort.priority);
 		bdata.bypassed_transparent_items.push_back(bypassed_trans);
 	}
 }

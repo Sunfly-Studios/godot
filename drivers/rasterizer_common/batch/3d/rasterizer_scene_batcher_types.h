@@ -331,7 +331,7 @@ struct BSortItem3D {
 	uint64_t light_pair_hash;
 	uint32_t mesh_id;
 	uint32_t surface_index;
-	uint8_t priority;
+	int8_t priority;
 	bool use_static_vbo_loop;
 	bool use_mpi;
 	bool is_dynamic;
@@ -356,7 +356,7 @@ struct BItemJoined3D {
 	uint32_t total_indices;
 	uint32_t total_instances;
 	uint32_t total_color_changes;
-	uint8_t priority;
+	int8_t priority;
 	bool use_static_vbo_loop;
 	bool use_mpi;
 	bool is_dynamic;
