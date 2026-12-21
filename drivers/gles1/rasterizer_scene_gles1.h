@@ -595,8 +595,8 @@ private:
 		GLES1Scene::_gl_set_client_states(p_flags);
 	}
 
-	_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_weight) {
-		GLES1Scene::_gl_convert_3d_batch_verts_to_fixed(p_base, p_vert_count, p_stride, p_fvf, p_pos_ofs, p_uv_ofs, p_weight_ofs, p_has_uv, p_has_weight);
+	_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_uv2_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_uv2, bool p_has_weight) {
+		GLES1Scene::_gl_convert_3d_batch_verts_to_fixed(p_base, p_vert_count, p_stride, p_fvf, p_pos_ofs, p_uv_ofs, p_uv2_ofs, p_weight_ofs, p_has_uv, p_has_uv2, p_has_weight);
 	}
 
 	/* GL MATERIAL & PASS STATE */
@@ -606,6 +606,8 @@ private:
 	void _gl_setup_material_pass(const GLES1::SceneMaterialData *p_material_data, bool p_is_additive, float p_alpha_fade = 1.0f);
 	void _gl_setup_fog(const GLES1::SceneMaterialData *p_material_data);
 	void _gl_setup_uv2_material_pass(GLES1::SceneMaterialData *p_material_data, uint64_t p_spec_constants);
+	void _gl_bind_lightmap(const GeometryInstanceSurface *p_surface);
+	void _gl_unbind_lightmap();
 	_FORCE_INLINE_ GLenum _gl_is_fixed_coord_type() {
 		return (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
 	}
@@ -640,9 +642,9 @@ private:
 	void _cluster_positional_lights(LocalVector<GlActiveLight> &r_lights) const;
 	AABB _compute_positional_light_aabb(const LightData &p_light) const;
 	bool _is_aabb_culled_by_active_light(const AABB &p_aabb) const;
-	uint32_t _compute_active_light_mask_for_aabb(const AABB &p_aabb) const;
+	uint32_t _compute_active_light_mask_for_aabb(const AABB &p_aabb, bool p_uses_lightmap = false) const;
 	void _set_active_light_enable_mask(uint32_t p_desired_mask);
-	bool _apply_active_light_mask_for_aabb(const AABB &p_aabb);
+	bool _apply_active_light_mask_for_aabb(const AABB &p_aabb, bool p_uses_lightmap = false);
 
 	/* GL SHADOW & PROJECTIVE PASS STATE */
 
@@ -671,9 +673,11 @@ private:
 		size_t pos = 0;
 		size_t norm = 0;
 		size_t uv = 0;
+		size_t uv2 = 0;
 		size_t col = 0;
 		size_t m_idx = 0;
 		size_t weight = 0;
+		bool has_uv2 = false;
 	};
 
 	MultiMeshInstanceData _get_multimesh_data(const GeometryInstanceSurface *p_surface);
@@ -1053,7 +1057,12 @@ private:
 		uint32_t active_chunk_light_count = 0;
 		uint32_t active_chunk_directional_mask = 0;
 		uint32_t active_chunk_positional_mask = 0;
+		uint32_t active_chunk_static_mask = 0;
 		uint32_t active_light_enable_mask = 0;
+		bool current_lightmap_active = false;
+		bool current_lighting_enabled = false;
+		bool prev_lightmap_lighting_enabled = false;
+
 		// Bitmask of unshadowed directional light indices already evaluated during the base pass.
 		uint32_t base_pass_directional_light_mask = 0;
 		AABB active_chunk_light_bounds[MAX_CHUNK_LIGHTS];
@@ -1168,7 +1177,7 @@ private:
 	void _render_shadow_pass(RID p_light, RID p_shadow_atlas, int p_pass, const PagedArray<RenderGeometryInstance *> &p_instances, float p_lod_distance_multiplier = 0, float p_screen_mesh_lod_threshold = 0.0, RenderingMethod::RenderInfo *p_render_info = nullptr, const Size2i &p_viewport_size = Size2i(1, 1), const Transform3D &p_main_cam_transform = Transform3D());
 	void _render_post_processing(const RenderDataGLES1 *p_render_data);
 
-	void _setup_base_lighting_pass(const RenderDataGLES1 *p_render_data);
+	void _setup_base_lighting_pass(const RenderDataGLES1 *p_render_data, bool p_has_lightmaps = false);
 
 	template <PassMode p_pass_mode>
 	void _execute_scene_additive_light_pass(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass);
@@ -1195,7 +1204,7 @@ private:
 	RS::CullMode _batch_resolve_active_cull_mode(const GLES1::SceneMaterialData *p_material_data) const;
 	float _batch_resolve_active_alpha_fade() const;
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
-	uint64_t _batch_compute_canonical_material_id(const GLES1::SceneMaterialData *p_material, const GLES1::SceneShaderData *p_shader) const;
+	uint64_t _batch_compute_canonical_material_id(const GLES1::SceneMaterialData *p_material, const GLES1::SceneShaderData *p_shader, const GeometryInstanceGLES1 *p_owner) const;
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);
 	uint64_t batch_get_light_pair_hash(const GeometryInstanceSurface *p_surface) const;
 	uint32_t batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const;

@@ -111,8 +111,10 @@ void RasterizerSceneGLES1::_gl_setup_material_pass(const GLES1::SceneMaterialDat
 
 	if (unshaded) {
 		glDisable(GL_LIGHTING);
+		scene_state.current_lighting_enabled = false;
 	} else {
 		glEnable(GL_LIGHTING);
+		scene_state.current_lighting_enabled = true;
 	}
 
 	if (p_material_data && p_material_data->texture_cache.size() > 0) {
@@ -400,6 +402,9 @@ void RasterizerSceneGLES1::_gl_setup_uv2_material_pass(GLES1::SceneMaterialData 
 		glActiveTexture(GL_TEXTURE0);
 	}
 
+	const bool has_approx = p_material_data && (p_material_data->approx_type != GLES1::SceneMaterialData::APPROX_NONE) && p_material_data->approx_data;
+	const GLES1::StandardMaterialState *state = has_approx ? static_cast<const GLES1::StandardMaterialState *>(p_material_data->approx_data) : nullptr;
+
 	if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ALBEDO) {
 		if (p_material_data && p_material_data->texture_cache.size() > 0) {
 			glEnable(GL_TEXTURE_2D);
@@ -408,7 +413,11 @@ void RasterizerSceneGLES1::_gl_setup_uv2_material_pass(GLES1::SceneMaterialData 
 			glDisable(GL_TEXTURE_2D);
 			glBindTexture(GL_TEXTURE_2D, 0);
 		}
-		GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+		if (state) {
+			GLES1::Router::color4(state->albedo[0], state->albedo[1], state->albedo[2], state->albedo[3]);
+		} else {
+			GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
+		}
 	} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_NORMAL) {
 		glDisable(GL_TEXTURE_2D);
 		glBindTexture(GL_TEXTURE_2D, 0);
@@ -417,13 +426,121 @@ void RasterizerSceneGLES1::_gl_setup_uv2_material_pass(GLES1::SceneMaterialData 
 	} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_ORM) {
 		glDisable(GL_TEXTURE_2D);
 		glBindTexture(GL_TEXTURE_2D, 0);
-		// Default ORM (AO = 1.0, Roughness = 0.8, Metallic = 0.2)
-		GLES1::Router::color4(1.0f, 0.8f, 0.2f, 1.0f);
+		if (state) {
+			// Derive roughness and metallic from approximated shininess and specular reflectance.
+			const float roughness = CLAMP(1.0f - (state->shininess / 128.0f), 0.0f, 1.0f);
+			const float metallic = CLAMP((state->specular[0] + state->specular[1] + state->specular[2]) * (1.0f / 3.0f), 0.0f, 1.0f);
+			GLES1::Router::color4(1.0f, roughness, metallic, 1.0f);
+		} else {
+			// Default ORM (AO = 1.0, Roughness = 0.8, Metallic = 0.2)
+			GLES1::Router::color4(1.0f, 0.8f, 0.2f, 1.0f);
+		}
 	} else if (p_spec_constants & SceneShaderGLES1::RENDER_MATERIAL_EMISSION) {
 		glDisable(GL_TEXTURE_2D);
 		glBindTexture(GL_TEXTURE_2D, 0);
-		GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
+		if (state) {
+			GLES1::Router::color4(state->emission[0], state->emission[1], state->emission[2], 1.0f);
+		} else {
+			GLES1::Router::color4(0.0f, 0.0f, 0.0f, 1.0f);
+		}
 	}
+
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_uv2_material_pass: setup");
+}
+
+void RasterizerSceneGLES1::_gl_bind_lightmap(const GeometryInstanceSurface *p_surface) {
+	if (scene_state.current_lightmap_active) {
+		_gl_unbind_lightmap();
+	}
+
+	if (
+			GLES1_CONFIG->max_texture_units <= 1 ||
+			scene_state.is_additive_pass ||
+			(bdata.pass_mode != PASS_MODE_COLOR && bdata.pass_mode != PASS_MODE_COLOR_TRANSPARENT) ||
+			!p_surface ||
+			!p_surface->owner ||
+			!p_surface->owner->lightmap_instance.is_valid()) {
+		return;
+	}
+
+	GLES1::LightStorage *light_storage = GLES1::LightStorage::get_singleton();
+	GLES1::LightmapInstance *li = light_storage->get_lightmap_instance(p_surface->owner->lightmap_instance);
+	if (!li) {
+		return;
+	}
+	GLES1::Lightmap *lm = light_storage->get_lightmap(li->lightmap);
+	if (!lm || !lm->light_texture.is_valid()) {
+		return;
+	}
+
+	GLES1::TextureStorage::get_singleton()->texture_bind_and_validate(
+			lm->light_texture,
+			GL_TEXTURE1,
+			RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR,
+			RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+
+	if (GLES1_CONFIG->support_texture_env_combine) {
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_TEXTURE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
+	} else {
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+	}
+
+	const Rect2 &uv_scale = p_surface->owner->lightmap_uv_scale;
+	const float lm_mat[16] = {
+		static_cast<float>(uv_scale.size.x), 0.0f, 0.0f, 0.0f,
+		0.0f, static_cast<float>(uv_scale.size.y), 0.0f, 0.0f,
+		0.0f, 0.0f, 1.0f, 0.0f,
+		static_cast<float>(uv_scale.position.x), static_cast<float>(uv_scale.position.y), 0.0f, 1.0f
+	};
+	glMatrixMode(GL_TEXTURE);
+	glPushMatrix();
+	GLES1::Router::load_matrix(lm_mat);
+	glMatrixMode(GL_MODELVIEW);
+	glActiveTexture(GL_TEXTURE0);
+
+	// Disable base-pass ambient and sky-fill lighting so TU1 modulates raw albedo by the lightmap.
+	scene_state.prev_lightmap_lighting_enabled = scene_state.current_lighting_enabled;
+	if (scene_state.current_lighting_enabled) {
+		glDisable(GL_LIGHTING);
+		scene_state.current_lighting_enabled = false;
+	}
+
+	scene_state.current_lightmap_active = true;
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_bind_lightmap: bind TU1 lightmap");
+}
+
+void RasterizerSceneGLES1::_gl_unbind_lightmap() {
+	if (!scene_state.current_lightmap_active) {
+		return;
+	}
+
+	if (scene_state.prev_lightmap_lighting_enabled) {
+		glEnable(GL_LIGHTING);
+		scene_state.current_lighting_enabled = true;
+	}
+	scene_state.prev_lightmap_lighting_enabled = false;
+
+	if (GLES1_CONFIG->max_texture_units > 1) {
+		glActiveTexture(GL_TEXTURE1);
+		glMatrixMode(GL_TEXTURE);
+		glPopMatrix();
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glMatrixMode(GL_MODELVIEW);
+		glActiveTexture(GL_TEXTURE0);
+	}
+
+	scene_state.current_lightmap_active = false;
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_unbind_lightmap: unbind TU1 lightmap");
 }
 
 void RasterizerSceneGLES1::_gl_setup_light(bool p_two_sided) {
@@ -554,6 +671,9 @@ void RasterizerSceneGLES1::_gl_setup_active_light_and_bounds(const GlActiveLight
 		r_has_directional = true;
 		if (p_slot_idx >= 0 && p_slot_idx < static_cast<int>(SceneState::MAX_CHUNK_LIGHTS)) {
 			scene_state.active_chunk_directional_mask |= (1U << p_slot_idx);
+			if (scene_state.directional_lights[p_light.index].bake_mode == RS::LIGHT_BAKE_STATIC) {
+				scene_state.active_chunk_static_mask |= (1U << p_slot_idx);
+			}
 		}
 	} else {
 		const LightData &ld = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_lights[p_light.index] : scene_state.spot_lights[p_light.index];
@@ -570,6 +690,9 @@ void RasterizerSceneGLES1::_gl_setup_active_light_and_bounds(const GlActiveLight
 			const Vector3 forward_dir(-ld.direction[0], -ld.direction[1], -ld.direction[2]);
 			const float sin_angle = is_spot ? Math::sqrt(MAX(0.0f, 1.0f - (ld.cos_spot_angle * ld.cos_spot_angle))) : 0.0f;
 			scene_state.active_chunk_positional_mask |= (1U << p_slot_idx);
+			if (ld.bake_mode == RS::LIGHT_BAKE_STATIC) {
+				scene_state.active_chunk_static_mask |= (1U << p_slot_idx);
+			}
 			scene_state.active_chunk_light_bounds[p_slot_idx] = l_aabb;
 			scene_state.active_chunk_light_cull[p_slot_idx] = BatchType::_make_positional_light_cull_data(light_pos, forward_dir, ld.inv_radius, ld.cos_spot_angle, sin_angle, is_spot);
 		}
@@ -772,7 +895,7 @@ bool RasterizerSceneGLES1::_is_aabb_culled_by_active_light(const AABB &p_aabb) c
 	return !scene_state.active_light_bounds.intersects(p_aabb);
 }
 
-uint32_t RasterizerSceneGLES1::_compute_active_light_mask_for_aabb(const AABB &p_aabb) const {
+uint32_t RasterizerSceneGLES1::_compute_active_light_mask_for_aabb(const AABB &p_aabb, bool p_uses_lightmap) const {
 	if (!scene_state.is_additive_pass || scene_state.active_chunk_light_count == 0) {
 		return scene_state.active_light_enable_mask;
 	}
@@ -789,6 +912,10 @@ uint32_t RasterizerSceneGLES1::_compute_active_light_mask_for_aabb(const AABB &p
 				}
 			}
 		}
+	}
+	if (p_uses_lightmap) {
+		// Skip LIGHT_BAKE_STATIC lights on lightmapped surfaces.
+		desired_mask &= ~scene_state.active_chunk_static_mask;
 	}
 	return desired_mask;
 }
@@ -812,14 +939,14 @@ void RasterizerSceneGLES1::_set_active_light_enable_mask(uint32_t p_desired_mask
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_set_active_light_enable_mask: diff toggle lights");
 }
 
-bool RasterizerSceneGLES1::_apply_active_light_mask_for_aabb(const AABB &p_aabb) {
+bool RasterizerSceneGLES1::_apply_active_light_mask_for_aabb(const AABB &p_aabb, bool p_uses_lightmap) {
 	if (!scene_state.is_additive_pass || scene_state.active_chunk_light_count == 0) {
 		return true;
 	}
-	if (scene_state.active_chunk_positional_mask == 0) {
+	if (scene_state.active_chunk_positional_mask == 0 && !(p_uses_lightmap && scene_state.active_chunk_static_mask != 0)) {
 		return true;
 	}
-	const uint32_t desired_mask = _compute_active_light_mask_for_aabb(p_aabb);
+	const uint32_t desired_mask = _compute_active_light_mask_for_aabb(p_aabb, p_uses_lightmap);
 	if (desired_mask == 0) {
 		return false;
 	}
@@ -875,6 +1002,10 @@ void RasterizerSceneGLES1::SceneState::reset_gl_state() {
 	projective_light.active = false;
 	projective_light.active_tu_count = 0;
 	base_pass_directional_light_mask = 0;
+	active_chunk_static_mask = 0;
+	current_lightmap_active = false;
+	current_lighting_enabled = false;
+	prev_lightmap_lighting_enabled = false;
 	glDisable(GL_COLOR_MATERIAL);
 	glDisable(GL_LIGHTING);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::reset_gl_state: texture and lighting scrub");

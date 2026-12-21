@@ -111,7 +111,7 @@
  *  +-------------+----------------------+--------------+----------------------+--------------------+
  *
  * - Bits 63-52: Shader version (and cull/depth state mask in GLES1) (12 bits).
- * - Bits 51-32: Material identity (textures and uniform state) (20 bits).
+ * - Bits 51-32: Material identity (canonical material ID, texture bindings, uniform state, and lightmap instance/slice hashes) (20 bits).
  * - Bit  31   : Texture presence flag (1 bit).
  * - Bits 30-16: Instance base type (masked out during heterogeneous BRI joining) (15 bits).
  * - Bits 15-0 : Primitive topology (16 bits).

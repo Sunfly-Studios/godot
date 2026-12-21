@@ -336,7 +336,7 @@ void RasterizerSceneGLES1::_free_projective_light_luts() {
 	}
 }
 
-void RasterizerSceneGLES1::_setup_base_lighting_pass(const RenderDataGLES1 *p_render_data) {
+void RasterizerSceneGLES1::_setup_base_lighting_pass(const RenderDataGLES1 *p_render_data, bool p_has_lightmaps) {
 	scene_state.is_additive_pass = false;
 	_gl_setup_light(false);
 	_gl_setup_ambient_model(scene_state.ground_bottom_color);
@@ -353,14 +353,20 @@ void RasterizerSceneGLES1::_setup_base_lighting_pass(const RenderDataGLES1 *p_re
 	scene_state.active_chunk_light_count = 0;
 	scene_state.active_chunk_directional_mask = 0;
 	scene_state.active_chunk_positional_mask = 0;
+	scene_state.active_chunk_static_mask = 0;
 
 	const int chunk_capacity = _get_light_chunk_capacity();
 	int folded_count = 0;
-	for (uint32_t i = 0; i < scene_state.ubo.directional_light_count && i < SceneState::MAX_CHUNK_LIGHTS && folded_count < chunk_capacity; i++) {
-		if (scene_state.directional_lights[i].shadow_opacity <= 0.0f) {
-			_gl_setup_directional_light(scene_state.directional_lights[i], folded_count);
-			scene_state.base_pass_directional_light_mask |= (1U << i);
-			folded_count++;
+	// Do not fold dynamic directional lights into the base pass when lightmaps are active,
+	// because lightmapped surfaces disable GL_LIGHTING in the base pass.
+	if (!p_has_lightmaps) {
+		for (uint32_t i = 0; i < scene_state.ubo.directional_light_count && i < SceneState::MAX_CHUNK_LIGHTS && folded_count < chunk_capacity; i++) {
+			// Keep LIGHT_BAKE_STATIC lights out of the base pass so lightmapped surfaces can skip them.
+			if (scene_state.directional_lights[i].shadow_opacity <= 0.0f && scene_state.directional_lights[i].bake_mode != RS::LIGHT_BAKE_STATIC) {
+				_gl_setup_directional_light(scene_state.directional_lights[i], folded_count);
+				scene_state.base_pass_directional_light_mask |= (1U << i);
+				folded_count++;
+			}
 		}
 	}
 
@@ -626,7 +632,7 @@ void RasterizerSceneGLES1::_render_positional_light_projective(RenderListParamet
 	scene_state.active_chunk_light_count = 1;
 	scene_state.active_chunk_directional_mask = 0;
 	scene_state.active_chunk_positional_mask = 1U;
-	scene_state.active_chunk_light_bounds[0] = light_bounds;
+	scene_state.active_chunk_static_mask = (ld.bake_mode == RS::LIGHT_BAKE_STATIC) ? 1U : 0U;
 	{
 		const bool is_spot = (p_light.type == RS::LIGHT_SPOT);
 		const Vector3 light_pos(ld.position[0], ld.position[1], ld.position[2]);

@@ -89,7 +89,8 @@ void RasterizerSceneGLES1::_render_list_template(RenderListParameters *p_params,
 
 	// When wireframe debug draw is forced, we must bypass batching and
 	// binds its static wireframe IBO (or client-memory fallback).
-	if (unlikely(p_params->force_wireframe)) {
+	// Keep PASS_MODE_MATERIAL routed through the batcher so UV2-to-position remapping runs.
+	if (unlikely(p_params->force_wireframe && p_pass_mode != PASS_MODE_MATERIAL)) {
 		bdata.pass_mode = p_pass_mode;
 		_render_item_state.reset();
 		scene_render_items_implementation(surfaces, count, p_render_data->cam_transform, p_alpha_pass);
@@ -170,6 +171,7 @@ void RasterizerSceneGLES1::_render_active_light_chunks(const LocalVector<GlActiv
 		scene_state.active_chunk_light_count = static_cast<uint32_t>(chunk_count);
 		scene_state.active_chunk_directional_mask = 0;
 		scene_state.active_chunk_positional_mask = 0;
+		scene_state.active_chunk_static_mask = 0;
 		_gl_set_light_chunk_state(chunk_count);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_active_light_chunks: chunk boundary begin");
 
@@ -358,6 +360,7 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 	scene_state.active_chunk_light_count = 1;
 	scene_state.active_chunk_directional_mask = 0;
 	scene_state.active_chunk_positional_mask = 0;
+	scene_state.active_chunk_static_mask = 0;
 	_gl_set_light_chunk_state(1); // Enable GL_LIGHT0 only
 	glMatrixMode(GL_MODELVIEW);
 	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));

@@ -239,6 +239,40 @@ _FORCE_INLINE_ void _batch_fill_indices_single(uint16_t *r_inds, const PackedInt
 	}
 }
 
+_FORCE_INLINE_ void _batch_fill_indices_wireframe(uint16_t *r_inds, const PackedInt32Array &p_indices, uint32_t p_v_count, uint32_t p_start_vert) {
+	if (!r_inds) {
+		return;
+	}
+	uint32_t out_i = 0;
+	if (p_indices.size() > 0) {
+		const uint32_t i_count = p_indices.size();
+		const int32_t *idx_ptr = p_indices.ptr();
+		for (uint32_t i = 0; i + 2 < i_count; i += 3) {
+			const uint16_t i0 = static_cast<uint16_t>(static_cast<uint32_t>(idx_ptr[i + 0]) + p_start_vert);
+			const uint16_t i1 = static_cast<uint16_t>(static_cast<uint32_t>(idx_ptr[i + 1]) + p_start_vert);
+			const uint16_t i2 = static_cast<uint16_t>(static_cast<uint32_t>(idx_ptr[i + 2]) + p_start_vert);
+			r_inds[out_i++] = i0;
+			r_inds[out_i++] = i1;
+			r_inds[out_i++] = i1;
+			r_inds[out_i++] = i2;
+			r_inds[out_i++] = i2;
+			r_inds[out_i++] = i0;
+		}
+	} else {
+		for (uint32_t i = 0; i + 2 < p_v_count; i += 3) {
+			const uint16_t i0 = static_cast<uint16_t>(i + 0 + p_start_vert);
+			const uint16_t i1 = static_cast<uint16_t>(i + 1 + p_start_vert);
+			const uint16_t i2 = static_cast<uint16_t>(i + 2 + p_start_vert);
+			r_inds[out_i++] = i0;
+			r_inds[out_i++] = i1;
+			r_inds[out_i++] = i1;
+			r_inds[out_i++] = i2;
+			r_inds[out_i++] = i2;
+			r_inds[out_i++] = i0;
+		}
+	}
+}
+
 _FORCE_INLINE_ void _batch_fill_indices_multimesh(uint16_t *r_inds, const PackedInt32Array &p_indices, uint32_t p_v_count, int p_instances, uint32_t p_start_vert, RS::PrimitiveType p_primitive, const uint8_t *p_flip_winding = nullptr) {
 	if (!r_inds) {
 		return;

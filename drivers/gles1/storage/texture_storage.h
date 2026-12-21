@@ -552,7 +552,18 @@ public:
 	bool owns_texture(RID p_rid) { return texture_owner.owns(p_rid); }
 
 	void texture_2d_initialize_from_texture(RID p_texture, Texture &p_tex) {
-		texture_owner.initialize_rid(p_texture, p_tex);
+		Texture *existing = texture_owner.get_or_null(p_texture);
+		if (existing) {
+			if (existing->tex_id != 0 && existing->tex_id != p_tex.tex_id) {
+				glDeleteTextures(1, &existing->tex_id);
+				existing->tex_id = 0;
+				GL_CHECK_ERROR("GLES1::TextureStorage::texture_2d_initialize_from_texture: glDeleteTextures");
+			}
+			existing->copy_from(p_tex);
+			existing->context_generation = p_tex.context_generation;
+		} else {
+			texture_owner.initialize_rid(p_texture, p_tex);
+		}
 	}
 
 	virtual RID texture_allocate() override;

@@ -440,7 +440,8 @@ void RasterizerSceneGLES1::_batch_util_bind_interleaved_arrays(const uint8_t *p_
 			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
 		) {
 			glClientActiveTexture(GL_TEXTURE1);
-			glTexCoordPointer(2, coord_type, p_stride, p_base_ptr + ofs.uv);
+			const size_t tu1_uv_ofs = (scene_state.current_lightmap_active && ofs.has_uv2) ? ofs.uv2 : ofs.uv;
+			glTexCoordPointer(2, coord_type, p_stride, p_base_ptr + tu1_uv_ofs);
 			glClientActiveTexture(GL_TEXTURE0);
 		}
 	}
@@ -669,7 +670,7 @@ void RasterizerSceneGLES1::_batch_util_draw_item_ref_instances(const BatchType::
 	if (!surf || !surf->owner || p_ref.instance_count == 0) {
 		return;
 	}
-	if (!_apply_active_light_mask_for_aabb(surf->owner->transformed_aabb)) {
+	if (!_apply_active_light_mask_for_aabb(surf->owner->transformed_aabb, surf->owner->lightmap_instance.is_valid())) {
 		return;
 	}
 	const bool is_multimesh = (surf->owner->data->base_type == RS::INSTANCE_MULTIMESH);
@@ -1055,18 +1056,24 @@ RasterizerSceneGLES1::BatchFVFOffsetsGLES1 RasterizerSceneGLES1::_batch_util_get
 		ofs.col = offsetof(BatchType::BatchVertex3DTier2, color);
 		ofs.norm = offsetof(BatchType::BatchVertex3DTier2, normal);
 		ofs.uv = offsetof(BatchType::BatchVertex3DTier2, uv);
+		ofs.uv2 = offsetof(BatchType::BatchVertex3DTier2, uv2);
+		ofs.has_uv2 = true;
 	} else if (p_fvf == BatcherEnums::FVF_3D_TIER3_TANGENT) {
 		ofs.pos = offsetof(BatchType::BatchVertex3DTier3, pos);
 		ofs.col = offsetof(BatchType::BatchVertex3DTier3, color);
 		ofs.norm = offsetof(BatchType::BatchVertex3DTier3, normal);
 		ofs.uv = offsetof(BatchType::BatchVertex3DTier3, uv);
+		ofs.uv2 = offsetof(BatchType::BatchVertex3DTier3, uv2);
+		ofs.has_uv2 = true;
 	} else {
 		ofs.pos = offsetof(BatchType::BatchVertex3DTier4, pos);
 		ofs.col = offsetof(BatchType::BatchVertex3DTier4, color);
 		ofs.norm = offsetof(BatchType::BatchVertex3DTier4, normal);
 		ofs.m_idx = offsetof(BatchType::BatchVertex3DTier4, matrix_index);
 		ofs.uv = offsetof(BatchType::BatchVertex3DTier4, uv);
+		ofs.uv2 = offsetof(BatchType::BatchVertex3DTier4, uv2);
 		ofs.weight = offsetof(BatchType::BatchVertex3DTier4, weights);
+		ofs.has_uv2 = true;
 	}
 	return ofs;
 }

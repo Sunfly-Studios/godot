@@ -1166,11 +1166,66 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 
 	Ref<Image> image;
 
-	Vector<uint8_t> data;
-	int data_size = Image::get_image_data_size(tex->alloc_width, tex->alloc_height, Image::FORMAT_RGBA8, false);
+	const Config *config = Config::get_singleton();
+	bool use_float_readback = (tex->gl_type_cache == GL_FLOAT && config->float_texture_supported);
+
+	// Save active texture, texture binding, and pack alignment before any GL readback.
+	GLint prev_active_tex = GL_TEXTURE0;
+	glGetIntegerv(GL_ACTIVE_TEXTURE, &prev_active_tex);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glGetIntegerv GL_ACTIVE_TEXTURE");
+
+	glActiveTexture(GL_TEXTURE0);
+	GLint prev_tex_binding = 0;
+	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex_binding);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glGetIntegerv GL_TEXTURE_BINDING_2D");
+
+	GLint prev_pack_align = 4;
+	glGetIntegerv(GL_PACK_ALIGNMENT, &prev_pack_align);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glGetIntegerv GL_PACK_ALIGNMENT");
+
+#ifdef GL_API_ENABLED
+	if (use_float_readback && RasterizerGLES2::is_gles_over_gl()) {
+		// Desktop GL supports direct float texture readback via glGetTexImage without clamping.
+		int float_data_size = Image::get_image_data_size(tex->alloc_width, tex->alloc_height, Image::FORMAT_RGBAF, false);
+		Vector<uint8_t> float_data;
+		float_data.resize(float_data_size);
+		uint8_t *fw = float_data.ptrw();
+
+		glBindTexture(GL_TEXTURE_2D, tex->tex_id);
+		glPixelStorei(GL_PACK_ALIGNMENT, 1);
+		glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_FLOAT, &fw[0]);
+		GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glGetTexImage GL_FLOAT");
+
+		glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_align);
+		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+		glActiveTexture(prev_active_tex);
+		GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: restore desktop GL readback state");
+
+		image = Image::create_from_data(tex->alloc_width, tex->alloc_height, false, Image::FORMAT_RGBAF, float_data);
+		ERR_FAIL_COND_V(image.is_null() || image->is_empty(), Ref<Image>());
+
+		if (tex->format != Image::FORMAT_RGBAF) {
+			image->convert(tex->format);
+		}
+		if (tex->mipmaps > 1) {
+			image->generate_mipmaps();
+		}
+#ifdef TOOLS_ENABLED
+		if (Engine::get_singleton()->is_editor_hint() && !tex->is_render_target) {
+			tex->image_cache_2d = image;
+		}
+#endif
+		return image;
+	}
+#endif
+
+	Image::Format readback_format = use_float_readback ? Image::FORMAT_RGBAF : Image::FORMAT_RGBA8;
+	GLenum readback_gl_type = use_float_readback ? GL_FLOAT : GL_UNSIGNED_BYTE;
+	int data_size = Image::get_image_data_size(tex->alloc_width, tex->alloc_height, readback_format, false);
 
 	// Add padding at the end of the buffer
 	// just in case for buggy mobile drivers.
+	Vector<uint8_t> data;
 	data.resize(data_size * 2);
 	uint8_t *w = data.ptrw();
 
@@ -1190,17 +1245,12 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	bind_framebuffer(temp_framebuffer);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: bind_framebuffer");
 
-	// Isolate texture binding
-	glActiveTexture(GL_TEXTURE0);
-	GLint prev_tex_binding = 0;
-	glGetIntegerv(GL_TEXTURE_BINDING_2D, &prev_tex_binding);
-	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glGetIntegerv GL_TEXTURE_BINDING_2D");
-
 	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 	if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_TRANSIENT, static_cast<uint64_t>(data_size))) {
 		bind_framebuffer(previous_fbo);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+		glActiveTexture(prev_active_tex);
 		glDeleteTextures(1, &temp_color_texture);
 		glDeleteFramebuffers(1, &temp_framebuffer);
 		if (tex->image_cache_2d.is_valid()) {
@@ -1210,12 +1260,18 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	}
 
 	glBindTexture(GL_TEXTURE_2D, temp_color_texture);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->alloc_width, tex->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+#ifdef GL_API_ENABLED
+	GLenum temp_internal_format = (use_float_readback && RasterizerGLES2::is_gles_over_gl()) ? GL_RGBA32F : GL_RGBA;
+#else
+	GLenum temp_internal_format = GL_RGBA;
+#endif
+	glTexImage2D(GL_TEXTURE_2D, 0, temp_internal_format, tex->alloc_width, tex->alloc_height, 0, GL_RGBA, readback_gl_type, nullptr);
 	if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
 		utils->vram_gov_report_oom(static_cast<uint64_t>(data_size), static_cast<uint64_t>(data_size));
 		bind_framebuffer(previous_fbo);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+		glActiveTexture(prev_active_tex);
 		glDeleteTextures(1, &temp_color_texture);
 		glDeleteFramebuffers(1, &temp_framebuffer);
 		if (tex->image_cache_2d.is_valid()) {
@@ -1233,12 +1289,26 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glFramebufferTexture2D");
 
-	// Verify the FBO is complete
+	// Verify the FBO is complete; if float attachment is rejected, fall back to RGBA8.
 	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	if (status != GL_FRAMEBUFFER_COMPLETE && use_float_readback) {
+		use_float_readback = false;
+		readback_format = Image::FORMAT_RGBA8;
+		readback_gl_type = GL_UNSIGNED_BYTE;
+		data_size = Image::get_image_data_size(tex->alloc_width, tex->alloc_height, readback_format, false);
+		data.resize(data_size * 2);
+		w = data.ptrw();
+
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, tex->alloc_width, tex->alloc_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glTexImage2D RGBA8 fallback");
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, temp_color_texture, 0);
+		status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+	}
 	if (status != GL_FRAMEBUFFER_COMPLETE) {
 		bind_framebuffer(previous_fbo);
 		glActiveTexture(GL_TEXTURE0);
 		glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+		glActiveTexture(prev_active_tex);
 		glDeleteTextures(1, &temp_color_texture);
 		glDeleteFramebuffers(1, &temp_framebuffer);
 		GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: incomplete FBO cleanup");
@@ -1246,6 +1316,12 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	}
 
 	// Save existing state before modifying
+	GLint prev_viewport[4] = {};
+	glGetIntegerv(GL_VIEWPORT, prev_viewport);
+	GLboolean color_mask_prev[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
+	glGetBooleanv(GL_COLOR_WRITEMASK, color_mask_prev);
+	GLfloat clear_color_prev[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+	glGetFloatv(GL_COLOR_CLEAR_VALUE, clear_color_prev);
 	GLboolean depth_mask_prev;
 	glGetBooleanv(GL_DEPTH_WRITEMASK, &depth_mask_prev);
 	GLint depth_func_prev;
@@ -1254,6 +1330,7 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GLboolean blend_enabled = glIsEnabled(GL_BLEND);
 	GLboolean cull_enabled = glIsEnabled(GL_CULL_FACE);
 	GLboolean depth_test_enabled = glIsEnabled(GL_DEPTH_TEST);
+	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: save GL state");
 
 	// Setup rendering state for the readback draw call
 	glDepthMask(GL_FALSE);
@@ -1261,7 +1338,7 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_BLEND);
 	glDepthFunc(GL_LEQUAL);
-	glColorMask(1, 1, 1, 1);
+	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glDisable/glColorMask setup");
 
 	glActiveTexture(GL_TEXTURE0);
@@ -1275,7 +1352,7 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glBindTexture (target)");
 
 	glViewport(0, 0, tex->alloc_width, tex->alloc_height);
-	glClearColor(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+	glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 	glClear(GL_COLOR_BUFFER_BIT);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glClear");
 
@@ -1284,14 +1361,17 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: copy_to_rect");
 
 	// Read it back into our padded vector
-	glReadPixels(0, 0, tex->alloc_width, tex->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
+	glPixelStorei(GL_PACK_ALIGNMENT, 1);
+	glReadPixels(0, 0, tex->alloc_width, tex->alloc_height, GL_RGBA, readback_gl_type, &w[0]);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: glReadPixels");
 
 	// Cleanup
+	glPixelStorei(GL_PACK_ALIGNMENT, prev_pack_align);
 	bind_framebuffer(previous_fbo);
 
 	glActiveTexture(GL_TEXTURE0);
 	glBindTexture(GL_TEXTURE_2D, prev_tex_binding);
+	glActiveTexture(prev_active_tex);
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: restore texture binding");
 
 	glDeleteTextures(1, &temp_color_texture);
@@ -1299,6 +1379,9 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: cleanup glDelete");
 
 	// Restore global state
+	glViewport(prev_viewport[0], prev_viewport[1], prev_viewport[2], prev_viewport[3]);
+	glColorMask(color_mask_prev[0], color_mask_prev[1], color_mask_prev[2], color_mask_prev[3]);
+	glClearColor(clear_color_prev[0], clear_color_prev[1], clear_color_prev[2], clear_color_prev[3]);
 	glDepthMask(depth_mask_prev);
 	glDepthFunc(depth_func_prev);
 	if (blend_enabled) {
@@ -1311,16 +1394,16 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 		glEnable(GL_DEPTH_TEST);
 	}
 	GL_CHECK_ERROR("GLES2::TextureStorage::texture_2d_get: restore states");
-	
+
 	// Resize the data vector back to its exact required size
 	data.resize(data_size);
 
 	ERR_FAIL_COND_V(data.is_empty(), Ref<Image>());
 
-	image = Image::create_from_data(tex->alloc_width, tex->alloc_height, false, Image::FORMAT_RGBA8, data);
+	image = Image::create_from_data(tex->alloc_width, tex->alloc_height, false, readback_format, data);
 	ERR_FAIL_COND_V(image.is_null() || image->is_empty(), Ref<Image>());
 
-	if (tex->format != Image::FORMAT_RGBA8) {
+	if (tex->format != readback_format) {
 		image->convert(tex->format);
 	}
 

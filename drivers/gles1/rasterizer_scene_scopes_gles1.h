@@ -283,7 +283,7 @@ _FORCE_INLINE_ void _gl_setup_uv2_projection(const Vector2 &p_uv_offset) {
 }
 
 // Converts staged floating-point 3D batch vertex attributes in-place to 16.16 GLfixed for Common-Lite profiles.
-_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_weight) {
+_FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, uint32_t p_stride, BatcherEnums::FVF p_fvf, size_t p_pos_ofs, size_t p_uv_ofs, size_t p_uv2_ofs, size_t p_weight_ofs, bool p_has_uv, bool p_has_uv2, bool p_has_weight) {
 	for (uint32_t i = 0; i < p_vert_count; i++) {
 		uint8_t *v = p_base + (i * p_stride);
 		uint8_t *pos_p = v + p_pos_ofs;
@@ -295,6 +295,12 @@ _FORCE_INLINE_ void _gl_convert_3d_batch_verts_to_fixed(uint8_t *p_base, uint32_
 			uint8_t *uv_p = v + p_uv_ofs;
 			unaligned_write<GLES1::GLfixed_t>(uv_p + 0, _gl_float_to_fixed16(unaligned_read<float>(uv_p + 0)));
 			unaligned_write<GLES1::GLfixed_t>(uv_p + 4, _gl_float_to_fixed16(unaligned_read<float>(uv_p + 4)));
+		}
+
+		if (p_has_uv2) {
+			uint8_t *uv2_p = v + p_uv2_ofs;
+			unaligned_write<GLES1::GLfixed_t>(uv2_p + 0, _gl_float_to_fixed16(unaligned_read<float>(uv2_p + 0)));
+			unaligned_write<GLES1::GLfixed_t>(uv2_p + 4, _gl_float_to_fixed16(unaligned_read<float>(uv2_p + 4)));
 		}
 
 		if (p_has_weight) {

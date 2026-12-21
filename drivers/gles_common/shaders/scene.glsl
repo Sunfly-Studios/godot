@@ -14,6 +14,10 @@ mode_depth_instancing = #define MODE_RENDER_DEPTH \n#define USE_INSTANCING
 #[specializations]
 
 DISABLE_LIGHTMAP = false
+USE_LIGHTMAP = false
+USE_SH_LIGHTMAP = false
+USE_LIGHTMAP_CAPTURE = false
+LIGHTMAP_BICUBIC_FILTER = false
 DISABLE_LIGHT_DIRECTIONAL = false
 DISABLE_LIGHT_OMNI = false
 DISABLE_LIGHT_SPOT = false
@@ -513,10 +517,11 @@ void main() {
 
 1-color correction // In tonemap_inc.glsl
 2-radiance
-3-directional_shadow
-4-positional_shadow
+3-directional_shadow / positional_shadow
+4-lightmap_shadow (BASE_PASS only)
 5-screen
 6-depth
+7-spot_projector (ADDITIVE_SPOT only) / lightmap_textures (BASE_PASS only)
 
 */
 
@@ -621,6 +626,22 @@ uniform highp float positional_shadow_atlas_pixel_size;
 uniform bool spot_projector_enabled;
 uniform highp mat4 spot_projector_matrix;
 uniform highp sampler2D spot_projector_texture; // texunit:-7
+#endif
+
+#if !defined(DISABLE_LIGHTMAP) && defined(BASE_PASS)
+#if defined(USE_LIGHTMAP)
+uniform highp sampler2D lightmap_textures; // texunit:-7
+uniform highp float lightmap_slice;
+uniform highp float lightmap_slice_count;
+uniform highp vec2 lightmap_texture_size;
+uniform mediump float lightmap_exposure_normalization;
+#if defined(USE_SH_LIGHTMAP)
+uniform highp mat3 lightmap_normal_xform;
+#endif
+#elif defined(USE_LIGHTMAP_CAPTURE)
+uniform highp mat3 lightmap_normal_xform;
+uniform mediump vec4 lightmap_captures[9];
+#endif
 #endif
 
 #if !defined(DISABLE_LIGHT_DIRECTIONAL) && (defined(BASE_PASS) || (defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_DIRECTIONAL)))
@@ -939,14 +960,58 @@ void main() {
 	}
 #endif
 
-	// Calculate Reflection probes
+// Calculate Reflection probes
 	// Calculate Lightmaps
+#if !defined(DISABLE_LIGHTMAP) && defined(USE_LIGHTMAP)
+	{
+		// GLES2 packs 2D array lightmap layers into a vertical 2D atlas (height * layers).
+		// Clamp V inside half-texel bounds so linear filtering never bleeds across adjacent slices.
+		highp vec2 half_texel = vec2(0.5) / max(lightmap_texture_size, vec2(1.0));
+		highp vec2 clamped_uv2 = clamp(uv2, half_texel, vec2(1.0) - half_texel);
+		highp float inv_slice_count = 1.0 / max(lightmap_slice_count, 1.0);
+
+#if defined(USE_SH_LIGHTMAP)
+		highp float base_slice = lightmap_slice * 4.0;
+		highp vec2 uv_c0 = vec2(clamped_uv2.x, (clamped_uv2.y + base_slice + 0.0) * inv_slice_count);
+		highp vec2 uv_c1 = vec2(clamped_uv2.x, (clamped_uv2.y + base_slice + 1.0) * inv_slice_count);
+		highp vec2 uv_c2 = vec2(clamped_uv2.x, (clamped_uv2.y + base_slice + 2.0) * inv_slice_count);
+		highp vec2 uv_c3 = vec2(clamped_uv2.x, (clamped_uv2.y + base_slice + 3.0) * inv_slice_count);
+
+		vec3 c0 = texture2D(lightmap_textures, uv_c0).rgb;
+		vec3 c1 = texture2D(lightmap_textures, uv_c1).rgb;
+		vec3 c2 = texture2D(lightmap_textures, uv_c2).rgb;
+		vec3 c3 = texture2D(lightmap_textures, uv_c3).rgb;
+
+		vec3 n = normalize(lightmap_normal_xform * normal);
+		vec3 sh_col = c0 + c1 * n.y + c2 * n.z + c3 * n.x;
+		ambient_light += max(sh_col, vec3(0.0)) * lightmap_exposure_normalization;
+#else
+		highp vec2 atlas_uv = vec2(clamped_uv2.x, (clamped_uv2.y + lightmap_slice) * inv_slice_count);
+		ambient_light += texture2D(lightmap_textures, atlas_uv).rgb * lightmap_exposure_normalization;
+#endif
+	}
+#elif !defined(DISABLE_LIGHTMAP) && defined(USE_LIGHTMAP_CAPTURE)
+	{
+		vec3 n = normalize(lightmap_normal_xform * normal);
+		vec3 sh_col =
+			lightmap_captures[0].rgb +
+			lightmap_captures[1].rgb * n.y +
+			lightmap_captures[2].rgb * n.z +
+			lightmap_captures[3].rgb * n.x +
+			lightmap_captures[4].rgb * (n.x * n.y) +
+			lightmap_captures[5].rgb * (n.y * n.z) +
+			lightmap_captures[6].rgb * (3.0 * n.z * n.z - 1.0) +
+			lightmap_captures[7].rgb * (n.x * n.z) +
+			lightmap_captures[8].rgb * (n.x * n.x - n.y * n.y);
+		ambient_light += max(sh_col, vec3(0.0));
+	}
+#endif
 
 #if defined(CUSTOM_RADIANCE_USED)
 	specular_light = mix(specular_light, custom_radiance.rgb, custom_radiance.a);
 #endif // CUSTOM_RADIANCE_USED
 
-#ifndef USE_LIGHTMAP
+#if !defined(USE_LIGHTMAP) && !defined(USE_LIGHTMAP_CAPTURE)
 	//lightmap overrides everything
 	if (use_ambient_light) {
 		ambient_light = ambient_light_color_energy.rgb;
@@ -959,7 +1024,7 @@ void main() {
 		}
 #endif
 	}
-#endif // USE_LIGHTMAP
+#endif // !USE_LIGHTMAP && !USE_LIGHTMAP_CAPTURE
 
 #if defined(CUSTOM_IRRADIANCE_USED)
 	ambient_light = mix(ambient_light, custom_irradiance.rgb, custom_irradiance.a);
@@ -1004,6 +1069,11 @@ void main() {
 #ifndef DISABLE_LIGHT_DIRECTIONAL
 #if defined(BASE_PASS) || (defined(USE_ADDITIVE_LIGHTING) && defined(ADDITIVE_DIRECTIONAL))
 	if (directional_light_count > 0) {
+#if !defined(DISABLE_LIGHTMAP) && (defined(USE_LIGHTMAP) || defined(USE_LIGHTMAP_CAPTURE))
+		// Skip static directional lights on lightmapped surfaces to prevent double-lighting (LIGHT_BAKE_STATIC == 2).
+		if (directional_lights.data[0].extended_data.y < 1.5)
+#endif
+		{
 		float directional_shadow = 1.0;
 		if (directional_lights.data[0].extended_data.z > 0.001) {
 #if !defined(LIGHT_USE_PSSM2)
@@ -1019,6 +1089,7 @@ void main() {
 		}
 
 		light_compute(normal, directional_lights.data[0].direction_energy.xyz, view, directional_lights.data[0].color_size.w, directional_lights.data[0].color_size.xyz * directional_lights.data[0].direction_energy.w * directional_shadow, 1.0, f0, roughness, metallic, 1.0, albedo, backlight, alpha, diffuse_light, specular_light);
+		}
 	}
 #endif // BASE_PASS || (USE_ADDITIVE_LIGHTING && ADDITIVE_DIRECTIONAL)
 #endif // !DISABLE_LIGHT_DIRECTIONAL

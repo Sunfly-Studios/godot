@@ -110,9 +110,9 @@ bool RasterizerSceneGLES2::_light_cache_has_any_in_chunk(const LocalVector<uint3
 
 /* SHADER VARIANT & PASS STATE HELPERS */
 
-uint64_t RasterizerSceneGLES2::_resolve_effective_vertex_input_mask(const GLES2::SceneShaderData *p_shader, bool p_is_depth_only, bool p_is_depth_alpha) const {
+uint64_t RasterizerSceneGLES2::_resolve_effective_vertex_input_mask(const GLES2::SceneShaderData *p_shader, bool p_is_depth_only, bool p_is_depth_alpha, bool p_uses_lightmap) const {
 	uint64_t input_mask = p_shader ? p_shader->vertex_input_mask : 0xFFFFFFFFULL;
-	if (bdata.pass_mode == PASS_MODE_MATERIAL) {
+	if (bdata.pass_mode == PASS_MODE_MATERIAL || p_uses_lightmap) {
 		input_mask |= (1ULL << RS::ARRAY_TEX_UV2);
 	}
 	if (p_is_depth_only) {
@@ -152,7 +152,8 @@ RasterizerSceneGLES2::PassSurfaceState RasterizerSceneGLES2::_batch_resolve_pass
 		state.shader = p_surface->shader;
 	}
 
-	if (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS)) {
+	if (bdata.pass_mode == PASS_MODE_MATERIAL || (use_shadow_override && (p_surface->flags & GeometryInstanceSurface::FLAG_USES_DOUBLE_SIDED_SHADOWS))) {
+		// Disable backface culling during UV2 material baking so mirrored/inverted UV2 islands are not discarded.
 		state.cull_mode = RS::CULL_MODE_DISABLED;
 	} else if (state.shader) {
 		state.cull_mode = state.shader->cull_mode;
@@ -179,7 +180,7 @@ SceneShaderGLES2::ShaderVariant RasterizerSceneGLES2::_get_batch_shader_variant(
 	return _get_shader_variant(_batch_util_promote_to_instancing(bdata.fvf, batch_flags));
 }
 
-uint64_t RasterizerSceneGLES2::_get_pass_spec_constants() const {
+uint64_t RasterizerSceneGLES2::_get_pass_spec_constants(const GeometryInstanceSurface *p_surface) const {
 	uint64_t spec_constants = scene_state.current_spec_constants;
 	if (bdata.pass_mode == PASS_MODE_MATERIAL) {
 		spec_constants |= SceneShaderGLES2::RENDER_MATERIAL;
@@ -191,6 +192,29 @@ uint64_t RasterizerSceneGLES2::_get_pass_spec_constants() const {
 				: SceneShaderGLES2::ADDITIVE_SPOT;
 		spec_constants = (spec_constants & ~SceneShaderGLES2::BASE_PASS) | SceneShaderGLES2::USE_ADDITIVE_LIGHTING | light_spec_flag;
 	}
+
+	// Resolve per-surface lightmap specialization constants during color passes.
+	const bool is_color_pass = (bdata.pass_mode == PASS_MODE_COLOR || bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT);
+	if (is_color_pass && p_surface && p_surface->owner && !(spec_constants & SceneShaderGLES2::DISABLE_LIGHTMAP)) {
+		const GeometryInstanceGLES2 *owner = p_surface->owner;
+		if (owner->lightmap_instance.is_valid()) {
+			GLES2::LightStorage *light_storage = GLES2::LightStorage::get_singleton();
+			GLES2::LightmapInstance *li = light_storage->get_lightmap_instance(owner->lightmap_instance);
+			GLES2::Lightmap *lm = li ? light_storage->get_lightmap(li->lightmap) : nullptr;
+			if (lm && lm->light_texture.is_valid()) {
+				spec_constants |= SceneShaderGLES2::USE_LIGHTMAP;
+				if (lm->uses_spherical_harmonics) {
+					spec_constants |= SceneShaderGLES2::USE_SH_LIGHTMAP;
+				}
+				if (lightmap_bicubic_upscale) {
+					spec_constants |= SceneShaderGLES2::LIGHTMAP_BICUBIC_FILTER;
+				}
+			}
+		} else if (owner->lightmap_sh != nullptr) {
+			spec_constants |= SceneShaderGLES2::USE_LIGHTMAP_CAPTURE;
+		}
+	}
+
 	return spec_constants;
 }
 

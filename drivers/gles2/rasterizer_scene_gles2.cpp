@@ -110,6 +110,7 @@ void RasterizerSceneGLES2::initialize() {
 	GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
 	GLES2::Config *config = GLES2::Config::get_singleton();
 	cull_argument.set_page_pool(&cull_argument_pool);
+	lightmaps_set_bicubic_filter(GLOBAL_GET("rendering/lightmapping/lightmap_gi/use_bicubic_filter"));
 
 	{
 		String global_defines;
@@ -383,11 +384,27 @@ void RasterizerSceneGLES2::GeometryInstanceGLES2::_mark_dirty() {
 }
 
 void RasterizerSceneGLES2::GeometryInstanceGLES2::set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) {
+	lightmap_instance = p_lightmap_instance;
+	lightmap_uv_scale = p_lightmap_uv_scale;
+	lightmap_slice_index = p_lightmap_slice_index;
 
+	_mark_dirty();
 }
 
 void RasterizerSceneGLES2::GeometryInstanceGLES2::set_lightmap_capture(const Color *p_sh9) {
+	if (p_sh9) {
+		if (lightmap_sh == nullptr) {
+			lightmap_sh = memnew(GeometryInstanceLightmapSH);
+		}
 
+		memcpy(lightmap_sh->sh, p_sh9, sizeof(Color) * 9);
+	} else {
+		if (lightmap_sh != nullptr) {
+			memdelete(lightmap_sh);
+			lightmap_sh = nullptr;
+		}
+	}
+	_mark_dirty();
 }
 
 RasterizerSceneGLES2::MultiMeshInstanceData RasterizerSceneGLES2::_get_multimesh_data(const GeometryInstanceSurface *p_surface) {
@@ -1551,6 +1568,45 @@ float RasterizerSceneGLES2::batch_get_item_depth(const GeometryInstanceSurface *
 	return (p_surface && p_surface->owner) ? p_surface->owner->depth : 0.0f;
 }
 
+uint64_t RasterizerSceneGLES2::_batch_compute_canonical_material_id(const GLES2::SceneMaterialData *p_material, const GeometryInstanceSurface *p_surface) const {
+	constexpr uint64_t MAGIC_MASK_BIT = 0xFFFFFULL;
+	uint64_t mat_id = p_material ? (static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p_material) >> 4) & MAGIC_MASK_BIT) : 0ULL;
+
+	if (bdata.pass_mode != PASS_MODE_COLOR && bdata.pass_mode != PASS_MODE_COLOR_TRANSPARENT) {
+		return mat_id;
+	}
+
+	if (!p_surface || !p_surface->owner) {
+		return mat_id;
+	}
+
+	const GeometryInstanceGLES2 *owner = p_surface->owner;
+	if (!owner->lightmap_instance.is_valid() && owner->lightmap_sh == nullptr) {
+		return mat_id;
+	}
+
+	// Prevent surfaces with different lightmaps, slices, UV rects,
+	// or SH captures from merging into the same batch.
+	uint64_t lm_hash = BatchType::FNV1A_64_OFFSET_BASIS;
+	lm_hash = BatchType::_fnv1a_64_mix(lm_hash, owner->lightmap_instance.get_id());
+	lm_hash = BatchType::_fnv1a_64_mix(lm_hash, static_cast<uint64_t>(owner->lightmap_slice_index));
+	lm_hash = BatchType::_fnv1a_64_mix(lm_hash, reinterpret_cast<uintptr_t>(owner->lightmap_sh));
+
+	const float uv_rect[4] = {
+		static_cast<float>(owner->lightmap_uv_scale.position.x),
+		static_cast<float>(owner->lightmap_uv_scale.position.y),
+		static_cast<float>(owner->lightmap_uv_scale.size.x),
+		static_cast<float>(owner->lightmap_uv_scale.size.y),
+	};
+	for (int i = 0; i < 4; i++) {
+		uint32_t bits = 0;
+		memcpy(&bits, &uv_rect[i], sizeof(uint32_t));
+		lm_hash = BatchType::_fnv1a_64_mix(lm_hash, static_cast<uint64_t>(bits));
+	}
+
+	return (mat_id ^ lm_hash ^ (lm_hash >> 20) ^ (lm_hash >> 40)) & MAGIC_MASK_BIT;
+}
+
 uint64_t RasterizerSceneGLES2::batch_get_state_hash(const GeometryInstanceSurface *p_surface) {
 	const PassSurfaceState pass_state = _batch_resolve_pass_surface_state(p_surface);
 
@@ -1562,8 +1618,8 @@ uint64_t RasterizerSceneGLES2::batch_get_state_hash(const GeometryInstanceSurfac
 	hash |= (cull_bits << 62);
 	hash |= (shader_id & 0x3FF) << 52;
 
-	// Bits 51-32: Material ID (texture bindings, uniform blocks, 20 bits)
-	uint64_t mat_id = pass_state.material ? static_cast<uint64_t>((uintptr_t)pass_state.material >> 4) : 0;
+	// Bits 51-32: Material ID (texture bindings, uniform blocks, lightmap state, 20 bits)
+	uint64_t mat_id = _batch_compute_canonical_material_id(pass_state.material, p_surface);
 	hash |= (mat_id & 0xFFFFF) << 32;
 
 	// Bit 31: Has texture (1 bit)
@@ -1648,7 +1704,11 @@ uint32_t RasterizerSceneGLES2::batch_get_surface_flags(const GeometryInstanceSur
 			}
 		}
 
-		if (!p_surface->uv2_cache.is_empty() || bdata.pass_mode == PASS_MODE_MATERIAL) {
+		if (
+			!p_surface->uv2_cache.is_empty() ||
+			bdata.pass_mode == PASS_MODE_MATERIAL ||
+			(p_surface->owner && p_surface->owner->lightmap_instance.is_valid())
+		) {
 			flags |= BatcherEnums::BTF_3D_USES_UV2;
 		}
 
@@ -2435,7 +2495,8 @@ bool RasterizerSceneGLES2::_batch_bind_pass_material_and_state(GLES2::SceneMater
 		p_state_hash != 0 &&
 		p_state_hash == _render_item_state.current_state_hash &&
 		p_material_data == _render_item_state.current_material_data &&
-		p_variant == scene_state.current_shader_variant
+		p_variant == scene_state.current_shader_variant &&
+		p_spec_constants == scene_state.current_bound_spec_constants
 	);
 
 	if (!same_material_state) {
@@ -2449,9 +2510,10 @@ bool RasterizerSceneGLES2::_batch_bind_pass_material_and_state(GLES2::SceneMater
 		_bind_scene_camera_uniforms(p_shader->version, p_variant, p_spec_constants);
 
 		if (p_shader->uses_depth_prepass_alpha) {
-			const float prepass_threshold = (bdata.pass_mode == PASS_MODE_SHADOW)
-					? 0.5f
-					: ((bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT) ? 0.1f : 0.99f);
+			float prepass_threshold = ((bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT) ? 0.1f : 0.99f);
+			if (bdata.pass_mode == PASS_MODE_SHADOW) {
+				prepass_threshold = 0.5f;
+			}
 			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::OPAQUE_PREPASS_THRESHOLD, prepass_threshold, p_shader->version, p_variant, p_spec_constants);
 			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_pass_material_and_state: version_set_uniform OPAQUE_PREPASS_THRESHOLD");
 		}
@@ -2464,11 +2526,12 @@ bool RasterizerSceneGLES2::_batch_bind_pass_material_and_state(GLES2::SceneMater
 			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::OMNI_LIGHT_COUNT, 0, p_shader->version, p_variant, p_spec_constants);
 			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::SPOT_LIGHT_COUNT, 0, p_shader->version, p_variant, p_spec_constants);
 		}
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_bind_pass_material_and_state: light data upload");
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_bind_pass_material_and_state: light data upload");
 
 		_render_item_state.current_state_hash = p_state_hash;
 		_render_item_state.current_material_data = p_material_data;
 		scene_state.current_shader_variant = p_variant;
+		scene_state.current_bound_spec_constants = p_spec_constants;
 	}
 
 	if (bdata.pass_mode == PASS_MODE_MATERIAL) {
@@ -2506,24 +2569,26 @@ bool RasterizerSceneGLES2::_batch_bind_material(GLES2::SceneMaterialData *p_mate
 		return false;
 	}
 
-	const SceneShaderGLES2::ShaderVariant variant = _get_batch_shader_variant();
-	const uint64_t spec_constants = _get_pass_spec_constants();
-
+	const GeometryInstanceSurface *first_surf = nullptr;
 	RS::CullMode resolved_cull = p_material_data->shader_data->cull_mode;
 	uint64_t batch_state_hash = 0;
 
 	if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
-		const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
+		first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
 		if (first_surf) {
 			resolved_cull = _batch_resolve_pass_surface_state(first_surf).cull_mode;
 			batch_state_hash = batch_get_state_hash(first_surf) & BatchType::MASK_ID;
 		}
 	}
 
+	const SceneShaderGLES2::ShaderVariant variant = _get_batch_shader_variant();
+	const uint64_t spec_constants = _get_pass_spec_constants(first_surf);
+
 	if (!_batch_bind_pass_material_and_state(p_material_data, p_material_data->shader_data, resolved_cull, batch_state_hash, variant, spec_constants, p_transparent)) {
 		return false;
 	}
 
+	_bind_surface_lightmap_uniforms(first_surf, p_material_data->shader_data->version, variant, spec_constants);
 	GLES2::MaterialStorage::get_singleton()->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::WORLD_TRANSFORM, p_world_transform, p_material_data->shader_data->version, variant, spec_constants);
 	return true;
 }
@@ -2552,7 +2617,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers(bool p_has_color
 	const bool is_depth_alpha = _batch_util_is_depth_alpha_flags(batch.flags);
 
 	PassSurfaceState pass_state = _batch_resolve_pass_surface_state(surf);
-	const uint64_t input_mask = _resolve_effective_vertex_input_mask(pass_state.shader, is_depth_only, is_depth_alpha);
+	const uint64_t input_mask = _resolve_effective_vertex_input_mask(pass_state.shader, is_depth_only, is_depth_alpha, surf->owner->lightmap_instance.is_valid());
 
 	GLuint dummy_vao = 0;
 	GLES2::Mesh::Surface::Version *version = mesh_storage->mesh_surface_get_vertex_arrays_and_format(surf->surface, input_mask, dummy_vao);
@@ -2778,7 +2843,7 @@ bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_materi
 	lane_ctx.promote_to_instancing = _batch_util_promote_to_instancing(bdata.fvf, p_batch.flags);
 	lane_ctx.has_vertex_colors = has_vertex_colors;
 
-	_batch_util_execute_lane_passes<LANE_BRI_SMDD>(lane_ctx, _get_batch_shader_variant(), _get_pass_spec_constants());
+	_batch_util_execute_lane_passes<LANE_BRI_SMDD>(lane_ctx, _get_batch_shader_variant(), _get_pass_spec_constants(first_surf));
 	return true;
 }
 
@@ -2824,7 +2889,7 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 
 	const bool promote_to_instancing = _batch_util_promote_to_instancing(p_batch.fvf, p_batch.flags);
 	const SceneShaderGLES2::ShaderVariant variant = _get_shader_variant(promote_to_instancing);
-	const uint64_t spec_constants = _get_pass_spec_constants();
+	const uint64_t spec_constants = _get_pass_spec_constants(first_surf);
 
 	// Bind material and shader once for the entire group
 	if (unlikely(!_batch_bind_material(p_material_data, first_ref.transform, p_transparent))) {
@@ -2834,7 +2899,7 @@ bool RasterizerSceneGLES2::_batch_render_same_mesh_group(GLES2::SceneMaterialDat
 
 	const bool is_depth_only = _batch_util_is_depth_only_flags(p_batch.flags);
 	const bool is_depth_alpha = _batch_util_is_depth_alpha_flags(p_batch.flags);
-	const uint64_t input_mask = _resolve_effective_vertex_input_mask(shader, is_depth_only, is_depth_alpha);
+	const uint64_t input_mask = _resolve_effective_vertex_input_mask(shader, is_depth_only, is_depth_alpha, first_surf->owner->lightmap_instance.is_valid());
 
 	// Bind static mesh VBO/ABO and IBO once for the entire run
 	bool use_index_buffer = false;
@@ -2906,7 +2971,7 @@ bool RasterizerSceneGLES2::_batch_render_mpi(GLES2::SceneMaterialData *p_materia
 	}
 
 	const SceneShaderGLES2::ShaderVariant variant = _get_batch_shader_variant();
-	const uint64_t spec_constants = _get_pass_spec_constants();
+	const uint64_t spec_constants = _get_pass_spec_constants(first_surf);
 	if (unlikely(!_batch_bind_material(p_material_data, Transform3D(), p_transparent))) {
 		_gl_reset_instancing_attributes();
 		_render_item_state.current_state_hash = 0;
@@ -2963,7 +3028,7 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 
 	const uint64_t item_hash = batch_get_state_hash(p_surface);
 	const SceneShaderGLES2::ShaderVariant variant = _get_shader_variant(false);
-	const uint64_t spec_constants = _get_pass_spec_constants();
+	const uint64_t spec_constants = _get_pass_spec_constants(p_surface);
 	const bool is_transparent = (
 		bdata.pass_mode == PASS_MODE_COLOR_TRANSPARENT ||
 		(p_surface->flags & GeometryInstanceSurface::FLAG_PASS_ALPHA) != 0
@@ -2973,7 +3038,9 @@ void RasterizerSceneGLES2::render_single_item_immediate(const GeometryInstanceSu
 		return;
 	}
 
-	const uint64_t input_mask = _resolve_effective_vertex_input_mask(shader);
+	_bind_surface_lightmap_uniforms(p_surface, shader->version, variant, spec_constants);
+
+	const uint64_t input_mask = _resolve_effective_vertex_input_mask(shader, false, false, p_surface->owner->lightmap_instance.is_valid());
 
 	bool use_index_buffer = false;
 	int drawn_count = 0;
@@ -3078,10 +3145,17 @@ void RasterizerSceneGLES2::_fill_render_list(const RenderDataGLES2 *p_render_dat
 				const LocalVector<RID> &paired_lights = (light_kind == 0) ? inst->paired_omni_lights : inst->paired_spot_lights;
 				LocalVector<uint32_t> &gl_cache = (light_kind == 0) ? inst->omni_light_gl_cache : inst->spot_light_gl_cache;
 
+				const bool inst_is_lightmapped = inst->lightmap_instance.is_valid() || (inst->lightmap_sh != nullptr);
 				for (uint32_t j = 0; j < paired_count; j++) {
 					RID light_instance = paired_lights[j];
 					if (light_storage->light_instance_get_render_pass(light_instance) != current_frame) {
 						continue;
+					}
+					if (inst_is_lightmapped) {
+						RID base_light = light_storage->light_instance_get_base_light(light_instance);
+						if (base_light.is_valid() && light_storage->light_get_bake_mode(base_light) == RS::LIGHT_BAKE_STATIC) {
+							continue;
+						}
 					}
 					gl_cache.push_back((uint32_t)light_storage->light_instance_get_gl_id(light_instance));
 				}
@@ -4009,6 +4083,72 @@ void RasterizerSceneGLES2::_bind_scene_camera_uniforms(RID p_version, SceneShade
 	}
 }
 
+void RasterizerSceneGLES2::_bind_surface_lightmap_uniforms(const GeometryInstanceSurface *p_surface, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants) {
+	if (!p_surface || !p_surface->owner || _is_any_additive_replay()) {
+		return;
+	}
+	if ((p_spec_constants & SceneShaderGLES2::DISABLE_LIGHTMAP) != 0) {
+		return;
+	}
+
+	const GeometryInstanceGLES2 *owner = p_surface->owner;
+	GLES2::MaterialStorage *material_storage = GLES2::MaterialStorage::get_singleton();
+
+	if ((p_spec_constants & SceneShaderGLES2::USE_LIGHTMAP) != 0 && owner->lightmap_instance.is_valid()) {
+		GLES2::LightStorage *light_storage = GLES2::LightStorage::get_singleton();
+		GLES2::TextureStorage *texture_storage = GLES2::TextureStorage::get_singleton();
+		GLES2::LightmapInstance *li = light_storage->get_lightmap_instance(owner->lightmap_instance);
+		GLES2::Lightmap *lm = li ? light_storage->get_lightmap(li->lightmap) : nullptr;
+		if (!lm || !lm->light_texture.is_valid()) {
+			return;
+		}
+
+		GLES2::Texture *lm_tex = texture_storage->get_texture(lm->light_texture);
+		const GLuint lm_tex_id = lm_tex ? lm_tex->tex_id : 0;
+		const float slice_count = static_cast<float>(MAX(1, lm_tex ? lm_tex->layers : 1));
+
+		// Bind lightmap vertical atlas to texunit:-7 (BASE_PASS only) and immediately restore GL_TEXTURE0.
+		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
+		glBindTexture(GL_TEXTURE_2D, lm_tex_id);
+		glActiveTexture(GL_TEXTURE0);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_bind_surface_lightmap_uniforms: bind lightmap texture");
+
+		const Vector4 uv_rect(
+			owner->lightmap_uv_scale.position.x,
+			owner->lightmap_uv_scale.position.y,
+			owner->lightmap_uv_scale.size.x,
+			owner->lightmap_uv_scale.size.y
+		);
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_UV_RECT, uv_rect, p_version, p_variant, p_spec_constants);
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_SLICE, static_cast<float>(owner->lightmap_slice_index), p_version, p_variant, p_spec_constants);
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_SLICE_COUNT, slice_count, p_version, p_variant, p_spec_constants);
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_TEXTURE_SIZE, Vector2(lm->light_texture_size.x, lm->light_texture_size.y), p_version, p_variant, p_spec_constants);
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_EXPOSURE_NORMALIZATION, lm->baked_exposure, p_version, p_variant, p_spec_constants);
+
+		if ((p_spec_constants & SceneShaderGLES2::USE_SH_LIGHTMAP) != 0) {
+			const Basis lm_normal_xform = li->transform.basis.inverse() * scene_state.cached_inv_view_matrix.basis;
+			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_NORMAL_XFORM, lm_normal_xform, p_version, p_variant, p_spec_constants);
+		}
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_bind_surface_lightmap_uniforms: upload lightmap uniforms");
+	} else if ((p_spec_constants & SceneShaderGLES2::USE_LIGHTMAP_CAPTURE) != 0 && owner->lightmap_sh != nullptr) {
+		const Basis capture_normal_xform = scene_state.cached_inv_view_matrix.basis;
+		material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::LIGHTMAP_NORMAL_XFORM, capture_normal_xform, p_version, p_variant, p_spec_constants);
+
+		const GLint sh_loc = material_storage->shaders.scene_shader.version_get_uniform(SceneShaderGLES2::LIGHTMAP_CAPTURES, p_version, p_variant, p_spec_constants);
+		if (sh_loc != -1) {
+			float sh_buf[9 * 4] = {};
+			for (int i = 0; i < 9; i++) {
+				sh_buf[i * 4 + 0] = owner->lightmap_sh->sh[i].r;
+				sh_buf[i * 4 + 1] = owner->lightmap_sh->sh[i].g;
+				sh_buf[i * 4 + 2] = owner->lightmap_sh->sh[i].b;
+				sh_buf[i * 4 + 3] = owner->lightmap_sh->sh[i].a;
+			}
+			glUniform4fv(sh_loc, 9, sh_buf);
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_bind_surface_lightmap_uniforms: glUniform4fv lightmap_captures");
+		}
+	}
+}
+
 void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_buffers, const CameraData *p_camera_data, const CameraData *p_prev_camera_data, const PagedArray<RenderGeometryInstance *> &p_instances, const PagedArray<RID> &p_lights, const PagedArray<RID> &p_reflection_probes, const PagedArray<RID> &p_voxel_gi_instances, const PagedArray<RID> &p_decals, const PagedArray<RID> &p_lightmaps, const PagedArray<RID> &p_fog_volumes, RID p_environment, RID p_camera_attributes, RID p_compositor, RID p_shadow_atlas, RID p_occluder_debug_tex, RID p_reflection_atlas, RID p_reflection_probe, int p_reflection_probe_pass, float p_screen_mesh_lod_threshold, const RenderShadowData *p_render_shadows, int p_render_shadow_count, const RenderSDFGIData *p_render_sdfgi_regions, int p_render_sdfgi_region_count, const RenderSDFGIUpdateData *p_sdfgi_update_data, RenderingMethod::RenderInfo *r_render_info) {
 	// Always reset budgets usage per scene render pass
 	if (unlikely(_budget_is_enabled())) {
@@ -4381,7 +4521,13 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 
 	// Clean up state
+	glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
+	glBindTexture(GL_TEXTURE_2D, 0);
+	glActiveTexture(GL_TEXTURE0);
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::render_scene: unbind lightmap texture");
+
 	scene_state.current_shadow_atlas = RID();
+	scene_state.current_bound_spec_constants = 0;
 	scene_state.reset_gl_state();
 	glBindBuffer(GL_ARRAY_BUFFER, 0);
 	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
@@ -4693,7 +4839,8 @@ void RasterizerSceneGLES2::_render_uv2(const PagedArray<RenderGeometryInstance *
 
 		render_list_params.uv_offset = Vector2(0, 0);
 		render_list_params.force_wireframe = false;
-		_render_list_template<PASS_MODE_MATERIAL>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size(), false, true);
+		// Build batches on pass 0 and replay them on passes 1..3.
+		_render_list_template<PASS_MODE_MATERIAL>(&render_list_params, &render_data, 0, render_list[RENDER_LIST_SECONDARY].elements.size(), false, pass > 0);
 	}
 
 	// Restore state
@@ -4880,13 +5027,15 @@ TypedArray<Image> RasterizerSceneGLES2::bake_render_uv2(RID p_base, const TypedA
 	}                                                   \
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::bake_render_uv2: cleanup_resources");
 
+	bool emission_is_float = config->float_texture_supported;
+
 	// Validate completeness across all color attachments (including float emission_tex)
 	for (int i = 0; i < MAXIMUM_COLOR_ATTACHMENT; i++) {
 		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color_texs[i], 0);
 		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::bake_render_uv2: glFramebufferTexture2D completeness check");
 		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 		if (status != GL_FRAMEBUFFER_COMPLETE) {
-			if (i == 3 && config->float_texture_supported) {
+			if (i == 3 && emission_is_float) {
 				// Hardware supports sampling float textures but not rendering to them.
 				// Fallback to RGBA8
 				glBindTexture(GL_TEXTURE_2D, emission_tex);
@@ -4895,6 +5044,7 @@ TypedArray<Image> RasterizerSceneGLES2::bake_render_uv2(RID p_base, const TypedA
 				utilities->texture_resize_data(emission_tex, p_image_size.width * p_image_size.height * 4);
 				glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, emission_tex, 0);
 				status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+				emission_is_float = false;
 			}
 			if (status != GL_FRAMEBUFFER_COMPLETE) {
 				CLEANUP_RESOURCES();
@@ -4933,29 +5083,30 @@ TypedArray<Image> RasterizerSceneGLES2::bake_render_uv2(RID p_base, const TypedA
 	TypedArray<Image> ret;
 
 	RID tex_rid = texture_storage->texture_allocate();
-	GLES2::Texture *existing_tex = texture_storage->get_texture(tex_rid);
-	if (existing_tex && existing_tex->tex_id != 0) {
-		glDeleteTextures(1, &existing_tex->tex_id);
-		existing_tex->tex_id = 0;
+	GLES2::Texture *tex = texture_storage->get_texture(tex_rid);
+	if (unlikely(!tex)) {
+		CLEANUP_RESOURCES();
+		ERR_FAIL_V(TypedArray<Image>());
+	}
+
+	if (tex->tex_id != 0) {
+		glDeleteTextures(1, &tex->tex_id);
+		tex->tex_id = 0;
 		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::bake_render_uv2: glDeleteTextures dummy shell");
 	}
 
-	GLES2::Texture texture;
-	texture.width = p_image_size.width;
-	texture.height = p_image_size.height;
-	texture.alloc_width = p_image_size.width;
-	texture.alloc_height = p_image_size.height;
-	texture.format = Image::FORMAT_RGBA8;
-	texture.real_format = Image::FORMAT_RGBA8;
-	texture.gl_format_cache = GL_RGBA;
-	texture.gl_type_cache = GL_FLOAT;
-	texture.type = GLES2::Texture::TYPE_2D;
-	texture.target = GL_TEXTURE_2D;
-	texture.active = true;
-	texture.is_render_target = true;
-
-	texture_storage->texture_2d_initialize_from_texture(tex_rid, texture);
-	GLES2::Texture *tex = texture_storage->get_texture(tex_rid);
+	tex->width = p_image_size.width;
+	tex->height = p_image_size.height;
+	tex->alloc_width = p_image_size.width;
+	tex->alloc_height = p_image_size.height;
+	tex->format = Image::FORMAT_RGBA8;
+	tex->real_format = Image::FORMAT_RGBA8;
+	tex->gl_format_cache = GL_RGBA;
+	tex->gl_type_cache = GL_UNSIGNED_BYTE;
+	tex->type = GLES2::Texture::TYPE_2D;
+	tex->target = GL_TEXTURE_2D;
+	tex->active = true;
+	tex->is_render_target = true;
 
 	{
 		tex->tex_id = albedo_alpha_tex;
@@ -4983,10 +5134,14 @@ TypedArray<Image> RasterizerSceneGLES2::bake_render_uv2(RID p_base, const TypedA
 
 	{
 		tex->tex_id = emission_tex;
-		if (config->float_texture_supported) {
+		if (emission_is_float) {
 			tex->format = Image::FORMAT_RGBAH;
 			tex->real_format = Image::FORMAT_RGBAH;
 			tex->gl_type_cache = GL_FLOAT;
+		} else {
+			tex->format = Image::FORMAT_RGBA8;
+			tex->real_format = Image::FORMAT_RGBA8;
+			tex->gl_type_cache = GL_UNSIGNED_BYTE;
 		}
 		Ref<Image> img = texture_storage->texture_2d_get(tex_rid);
 		utilities->texture_free_data(emission_tex);

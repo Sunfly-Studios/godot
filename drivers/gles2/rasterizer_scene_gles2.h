@@ -458,10 +458,11 @@ private:
 		return scene_state.is_directional_additive_replay || scene_state.is_positional_additive_replay;
 	}
 
-	uint64_t _resolve_effective_vertex_input_mask(const GLES2::SceneShaderData *p_shader, bool p_is_depth_only = false, bool p_is_depth_alpha = false) const;
+	uint64_t _resolve_effective_vertex_input_mask(const GLES2::SceneShaderData *p_shader, bool p_is_depth_only = false, bool p_is_depth_alpha = false, bool p_uses_lightmap = false) const;
 	SceneShaderGLES2::ShaderVariant _get_shader_variant(bool p_promote_to_instancing) const;
 	SceneShaderGLES2::ShaderVariant _get_batch_shader_variant() const;
-	uint64_t _get_pass_spec_constants() const;
+	uint64_t _get_pass_spec_constants(const GeometryInstanceSurface *p_surface = nullptr) const;
+	void _bind_surface_lightmap_uniforms(const GeometryInstanceSurface *p_surface, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
 
 	/* ADDITIVE PASS GL STATE */
 
@@ -810,6 +811,7 @@ private:
 		bool used_normal_texture = false;
 		bool used_depth_texture = false;
 		uint64_t current_spec_constants = 0;
+		uint64_t current_bound_spec_constants = 0;
 		SceneShaderGLES2::ShaderVariant current_shader_variant = SceneShaderGLES2::MODE_COLOR;
 		bool current_force_wireframe = false;
 		bool additive_pass_mutated_state = false;
@@ -1017,6 +1019,7 @@ private:
 	void batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count);
 	PassSurfaceState _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const;
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
+	uint64_t _batch_compute_canonical_material_id(const GLES2::SceneMaterialData *p_material, const GeometryInstanceSurface *p_surface) const;
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);
 	uint64_t batch_get_light_pair_hash(const GeometryInstanceSurface *p_surface) const;
 	uint32_t batch_get_surface_flags(const GeometryInstanceSurface *p_surface) const;
