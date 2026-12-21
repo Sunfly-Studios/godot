@@ -1351,7 +1351,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 		if (p_step_function(0.47, RTR("Preparing shaders"), p_bake_userdata, true)) {
 			FREE_TEXTURES
 			FREE_BUFFERS
-			memdelete(rd);
+			memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 			if (rcd != nullptr) {
 				memdelete(rcd);
 			}
@@ -1370,7 +1370,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 		FREE_TEXTURES
 		FREE_BUFFERS
 
-		memdelete(rd);
+		memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 
 		if (rcd != nullptr) {
 			memdelete(rcd);
@@ -1552,7 +1552,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 		FREE_TEXTURES
 		FREE_BUFFERS
 		FREE_RASTER_RESOURCES
-		memdelete(rd);
+		memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 
 		if (rcd != nullptr) {
 			memdelete(rcd);
@@ -1600,7 +1600,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 			FREE_BUFFERS
 			FREE_RASTER_RESOURCES
 			FREE_COMPUTE_RESOURCES
-			memdelete(rd);
+			memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 			if (rcd != nullptr) {
 				memdelete(rcd);
 			}
@@ -1661,7 +1661,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 			FREE_BUFFERS
 			FREE_RASTER_RESOURCES
 			FREE_COMPUTE_RESOURCES
-			memdelete(rd);
+			memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 			if (rcd != nullptr) {
 				memdelete(rcd);
 			}
@@ -1778,7 +1778,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 							FREE_BUFFERS
 							FREE_RASTER_RESOURCES
 							FREE_COMPUTE_RESOURCES
-							memdelete(rd);
+							memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 							if (rcd != nullptr) {
 								memdelete(rcd);
 							}
@@ -1869,7 +1869,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 				FREE_BUFFERS
 				FREE_RASTER_RESOURCES
 				FREE_COMPUTE_RESOURCES
-				memdelete(rd);
+				memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 				if (rcd != nullptr) {
 					memdelete(rcd);
 				}
@@ -1918,7 +1918,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 								FREE_BUFFERS
 								FREE_RASTER_RESOURCES
 								FREE_COMPUTE_RESOURCES
-								memdelete(rd);
+								memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 								if (rcd != nullptr) {
 									memdelete(rcd);
 								}
@@ -1947,7 +1947,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 				if (probe_positions.size() > 0) {
 					rd->free(light_probe_buffer);
 				}
-				memdelete(rd);
+				memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 				if (rcd != nullptr) {
 					memdelete(rcd);
 				}
@@ -2028,7 +2028,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 					if (probe_positions.size() > 0) {
 						rd->free(light_probe_buffer);
 					}
-					memdelete(rd);
+					memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 					if (rcd != nullptr) {
 						memdelete(rcd);
 					}
@@ -2063,7 +2063,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 				if (probe_positions.size() > 0) {
 					rd->free(light_probe_buffer);
 				}
-				memdelete(rd);
+				memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 				if (rcd != nullptr) {
 					memdelete(rcd);
 				}
@@ -2140,7 +2140,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 		FREE_BUFFERS
 		FREE_RASTER_RESOURCES
 		FREE_COMPUTE_RESOURCES
-		memdelete(rd);
+		memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 
 		if (rcd != nullptr) {
 			memdelete(rcd);
@@ -2336,7 +2336,7 @@ LightmapperRD::BakeError LightmapperRD::bake(BakeQuality p_quality, bool p_use_d
 	FREE_COMPUTE_RESOURCES
 	FREE_BLENDSEAMS_RESOURCES
 
-	memdelete(rd);
+	memdelete_allocator<RenderingDevice, RenderingDeviceAllocator>(rd);
 
 	if (rcd != nullptr) {
 		memdelete(rcd);
