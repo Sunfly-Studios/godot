@@ -661,7 +661,10 @@ bool AnimationMixer::_update_caches() {
 	const String mixer_name = "AnimationMixer";
 #endif
 
-	Ref<Animation> reset_anim = get_animation(SceneStringName(RESET));
+	Ref<Animation> reset_anim;
+	if (has_animation(SceneStringName(RESET))) {
+		reset_anim = get_animation(SceneStringName(RESET));
+	}
 	for (const StringName &E : sname_list) {
 		Ref<Animation> anim = get_animation(E);
 		for (int i = 0; i < anim->get_track_count(); i++) {
