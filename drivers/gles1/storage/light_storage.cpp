@@ -55,6 +55,7 @@ LightStorage::LightStorage() {
 }
 
 LightStorage::~LightStorage() {
+	_free_directional_shadow_atlas();
 	singleton = nullptr;
 }
 
@@ -1939,25 +1940,38 @@ void LightStorage::directional_shadow_atlas_set_size(int p_size, bool p_16_bits)
 	directional_shadow.size = p_size;
 	directional_shadow.use_16_bits = p_16_bits;
 
+	_free_directional_shadow_atlas();
+}
+
+void LightStorage::_free_directional_shadow_atlas() {
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+
 	if (directional_shadow.depth != 0) {
-		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-		if (utils->has_texture_data(directional_shadow.depth)) {
+		if (utils && utils->has_texture_data(directional_shadow.depth)) {
 			utils->texture_free_data(directional_shadow.depth);
 		} else {
 			glDeleteTextures(1, &directional_shadow.depth);
 		}
 		directional_shadow.depth = 0;
-		if (utils->has_texture_data(directional_shadow.color)) {
+	}
+
+	if (directional_shadow.color != 0) {
+		if (utils && utils->has_texture_data(directional_shadow.color)) {
 			utils->texture_free_data(directional_shadow.color);
-		} else if (directional_shadow.color != 0) {
+		} else {
 			glDeleteTextures(1, &directional_shadow.color);
 		}
 		directional_shadow.color = 0;
-		if (GLES1_CONFIG->support_fbo && directional_shadow.fbo != 0) {
+	}
+
+	if (directional_shadow.fbo != 0) {
+		if (GLES1_CONFIG->support_fbo) {
 			glDeleteFramebuffersOES(1, &directional_shadow.fbo);
 		}
 		directional_shadow.fbo = 0;
 	}
+
+	GL_CHECK_ERROR("GLES1::LightStorage::_free_directional_shadow_atlas: cleanup");
 }
 
 void LightStorage::set_directional_shadow_count(int p_count) {

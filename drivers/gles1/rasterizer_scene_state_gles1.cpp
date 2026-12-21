@@ -230,8 +230,8 @@ void RasterizerSceneGLES1::_gl_setup_fog(const GLES1::SceneMaterialData *p_mater
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_setup_fog: fog state");
 }
 
-void RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset) {
-	if (GLES1_CONFIG->max_texture_units <= 1) {
+void RasterizerSceneGLES1::_gl_rsii_bind_position_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset, uint32_t p_max_tu) {
+	if (GLES1_CONFIG->max_texture_units <= 1 || p_max_tu == 0U) {
 		return;
 	}
 
@@ -243,7 +243,7 @@ void RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords(const Geom
 
 	// Skinned or blend-shaped meshes store their deformed vertex positions in the
 	// MeshInstance's surface buffer rather than the static base Mesh surface.
-	// Resolve the deformed stream first so projected shadows match animated poses.
+	// Resolve the deformed stream first so projected shadows and lights match animated poses.
 	if (p_use_deformed_instance) {
 		GLES1::MeshInstance *mi = mesh_storage->get_mesh_instance(p_surface->owner->mesh_instance);
 		if (mi && p_surface->surface_index < mi->surfaces.size()) {
@@ -264,7 +264,6 @@ void RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords(const Geom
 	}
 
 	if (!ver || (proj_vbo == 0 && proj_ptr == nullptr)) {
-		// Nothing to do if we find nothing...
 		return;
 	}
 
@@ -275,27 +274,23 @@ void RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords(const Geom
 	}
 
 	const GLES1::Mesh::Surface::Attrib &v_attrib = ver->attribs[RS::ARRAY_VERTEX];
-	const size_t byte_offset = (
-		static_cast<size_t>(v_attrib.offset) +
-		(static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(v_attrib.stride))
-	);
-	const void *v_ofs_ptr = nullptr;
-	if (proj_vbo != 0) {
-		v_ofs_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(byte_offset));
-	} else {
-		v_ofs_ptr = reinterpret_cast<const void *>(proj_ptr + byte_offset);
-	}
+	const size_t byte_offset = (static_cast<size_t>(v_attrib.offset) +
+			(static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(v_attrib.stride)));
+	const void *v_ofs_ptr = (proj_vbo != 0)
+			? reinterpret_cast<const void *>(static_cast<uintptr_t>(byte_offset))
+			: reinterpret_cast<const void *>(proj_ptr + byte_offset);
 
-	// Route the 3D vertex positions into TU1 (shadow map silhouette) and TU2 (Z-bound gradient)
-	// texture coordinates so the GL_TEXTURE matrix projects local vertices into light clip-space.
-	glClientActiveTexture(GL_TEXTURE1);
-	glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-	glTexCoordPointer(v_attrib.size, v_attrib.type, v_attrib.stride, v_ofs_ptr);
-
-	if (GLES1_CONFIG->max_texture_units > 2) {
-		glClientActiveTexture(GL_TEXTURE2);
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(v_attrib.size, v_attrib.type, v_attrib.stride, v_ofs_ptr);
+	// Route 3D vertex positions into TU1..p_max_tu so hardware GL_TEXTURE matrices
+	// project local vertices into light/shadow clip-space.
+	const uint32_t clamped_max_tu = MIN(p_max_tu, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
+	for (uint32_t tu = 1; tu < static_cast<uint32_t>(GLES1_CONFIG->max_texture_units) && tu <= 3U; tu++) {
+		glClientActiveTexture(GL_TEXTURE0 + tu);
+		if (tu <= clamped_max_tu) {
+			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+			glTexCoordPointer(v_attrib.size, v_attrib.type, v_attrib.stride, v_ofs_ptr);
+		} else {
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
 	}
 
 	glClientActiveTexture(GL_TEXTURE0);
@@ -304,7 +299,7 @@ void RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords(const Geom
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_setup_shadow_projection_texcoords: bind projective texcoords");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_bind_position_texcoords: bind projective texcoords");
 }
 
 void RasterizerSceneGLES1::_gl_rsii_apply_modulated_vertex_colors(const GeometryInstanceSurface *p_surface, const GLES1::SceneMaterialData *p_material_data, uint64_t p_input_mask, uint32_t p_vertex_offset) {
@@ -601,48 +596,54 @@ void RasterizerSceneGLES1::_gl_batch_material_manage_texture_shadows() {
 	glActiveTexture(GL_TEXTURE0);
 }
 
-void RasterizerSceneGLES1::_gl_push_shadow_projection_matrices(const Transform3D &p_world_xform) {
-	if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
-		return;
+uint32_t RasterizerSceneGLES1::_gl_get_active_projective_tu_count() const {
+	if (GLES1_CONFIG->max_texture_units <= 1) {
+		return 0U;
 	}
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glActiveTexture(GL_TEXTURE1);
-		glMatrixMode(GL_TEXTURE);
-		glPushMatrix();
-		GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
+	const uint32_t avail_tu = static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1);
+	if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
+		return MIN(2U, avail_tu);
 	}
-	if (GLES1_CONFIG->max_texture_units > 2) {
-		glActiveTexture(GL_TEXTURE2);
-		glMatrixMode(GL_TEXTURE);
-		glPushMatrix();
-		GLES1::Router::mult_matrix(_gl_mult_transform(p_world_xform));
+	if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE && scene_state.projective_light.active) {
+		return MIN(scene_state.projective_light.active_tu_count, MIN(3U, avail_tu));
 	}
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glActiveTexture(GL_TEXTURE0);
-		glMatrixMode(GL_MODELVIEW);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_push_shadow_projection_matrices: push texture matrices");
-	}
+	return 0U;
 }
 
-void RasterizerSceneGLES1::_gl_pop_shadow_projection_matrices() {
-	if (bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION) {
+void RasterizerSceneGLES1::_gl_push_projective_texture_matrices(const Transform3D &p_world_xform) {
+	const uint32_t max_proj_tu = _gl_get_active_projective_tu_count();
+	if (max_proj_tu == 0U) {
 		return;
 	}
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glActiveTexture(GL_TEXTURE1);
+
+	const float *world_mat = _gl_mult_transform(p_world_xform);
+	for (uint32_t tu = 1; tu <= max_proj_tu; tu++) {
+		glActiveTexture(GL_TEXTURE0 + tu);
+		glMatrixMode(GL_TEXTURE);
+		glPushMatrix();
+		GLES1::Router::mult_matrix(world_mat);
+	}
+
+	glActiveTexture(GL_TEXTURE0);
+	glMatrixMode(GL_MODELVIEW);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_push_projective_texture_matrices: push texture matrices");
+}
+
+void RasterizerSceneGLES1::_gl_pop_projective_texture_matrices() {
+	const uint32_t max_proj_tu = _gl_get_active_projective_tu_count();
+	if (max_proj_tu == 0U) {
+		return;
+	}
+
+	for (uint32_t tu = 1; tu <= max_proj_tu; tu++) {
+		glActiveTexture(GL_TEXTURE0 + tu);
 		glMatrixMode(GL_TEXTURE);
 		glPopMatrix();
 	}
-	if (GLES1_CONFIG->max_texture_units > 2) {
-		glActiveTexture(GL_TEXTURE2);
-		glMatrixMode(GL_TEXTURE);
-		glPopMatrix();
-	}
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glActiveTexture(GL_TEXTURE0);
-		glMatrixMode(GL_MODELVIEW);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_pop_shadow_projection_matrices: pop texture matrices");
-	}
+
+	glActiveTexture(GL_TEXTURE0);
+	glMatrixMode(GL_MODELVIEW);
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_pop_projective_texture_matrices: pop texture matrices");
 }
 
 void RasterizerSceneGLES1::_gl_cleanup_batch_draw_state(bool p_use_palette) {
@@ -858,30 +859,7 @@ void RasterizerSceneGLES1::SceneState::reset_gl_state() {
 
 	glDisable(GL_FOG);
 
-	const int max_tu = GLES1_CONFIG->max_texture_units;
-	for (int i = 0; i < max_tu; i++) {
-		if (max_tu > 1) {
-			glActiveTexture(GL_TEXTURE0 + i);
-			glClientActiveTexture(GL_TEXTURE0 + i);
-		}
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		if (GLES1_CONFIG->support_texture_env_combine) {
-			// Reset combiner scaling factors so high-energy light passes cannot leak into subsequent draws.
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
-		}
-		glDisable(GL_TEXTURE_2D);
-		glBindTexture(GL_TEXTURE_2D, 0);
-		if (GLES1_CONFIG->support_cubemap) {
-			glDisable(GL_TEXTURE_CUBE_MAP);
-			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-		}
-		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	}
-	if (max_tu > 1) {
-		glActiveTexture(GL_TEXTURE0);
-		glClientActiveTexture(GL_TEXTURE0);
-	}
+	GLES1Scene::_gl_scrub_texture_units(0, true, true);
 	if (GLES1_CONFIG->support_matrix_palette) {
 		matrix_palette_active = false;
 		glDisable(GL_MATRIX_PALETTE_OES);

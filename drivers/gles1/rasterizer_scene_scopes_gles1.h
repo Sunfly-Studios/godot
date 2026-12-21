@@ -217,6 +217,46 @@ _FORCE_INLINE_ void _gl_set_client_states(uint32_t p_flags) {
 	}
 }
 
+// Scrubs texture units from p_from_tu to max_texture_units - 1, resetting bindings,
+// optional texture environment/combiner scales, and optional client texcoord arrays.
+_FORCE_INLINE_ void _gl_scrub_texture_units(int p_from_tu, bool p_reset_env, bool p_disable_client_arrays) {
+	const int max_tu = GLES1_CONFIG->max_texture_units;
+	const int start_tu = MAX(0, p_from_tu);
+	for (int i = start_tu; i < max_tu; i++) {
+		if (max_tu > 1) {
+			glActiveTexture(GL_TEXTURE0 + i);
+			if (p_disable_client_arrays) {
+				glClientActiveTexture(GL_TEXTURE0 + i);
+			}
+		}
+		if (p_reset_env) {
+			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+			if (GLES1_CONFIG->support_texture_env_combine) {
+				// Reset combiner scaling factors so high-energy light passes
+				// cannot leak into subsequent draws.
+				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			}
+		}
+		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		if (GLES1_CONFIG->support_cubemap) {
+			glDisable(GL_TEXTURE_CUBE_MAP);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
+		}
+		if (p_disable_client_arrays) {
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+		}
+	}
+	if (max_tu > 1) {
+		glActiveTexture(GL_TEXTURE0);
+		if (p_disable_client_arrays) {
+			glClientActiveTexture(GL_TEXTURE0);
+		}
+	}
+	GL_CHECK_ERROR("GLES1::GLES1Scene::_gl_scrub_texture_units: scrub");
+}
+
 // Configures nearest-neighbor, edge-clamped sampling for UV2 bake render targets.
 _FORCE_INLINE_ void _gl_setup_bake_uv2_tex_params() {
 	GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);

@@ -307,6 +307,7 @@ private:
 	void _mesh_surface_generate_version_for_input_mask_3d(Mesh::Surface::Version &v, Mesh::Surface *s, uint64_t p_input_mask, MeshInstance::Surface *mis = nullptr);
 	void _mesh_surface_partition_draw_ranges(const Mesh *p_mesh, Mesh::Surface *s, RS::SurfaceData &r_surface_data);
 	void _mesh_surface_clear(Mesh *mesh, int p_surface);
+	void _mesh_surface_bind_arrays_common(const Mesh::Surface::Version *p_version, GLuint p_vertex_buffer, const uint8_t *p_vertex_fallback, GLuint p_attribute_buffer, const uint8_t *p_attribute_fallback, uint32_t p_vertex_offset);
 
 	void _decompress_surface_data(RS::SurfaceData &r_surface, Mesh::Surface *s);
 	void _decompress_surface_data_2d(RS::SurfaceData &r_surface, Mesh::Surface *s);

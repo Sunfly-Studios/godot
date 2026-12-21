@@ -1469,160 +1469,14 @@ void MeshStorage::mesh_surface_bind_arrays_gles1(void *p_surface, uint64_t p_inp
 
 	s->version_lock.unlock();
 
-	bool support_vbo = GLES1_CONFIG->support_vbo;
-
-	// Vertex data (positions, normals)
-	bool use_vbo_vertex = support_vbo && s->vertex_buffer != 0;
-	if (use_vbo_vertex) {
-		glBindBuffer(GL_ARRAY_BUFFER, s->vertex_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_bind_arrays_gles1: glBindBuffer vertex");
-	} else if (support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-	}
-
-	// If VBOs are not supported or the buffer failed to generate, we fall back to client memory
-	const uint8_t *base_ptr_vertex = use_vbo_vertex ? nullptr : s->vertex_buffer_fallback.ptr();
-
-	// Macro helper to make things more readable
-#define GL_OFFSET_PTR_VERTEX(offset, stride) (use_vbo_vertex ? (const void *)(size_t)((offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))) : (const void *)(base_ptr_vertex + (offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))))
-#define GL_OFFSET_PTR_ATTRIB(offset, stride) (use_vbo_attrib ? (const void *)(size_t)((offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))) : (const void *)(base_ptr_attrib + (offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))))
-
-	// Vertex
-	if (version->attribs[RS::ARRAY_VERTEX].enabled && (use_vbo_vertex || base_ptr_vertex)) {
-		glEnableClientState(GL_VERTEX_ARRAY);
-		glVertexPointer(
-			version->attribs[RS::ARRAY_VERTEX].size,
-			version->attribs[RS::ARRAY_VERTEX].type,
-			version->attribs[RS::ARRAY_VERTEX].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_VERTEX].offset, version->attribs[RS::ARRAY_VERTEX].stride)
-		);
-	} else {
-		glDisableClientState(GL_VERTEX_ARRAY);
-	}
-
-	// Normal
-	if (version->attribs[RS::ARRAY_NORMAL].enabled && (use_vbo_vertex || base_ptr_vertex)) {
-		glEnableClientState(GL_NORMAL_ARRAY);
-		glNormalPointer(
-			version->attribs[RS::ARRAY_NORMAL].type,
-			version->attribs[RS::ARRAY_NORMAL].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_NORMAL].offset, version->attribs[RS::ARRAY_NORMAL].stride)
-		);
-	} else {
-		glDisableClientState(GL_NORMAL_ARRAY);
-		GLES1::Router::normal3(0.0f, 1.0f, 0.0f);
-	}
-
-	// --- Attribute buffer (colors, UVs) ---
-	bool use_vbo_attrib = support_vbo && s->attribute_buffer != 0;
-	if (use_vbo_attrib) {
-		glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_bind_arrays_gles1: glBindBuffer attribute");
-	} else if (support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-	}
-
-	const uint8_t *base_ptr_attrib = use_vbo_attrib ? nullptr : s->attribute_buffer_fallback.ptr();
-
-	// Color
-	if (version->attribs[RS::ARRAY_COLOR].enabled && (use_vbo_attrib || base_ptr_attrib)) {
-		glEnableClientState(GL_COLOR_ARRAY);
-		glColorPointer(
-			4,
-			GL_UNSIGNED_BYTE,
-			version->attribs[RS::ARRAY_COLOR].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_COLOR].offset, version->attribs[RS::ARRAY_COLOR].stride)
-		);
-	} else {
-		glDisableClientState(GL_COLOR_ARRAY);
-	}
-
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE0);
-	}
-
-	// tex_uv
-	if (version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)) {
-		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		glTexCoordPointer(
-			version->attribs[RS::ARRAY_TEX_UV].size,
-			version->attribs[RS::ARRAY_TEX_UV].type,
-			version->attribs[RS::ARRAY_TEX_UV].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset, version->attribs[RS::ARRAY_TEX_UV].stride)
-		);
-	} else {
-		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		GLES1::Router::multi_tex_coord4(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
-	}
-
-	// tex_uv2
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE1);
-
-		// Bind tex_uv2 on GL_TEXTURE1 when enabled, otherwise fallback to tangent stream
-		if (version->attribs[RS::ARRAY_TEX_UV2].enabled && (use_vbo_attrib || base_ptr_attrib)) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(
-				version->attribs[RS::ARRAY_TEX_UV2].size,
-				version->attribs[RS::ARRAY_TEX_UV2].type,
-				version->attribs[RS::ARRAY_TEX_UV2].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV2].offset, version->attribs[RS::ARRAY_TEX_UV2].stride)
-			);
-		} else if (version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)) {
-			// Restore the attribute buffer binding before evaluating the uv pointer
-			if (use_vbo_attrib) {
-				glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
-			} else if (support_vbo) {
-				glBindBuffer(GL_ARRAY_BUFFER, 0);
-			}
-
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(
-				version->attribs[RS::ARRAY_TEX_UV].size,
-				version->attribs[RS::ARRAY_TEX_UV].type,
-				version->attribs[RS::ARRAY_TEX_UV].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset, version->attribs[RS::ARRAY_TEX_UV].stride)
-			);
-		} else {
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			GLES1::Router::multi_tex_coord4(GL_TEXTURE1, 0.0f, 0.0f, 0.0f, 1.0f);
-		}
-
-		if (GLES1_CONFIG->max_texture_units > 2) {
-			// Use TU2 for uv and UV2
-			glClientActiveTexture(GL_TEXTURE2);
-
-			if (
-				version->attribs[RS::ARRAY_TEX_UV2].enabled &&
-				version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)
-			) {
-				if (use_vbo_attrib) {
-					glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
-				} else if (support_vbo) {
-					glBindBuffer(GL_ARRAY_BUFFER, 0);
-				}
-
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				glTexCoordPointer(
-					version->attribs[RS::ARRAY_TEX_UV].size,
-					version->attribs[RS::ARRAY_TEX_UV].type,
-					version->attribs[RS::ARRAY_TEX_UV].stride,
-					GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset, version->attribs[RS::ARRAY_TEX_UV].stride)
-				);
-			} else {
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				GLES1::Router::multi_tex_coord4(GL_TEXTURE2, 0.0f, 0.0f, 0.0f, 1.0f);
-			}
-		}
-
-		// Reset active client texture state for subsequent operations
-		glClientActiveTexture(GL_TEXTURE0);
-	}
-
-#undef GL_OFFSET_PTR_ATTRIB
-#undef GL_OFFSET_PTR_VERTEX
-
-	GL_CHECK_ERROR("GLES1::MeshStorage::mesh_surface_bind_arrays_gles1: pointers bound");
+	_mesh_surface_bind_arrays_common(
+		version,
+		s->vertex_buffer,
+		s->vertex_buffer_fallback.ptr(),
+		s->attribute_buffer,
+		s->attribute_buffer_fallback.ptr(),
+		p_vertex_offset
+	);
 }
 
 void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, uint32_t p_surface_index, uint64_t p_input_mask) {
@@ -1645,67 +1499,82 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 	Mesh::Surface::Version *version = mesh_instance_surface_get_vertex_arrays_and_format(p_mesh_instance, p_surface_index, p_input_mask, vertex_array_gl);
 	ERR_FAIL_NULL(version);
 
-	bool support_vbo = GLES1_CONFIG->support_vbo;
+	_mesh_surface_bind_arrays_common(
+		version,
+		mis.vertex_buffer,
+		mis.vertex_buffer_fallback.ptr(),
+		s->attribute_buffer,
+		s->attribute_buffer_fallback.ptr(),
+		0U
+	);
+}
 
-	// Vertex data (positions, normals, tangents from MeshInstance::Surface)
-	bool use_vbo_vertex = support_vbo && mis.vertex_buffer != 0;
+void MeshStorage::_mesh_surface_bind_arrays_common(const Mesh::Surface::Version *p_version, GLuint p_vertex_buffer, const uint8_t *p_vertex_fallback, GLuint p_attribute_buffer, const uint8_t *p_attribute_fallback, uint32_t p_vertex_offset) {
+	ERR_FAIL_NULL(p_version);
+
+	const bool support_vbo = GLES1_CONFIG->support_vbo;
+
+	// Vertex data (positions, normals)
+	const bool use_vbo_vertex = support_vbo && p_vertex_buffer != 0;
 	if (use_vbo_vertex) {
-		glBindBuffer(GL_ARRAY_BUFFER, mis.vertex_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_instance_surface_bind_arrays_gles1: glBindBuffer vertex");
+		glBindBuffer(GL_ARRAY_BUFFER, p_vertex_buffer);
+		GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_surface_bind_arrays_common: glBindBuffer vertex");
 	} else if (support_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 
-	const uint8_t *base_ptr_vertex = use_vbo_vertex ? nullptr : mis.vertex_buffer_fallback.ptr();
+	// If VBOs are not supported or the buffer failed to generate, we fall back to client memory
+	const uint8_t *base_ptr_vertex = use_vbo_vertex ? nullptr : p_vertex_fallback;
 
-#define GL_OFFSET_PTR_VERTEX(offset) (use_vbo_vertex ? (const void *)(size_t)(offset) : (const void *)(base_ptr_vertex + (offset)))
-#define GL_OFFSET_PTR_ATTRIB(offset) (use_vbo_attrib ? (const void *)(size_t)(offset) : (const void *)(base_ptr_attrib + (offset)))
+	// Macro helper to make things more readable
+#define GL_OFFSET_PTR_VERTEX(offset, stride) (use_vbo_vertex ? (const void *)(size_t)((offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))) : (const void *)(base_ptr_vertex + (offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))))
+#define GL_OFFSET_PTR_ATTRIB(offset, stride) (use_vbo_attrib ? (const void *)(size_t)((offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))) : (const void *)(base_ptr_attrib + (offset) + (static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(stride))))
 
 	// Vertex
-	if (version->attribs[RS::ARRAY_VERTEX].enabled && (use_vbo_vertex || base_ptr_vertex)) {
+	if (p_version->attribs[RS::ARRAY_VERTEX].enabled && (use_vbo_vertex || base_ptr_vertex)) {
 		glEnableClientState(GL_VERTEX_ARRAY);
 		glVertexPointer(
-			version->attribs[RS::ARRAY_VERTEX].size,
-			version->attribs[RS::ARRAY_VERTEX].type,
-			version->attribs[RS::ARRAY_VERTEX].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_VERTEX].offset)
+			p_version->attribs[RS::ARRAY_VERTEX].size,
+			p_version->attribs[RS::ARRAY_VERTEX].type,
+			p_version->attribs[RS::ARRAY_VERTEX].stride,
+			GL_OFFSET_PTR_VERTEX(p_version->attribs[RS::ARRAY_VERTEX].offset, p_version->attribs[RS::ARRAY_VERTEX].stride)
 		);
 	} else {
 		glDisableClientState(GL_VERTEX_ARRAY);
 	}
 
 	// Normal
-	if (version->attribs[RS::ARRAY_NORMAL].enabled && (use_vbo_vertex || base_ptr_vertex)) {
+	if (p_version->attribs[RS::ARRAY_NORMAL].enabled && (use_vbo_vertex || base_ptr_vertex)) {
 		glEnableClientState(GL_NORMAL_ARRAY);
 		glNormalPointer(
-			version->attribs[RS::ARRAY_NORMAL].type,
-			version->attribs[RS::ARRAY_NORMAL].stride,
-			GL_OFFSET_PTR_VERTEX(version->attribs[RS::ARRAY_NORMAL].offset)
+			p_version->attribs[RS::ARRAY_NORMAL].type,
+			p_version->attribs[RS::ARRAY_NORMAL].stride,
+			GL_OFFSET_PTR_VERTEX(p_version->attribs[RS::ARRAY_NORMAL].offset, p_version->attribs[RS::ARRAY_NORMAL].stride)
 		);
 	} else {
 		glDisableClientState(GL_NORMAL_ARRAY);
 		GLES1::Router::normal3(0.0f, 1.0f, 0.0f);
 	}
 
-	// --- Attribute buffer (colors, UVs from base Mesh::Surface) ---
-	bool use_vbo_attrib = support_vbo && s->attribute_buffer != 0;
+	// --- Attribute buffer (colors, UVs) ---
+	const bool use_vbo_attrib = support_vbo && p_attribute_buffer != 0;
 	if (use_vbo_attrib) {
-		glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
-		GL_CHECK_ERROR("GLES1::MeshStorage::mesh_instance_surface_bind_arrays_gles1: glBindBuffer attribute");
+		glBindBuffer(GL_ARRAY_BUFFER, p_attribute_buffer);
+		GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_surface_bind_arrays_common: glBindBuffer attribute");
 	} else if (support_vbo) {
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
 	}
 
-	const uint8_t *base_ptr_attrib = use_vbo_attrib ? nullptr : s->attribute_buffer_fallback.ptr();
+	const uint8_t *base_ptr_attrib = use_vbo_attrib ? nullptr : p_attribute_fallback;
 
 	// Color
-	if (version->attribs[RS::ARRAY_COLOR].enabled && (use_vbo_attrib || base_ptr_attrib)) {
+	if (p_version->attribs[RS::ARRAY_COLOR].enabled && (use_vbo_attrib || base_ptr_attrib)) {
 		glEnableClientState(GL_COLOR_ARRAY);
 		glColorPointer(
 			4,
 			GL_UNSIGNED_BYTE,
-			version->attribs[RS::ARRAY_COLOR].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_COLOR].offset)
+			p_version->attribs[RS::ARRAY_COLOR].stride,
+			GL_OFFSET_PTR_ATTRIB(p_version->attribs[RS::ARRAY_COLOR].offset, p_version->attribs[RS::ARRAY_COLOR].stride)
 		);
 	} else {
 		glDisableClientState(GL_COLOR_ARRAY);
@@ -1716,44 +1585,39 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 	}
 
 	// tex_uv
-	if (version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)) {
+	if (p_version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)) {
 		glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 		glTexCoordPointer(
-			version->attribs[RS::ARRAY_TEX_UV].size,
-			version->attribs[RS::ARRAY_TEX_UV].type,
-			version->attribs[RS::ARRAY_TEX_UV].stride,
-			GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset)
+			p_version->attribs[RS::ARRAY_TEX_UV].size,
+			p_version->attribs[RS::ARRAY_TEX_UV].type,
+			p_version->attribs[RS::ARRAY_TEX_UV].stride,
+			GL_OFFSET_PTR_ATTRIB(p_version->attribs[RS::ARRAY_TEX_UV].offset, p_version->attribs[RS::ARRAY_TEX_UV].stride)
 		);
 	} else {
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 		GLES1::Router::multi_tex_coord4(GL_TEXTURE0, 0.0f, 0.0f, 0.0f, 1.0f);
 	}
 
-	// tex_uv2 & tangent
+	// tex_uv2
 	if (GLES1_CONFIG->max_texture_units > 1) {
 		glClientActiveTexture(GL_TEXTURE1);
 
-		if (version->attribs[RS::ARRAY_TEX_UV2].enabled && (use_vbo_attrib || base_ptr_attrib)) {
+		// Bind tex_uv2 on GL_TEXTURE1 when enabled, otherwise fallback to primary UV stream
+		if (p_version->attribs[RS::ARRAY_TEX_UV2].enabled && (use_vbo_attrib || base_ptr_attrib)) {
 			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 			glTexCoordPointer(
-				version->attribs[RS::ARRAY_TEX_UV2].size,
-				version->attribs[RS::ARRAY_TEX_UV2].type,
-				version->attribs[RS::ARRAY_TEX_UV2].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV2].offset)
+				p_version->attribs[RS::ARRAY_TEX_UV2].size,
+				p_version->attribs[RS::ARRAY_TEX_UV2].type,
+				p_version->attribs[RS::ARRAY_TEX_UV2].stride,
+				GL_OFFSET_PTR_ATTRIB(p_version->attribs[RS::ARRAY_TEX_UV2].offset, p_version->attribs[RS::ARRAY_TEX_UV2].stride)
 			);
-		} else if (version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)) {
-			if (use_vbo_attrib) {
-				glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
-			} else if (support_vbo) {
-				glBindBuffer(GL_ARRAY_BUFFER, 0);
-			}
-
+		} else if (p_version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)) {
 			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 			glTexCoordPointer(
-				version->attribs[RS::ARRAY_TEX_UV].size,
-				version->attribs[RS::ARRAY_TEX_UV].type,
-				version->attribs[RS::ARRAY_TEX_UV].stride,
-				GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset)
+				p_version->attribs[RS::ARRAY_TEX_UV].size,
+				p_version->attribs[RS::ARRAY_TEX_UV].type,
+				p_version->attribs[RS::ARRAY_TEX_UV].stride,
+				GL_OFFSET_PTR_ATTRIB(p_version->attribs[RS::ARRAY_TEX_UV].offset, p_version->attribs[RS::ARRAY_TEX_UV].stride)
 			);
 		} else {
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -1761,24 +1625,19 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 		}
 
 		if (GLES1_CONFIG->max_texture_units > 2) {
+			// Use TU2 for uv and UV2
 			glClientActiveTexture(GL_TEXTURE2);
 
 			if (
-				version->attribs[RS::ARRAY_TEX_UV2].enabled &&
-				version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)
+				p_version->attribs[RS::ARRAY_TEX_UV2].enabled &&
+				p_version->attribs[RS::ARRAY_TEX_UV].enabled && (use_vbo_attrib || base_ptr_attrib)
 			) {
-				if (use_vbo_attrib) {
-					glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
-				} else if (support_vbo) {
-					glBindBuffer(GL_ARRAY_BUFFER, 0);
-				}
-
 				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 				glTexCoordPointer(
-					version->attribs[RS::ARRAY_TEX_UV].size,
-					version->attribs[RS::ARRAY_TEX_UV].type,
-					version->attribs[RS::ARRAY_TEX_UV].stride,
-					GL_OFFSET_PTR_ATTRIB(version->attribs[RS::ARRAY_TEX_UV].offset)
+					p_version->attribs[RS::ARRAY_TEX_UV].size,
+					p_version->attribs[RS::ARRAY_TEX_UV].type,
+					p_version->attribs[RS::ARRAY_TEX_UV].stride,
+					GL_OFFSET_PTR_ATTRIB(p_version->attribs[RS::ARRAY_TEX_UV].offset, p_version->attribs[RS::ARRAY_TEX_UV].stride)
 				);
 			} else {
 				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -1786,13 +1645,14 @@ void MeshStorage::mesh_instance_surface_bind_arrays_gles1(RID p_mesh_instance, u
 			}
 		}
 
+		// Reset active client texture state for subsequent operations
 		glClientActiveTexture(GL_TEXTURE0);
 	}
 
 #undef GL_OFFSET_PTR_ATTRIB
 #undef GL_OFFSET_PTR_VERTEX
 
-	GL_CHECK_ERROR("GLES1::MeshStorage::mesh_instance_surface_bind_arrays_gles1: pointers bound");
+	GL_CHECK_ERROR("GLES1::MeshStorage::_mesh_surface_bind_arrays_common: pointers bound");
 }
 
 void MeshStorage::mesh_surface_unbind_arrays_gles1(void *p_surface) {

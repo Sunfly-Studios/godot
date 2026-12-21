@@ -413,16 +413,7 @@ void RasterizerSceneGLES1::_gl_bind_light_projective_material(GLES1::SceneMateri
 		glActiveTexture(GL_TEXTURE0);
 	}
 
-	RS::CullMode resolved_cull = RS::CULL_MODE_BACK;
-	if (p_material_data && p_material_data->shader_data) {
-		resolved_cull = p_material_data->shader_data->cull_mode;
-	}
-	if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
-		const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
-		if (first_surf) {
-			resolved_cull = _batch_resolve_pass_surface_state(first_surf).cull_mode;
-		}
-	}
+	const RS::CullMode resolved_cull = _batch_resolve_active_cull_mode(p_material_data);
 
 	scene_state.set_gl_cull_mode(resolved_cull);
 	if (p_material_data && p_material_data->shader_data) {
@@ -443,13 +434,7 @@ void RasterizerSceneGLES1::_gl_bind_light_projective_material(GLES1::SceneMateri
 
 	_gl_setup_alpha_scissor(p_material_data);
 
-	float alpha_fade = scene_state.immediate_distance_fade_alpha;
-	if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
-		const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
-		if (first_surf) {
-			alpha_fade = first_surf->distance_fade_alpha;
-		}
-	}
+	const float alpha_fade = _batch_resolve_active_alpha_fade();
 
 	constexpr GLfloat mat_zero[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 	const bool has_approx = p_material_data && (p_material_data->approx_type != GLES1::SceneMaterialData::APPROX_NONE) && p_material_data->approx_data;
@@ -477,117 +462,6 @@ void RasterizerSceneGLES1::_gl_bind_light_projective_material(GLES1::SceneMateri
 
 	_gl_setup_fog(p_material_data);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_bind_light_projective_material: bind material");
-}
-
-void RasterizerSceneGLES1::_gl_push_light_projective_matrices(const Transform3D &p_world_xform) {
-	if (bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE || !scene_state.projective_light.active) {
-		return;
-	}
-	if (GLES1_CONFIG->max_texture_units <= 1) {
-		return;
-	}
-
-	const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
-	const float *world_mat = _gl_mult_transform(p_world_xform);
-
-	for (uint32_t tu = 1; tu <= max_proj_tu && tu <= 3U; tu++) {
-		glActiveTexture(GL_TEXTURE0 + tu);
-		glMatrixMode(GL_TEXTURE);
-		glPushMatrix();
-		GLES1::Router::mult_matrix(world_mat);
-	}
-
-	glActiveTexture(GL_TEXTURE0);
-	glMatrixMode(GL_MODELVIEW);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_push_light_projective_matrices: push texture matrices");
-}
-
-void RasterizerSceneGLES1::_gl_pop_light_projective_matrices() {
-	if (bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE || !scene_state.projective_light.active) {
-		return;
-	}
-	if (GLES1_CONFIG->max_texture_units <= 1) {
-		return;
-	}
-
-	const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
-	for (uint32_t tu = 1; tu <= max_proj_tu && tu <= 3U; tu++) {
-		glActiveTexture(GL_TEXTURE0 + tu);
-		glMatrixMode(GL_TEXTURE);
-		glPopMatrix();
-	}
-
-	glActiveTexture(GL_TEXTURE0);
-	glMatrixMode(GL_MODELVIEW);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_pop_light_projective_matrices: pop texture matrices");
-}
-
-void RasterizerSceneGLES1::_gl_rsii_setup_light_projective_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset) {
-	if (GLES1_CONFIG->max_texture_units <= 1 || !scene_state.projective_light.active) {
-		return;
-	}
-
-	GLES1::MeshStorage *mesh_storage = GLES1::MeshStorage::get_singleton();
-	GLuint dummy_vao = 0;
-	GLES1::Mesh::Surface::Version *ver = nullptr;
-	GLuint proj_vbo = 0;
-	const uint8_t *proj_ptr = nullptr;
-
-	if (p_use_deformed_instance) {
-		GLES1::MeshInstance *mi = mesh_storage->get_mesh_instance(p_surface->owner->mesh_instance);
-		if (mi && p_surface->surface_index < mi->surfaces.size()) {
-			const GLES1::MeshInstance::Surface &mis = mi->surfaces[p_surface->surface_index];
-			if (mis.vertex_buffer != 0 || !mis.vertex_buffer_fallback.is_empty()) {
-				ver = mesh_storage->mesh_instance_surface_get_vertex_arrays_and_format(p_surface->owner->mesh_instance, p_surface->surface_index, p_input_mask, dummy_vao);
-				proj_vbo = GLES1_CONFIG->support_vbo ? mis.vertex_buffer : 0;
-				proj_ptr = (proj_vbo == 0) ? mis.vertex_buffer_fallback.ptr() : nullptr;
-			}
-		}
-	}
-
-	if (!ver) {
-		ver = mesh_storage->mesh_surface_get_vertex_arrays_and_format(p_surface->surface, p_input_mask, dummy_vao);
-		proj_vbo = GLES1_CONFIG->support_vbo ? mesh_storage->mesh_surface_get_vertex_buffer(p_surface->surface) : 0;
-		proj_ptr = (proj_vbo == 0) ? mesh_storage->mesh_surface_get_vertex_array(p_surface->surface) : nullptr;
-	}
-
-	if (!ver || (proj_vbo == 0 && proj_ptr == nullptr)) {
-		return;
-	}
-
-	if (proj_vbo != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, proj_vbo);
-	} else if (GLES1_CONFIG->support_vbo) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-	}
-
-	const GLES1::Mesh::Surface::Attrib &v_attrib = ver->attribs[RS::ARRAY_VERTEX];
-	const size_t byte_offset = (
-		static_cast<size_t>(v_attrib.offset) +
-		(static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(v_attrib.stride))
-	);
-	const void *v_ofs_ptr = (proj_vbo != 0)
-		? reinterpret_cast<const void *>(static_cast<uintptr_t>(byte_offset))
-		: reinterpret_cast<const void *>(proj_ptr + byte_offset);
-
-	const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
-	for (uint32_t tu = 1; tu < static_cast<uint32_t>(GLES1_CONFIG->max_texture_units) && tu <= 3U; tu++) {
-		glClientActiveTexture(GL_TEXTURE0 + tu);
-		if (tu <= max_proj_tu) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			glTexCoordPointer(v_attrib.size, v_attrib.type, v_attrib.stride, v_ofs_ptr);
-		} else {
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-	}
-
-	glClientActiveTexture(GL_TEXTURE0);
-
-	if (proj_vbo != 0) {
-		glBindBuffer(GL_ARRAY_BUFFER, 0);
-	}
-
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_gl_rsii_setup_light_projective_texcoords: bind projective texcoords");
 }
 
 void RasterizerSceneGLES1::_build_projective_light_matrices(const GlActiveLight &p_light, const RenderDataGLES1 *p_render_data, bool &r_has_shadow, GLuint &r_shadow_tex, float r_xy_mat[16], float r_z_mat[16], float r_shadow_mat[16]) const {
@@ -744,7 +618,7 @@ void RasterizerSceneGLES1::_render_omni_6face_projective_passes(RenderListParame
 	}
 }
 
-void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light) {
+void RasterizerSceneGLES1::_render_positional_light_projective(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light, PositionalLightTier p_tier) {
 	const LightData &ld = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_lights[p_light.index] : scene_state.spot_lights[p_light.index];
 	const AABB light_bounds = _compute_positional_light_aabb(ld);
 
@@ -768,8 +642,8 @@ void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameter
 	float rgb_scale = 1.0f;
 	_compute_projective_light_energy_scale(ld.color, scaled_color, rgb_scale);
 
-	// Configure GL_LIGHT0 as a zero-attenuation directional light so large low-tessellation quads
-	// retain full incidence while curved meshes (cones, toruses) preserve 3D N.L shading.
+	// Configure GL_LIGHT0 as a zero-attenuation directional light aligned to the light axis
+	// so large low-tessellation quads retain full incidence while curved meshes preserve 3D N.L shading.
 	_gl_set_light_chunk_state(1);
 	glMatrixMode(GL_MODELVIEW);
 	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
@@ -795,20 +669,65 @@ void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameter
 		has_shadow = true;
 	}
 
+	// Resolve optional SpotLight3D projector texture on High Tier.
+	RID projector_rid;
+	bool has_projector = false;
+	if (p_tier == LIGHT_TIER_HIGH && p_light.type == RS::LIGHT_SPOT) {
+		GLES1::LightInstance *li = scene_state.spot_light_sort[p_light.index].instance;
+		GLES1::LightStorage *light_storage = GLES1::LightStorage::get_singleton();
+		if (li && light_storage->light_has_projector(li->light)) {
+			projector_rid = light_storage->light_get_projector(li->light);
+			has_projector = projector_rid.is_valid();
+		}
+	}
+
 	const bool use_tu3_shadow = (has_shadow && GLES1_CONFIG->max_texture_units >= 4);
 	const bool use_tu2_shadow = (has_shadow && !use_tu3_shadow);
 
 	scene_state.projective_light.active = true;
-	scene_state.projective_light.tier = LIGHT_TIER_MID;
+	scene_state.projective_light.tier = p_tier;
 	scene_state.projective_light.light_type = p_light.type;
 	scene_state.projective_light.has_shadow = has_shadow;
+	scene_state.projective_light.has_projector = has_projector;
 	scene_state.projective_light.active_tu_count = use_tu3_shadow ? 3U : 2U;
 	scene_state.projective_light.rgb_scale = rgb_scale;
 
-	// TU1: 2D Radial / Spot Falloff LUT + optional GL_RGB_SCALE energy boost.
+	// TU1: SpotLight3D Projector texture (when present) or 2D Radial/Spot Falloff LUT + optional GL_RGB_SCALE energy boost.
 	GLProjectiveTextureScope tu1_scope(true, GL_TEXTURE1);
-	glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_radial_xy);
-	GLES1::Router::load_matrix(xy_mat);
+	bool used_projector_border_clamp = false;
+	if (has_projector) {
+		GLES1::TextureStorage::get_singleton()->texture_bind_and_validate(
+			projector_rid,
+			GL_TEXTURE1,
+			RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,
+			RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED
+		);
+		if (GLES1_CONFIG->support_texture_border_clamp) {
+			// Clamp fragments outside the projector frustum to black instead of stretching edge texels.
+			constexpr GLfloat border_black[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
+			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
+			glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border_black);
+			used_projector_border_clamp = true;
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_projective: projector GL_CLAMP_TO_BORDER");
+		}
+		glMatrixMode(GL_TEXTURE);
+
+		// Flip V in projective texture space (v' = q - v)
+		// so top-down 2D projector textures match light clip-space +Y.
+		constexpr float FLIP_V_MAT[16] = {
+			1.0f, 0.0f, 0.0f, 0.0f,
+			0.0f, -1.0f, 0.0f, 0.0f,
+			0.0f, 0.0f, 1.0f, 0.0f,
+			0.0f, 1.0f, 0.0f, 1.0f
+		};
+		GLES1::Router::load_matrix(FLIP_V_MAT);
+		GLES1::Router::mult_matrix(xy_mat);
+	} else {
+		glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_radial_xy);
+		GLES1::Router::load_matrix(xy_mat);
+	}
+
 	if (rgb_scale > 1.0f && GLES1_CONFIG->support_texture_env_combine) {
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
@@ -863,173 +782,7 @@ void RasterizerSceneGLES1::_render_positional_light_mid_tier(RenderListParameter
 		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
 		glActiveTexture(GL_TEXTURE0);
 		glClientActiveTexture(GL_TEXTURE0);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_mid_tier: setup projective pass");
-
-		_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
-	}
-
-	// Reset combiner scaling on TU1 before scopes pop.
-	if (rgb_scale > 1.0f && GLES1_CONFIG->support_texture_env_combine) {
-		glActiveTexture(GL_TEXTURE1);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		glActiveTexture(GL_TEXTURE0);
-	}
-
-	scene_state.projective_light.active = false;
-	scene_state.projective_light.active_tu_count = 0;
-	scene_state.has_active_light_bounds = false;
-	scene_state.active_chunk_light_count = 0;
-	scene_state.active_chunk_directional_mask = 0;
-	scene_state.active_chunk_positional_mask = 0;
-	_gl_set_light_chunk_state(0);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_mid_tier: teardown");
-}
-
-void RasterizerSceneGLES1::_render_positional_light_high_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light) {
-	const LightData &ld = (p_light.type == RS::LIGHT_OMNI) ? scene_state.omni_lights[p_light.index] : scene_state.spot_lights[p_light.index];
-	const AABB light_bounds = _compute_positional_light_aabb(ld);
-
-	// Populate single-light chunk bounds so all 5 batcher lanes cull non-intersecting AABBs.
-	scene_state.active_chunk_light_count = 1;
-	scene_state.active_chunk_directional_mask = 0;
-	scene_state.active_chunk_positional_mask = 1U;
-	scene_state.active_chunk_light_bounds[0] = light_bounds;
-	{
-		const bool is_spot = (p_light.type == RS::LIGHT_SPOT);
-		const Vector3 light_pos(ld.position[0], ld.position[1], ld.position[2]);
-		const Vector3 forward_dir(-ld.direction[0], -ld.direction[1], -ld.direction[2]);
-		const float sin_angle = is_spot ? Math::sqrt(MAX(0.0f, 1.0f - (ld.cos_spot_angle * ld.cos_spot_angle))) : 0.0f;
-		scene_state.active_chunk_light_cull[0] = BatchType::_make_positional_light_cull_data(light_pos, forward_dir, ld.inv_radius, ld.cos_spot_angle, sin_angle, is_spot);
-	}
-	scene_state.has_active_light_bounds = true;
-	scene_state.active_light_bounds = light_bounds;
-
-	// Hue-preserving energy scaling for high-energy colored lights (e.g. SpotLightWithProjector at energy = 4.0).
-	float scaled_color[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
-	float rgb_scale = 1.0f;
-	_compute_projective_light_energy_scale(ld.color, scaled_color, rgb_scale);
-
-	// Configure GL_LIGHT0 as a zero-attenuation directional light aligned to the light axis
-	// so large low-tessellation quads receive full incidence while curved meshes preserve 3D N.L shading.
-	_gl_set_light_chunk_state(1);
-	glMatrixMode(GL_MODELVIEW);
-	GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
-
-	const float light_dir[4] = {
-		(p_light.type == RS::LIGHT_SPOT) ? ld.direction[0] : 0.0f,
-		(p_light.type == RS::LIGHT_SPOT) ? ld.direction[1] : 1.0f,
-		(p_light.type == RS::LIGHT_SPOT) ? ld.direction[2] : 0.0f,
-		0.0f
-	};
-	_gl_setup_common_light_params(GL_LIGHT0, light_dir, scaled_color, 0.0f, 0.0f, 180.0f, 0.0f);
-
-	bool has_shadow = false;
-	GLuint shadow_tex = 0;
-	float xy_mat[16] = {};
-	float z_mat[16] = {};
-	float shadow_mat[16] = {};
-	_build_projective_light_matrices(p_light, p_render_data, has_shadow, shadow_tex, xy_mat, z_mat, shadow_mat);
-
-	GLES1::LightInstance *omni_li = nullptr;
-	const bool use_omni_6face_shadow = _can_use_omni_6face_shadow(p_light, p_render_data, omni_li);
-	if (use_omni_6face_shadow) {
-		has_shadow = true;
-	}
-
-	// Resolve optional SpotLight3D projector texture.
-	RID projector_rid;
-	bool has_projector = false;
-	if (p_light.type == RS::LIGHT_SPOT) {
-		GLES1::LightInstance *li = scene_state.spot_light_sort[p_light.index].instance;
-		GLES1::LightStorage *light_storage = GLES1::LightStorage::get_singleton();
-		if (li && light_storage->light_has_projector(li->light)) {
-			projector_rid = light_storage->light_get_projector(li->light);
-			has_projector = projector_rid.is_valid();
-		}
-	}
-
-	scene_state.projective_light.active = true;
-	scene_state.projective_light.tier = LIGHT_TIER_HIGH;
-	scene_state.projective_light.light_type = p_light.type;
-	scene_state.projective_light.has_shadow = has_shadow;
-	scene_state.projective_light.has_projector = has_projector;
-	scene_state.projective_light.active_tu_count = has_shadow ? 3U : 2U;
-	scene_state.projective_light.rgb_scale = rgb_scale;
-
-	// TU1: SpotLight3D Projector texture (when present) or 2D Radial/Spot Falloff LUT + GL_RGB_SCALE energy boost.
-	GLProjectiveTextureScope tu1_scope(true, GL_TEXTURE1);
-	bool used_projector_border_clamp = false;
-	if (has_projector) {
-		GLES1::TextureStorage::get_singleton()->texture_bind_and_validate(
-			projector_rid,
-			GL_TEXTURE1,
-			RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS,
-			RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED
-		);
-		if (GLES1_CONFIG->support_texture_border_clamp) {
-			// Clamp fragments outside the projector frustum to black instead of stretching edge texels.
-			constexpr GLfloat border_black[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
-			glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border_black);
-			used_projector_border_clamp = true;
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_high_tier: projector GL_CLAMP_TO_BORDER");
-		}
-		glMatrixMode(GL_TEXTURE);
-
-		// Flip V in projective texture space (v' = q - v)
-		// so top-down 2D projector textures match light clip-space +Y.
-		constexpr float FLIP_V_MAT[16] = {
-			1.0f, 0.0f, 0.0f, 0.0f,
-			0.0f, -1.0f, 0.0f, 0.0f,
-			0.0f, 0.0f, 1.0f, 0.0f,
-			0.0f, 1.0f, 0.0f, 1.0f
-		};
-		GLES1::Router::load_matrix(FLIP_V_MAT);
-		GLES1::Router::mult_matrix(xy_mat);
-	} else {
-		glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_radial_xy);
-		GLES1::Router::load_matrix(xy_mat);
-	}
-
-	if (rgb_scale > 1.0f && GLES1_CONFIG->support_texture_env_combine) {
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_TEXTURE);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_PREVIOUS);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-	} else {
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	}
-
-	// TU2: 1D Z-Distance Ramp LUT.
-	GLProjectiveTextureScope tu2_scope(true, GL_TEXTURE2);
-	glBindTexture(GL_TEXTURE_2D, scene_state.projective_light.lut_z_ramp);
-	GLES1::Router::load_matrix(z_mat);
-	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-
-	if (use_omni_6face_shadow) {
-		// TU3: Per-face Reverse-Z Shadow Map.
-		_render_omni_6face_projective_passes(p_params, p_render_data, p_element_count, p_alpha_pass, p_light.index, omni_li, GL_TEXTURE3);
-	} else {
-		// TU3: Reverse-Z Shadow Map when the light casts shadows.
-		GLProjectiveTextureScope tu3_scope(has_shadow, GL_TEXTURE3);
-		if (has_shadow) {
-			glBindTexture(GL_TEXTURE_2D, shadow_tex);
-			if (GLES1_CONFIG->support_shadow) {
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_FUNC, GL_GEQUAL);
-			}
-			GLES1::Router::load_matrix(shadow_mat);
-			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		}
-
-		glMatrixMode(GL_MODELVIEW);
-		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
-		glActiveTexture(GL_TEXTURE0);
-		glClientActiveTexture(GL_TEXTURE0);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_high_tier: setup projective pass");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_projective: setup projective pass");
 
 		_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 	}
@@ -1056,7 +809,7 @@ void RasterizerSceneGLES1::_render_positional_light_high_tier(RenderListParamete
 	scene_state.active_chunk_directional_mask = 0;
 	scene_state.active_chunk_positional_mask = 0;
 	_gl_set_light_chunk_state(0);
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_high_tier: teardown");
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_positional_light_projective: teardown");
 }
 
 void RasterizerSceneGLES1::_render_positional_lights_projective(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const LocalVector<GlActiveLight> &p_positional_lights) {
@@ -1066,11 +819,7 @@ void RasterizerSceneGLES1::_render_positional_lights_projective(RenderListParame
 		if (unlikely(_budget_is_enabled() && _budget_exceeded())) {
 			break;
 		}
-		if (tier == LIGHT_TIER_HIGH) {
-			_render_positional_light_high_tier(p_params, p_render_data, p_element_count, p_alpha_pass, p_positional_lights[i]);
-		} else {
-			_render_positional_light_mid_tier(p_params, p_render_data, p_element_count, p_alpha_pass, p_positional_lights[i]);
-		}
+		_render_positional_light_projective(p_params, p_render_data, p_element_count, p_alpha_pass, p_positional_lights[i], tier);
 	}
 }
 

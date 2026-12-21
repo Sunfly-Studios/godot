@@ -621,8 +621,9 @@ private:
 	void _compute_omni_face_clip_planes(const Transform3D &p_face_transform, GLfloat r_planes[4][4]) const;
 	void _render_omni_6face_projective_passes(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, uint32_t p_light_index, const GLES1::LightInstance *p_omni_li, GLenum p_shadow_tu);
 	void _render_positional_light_mid_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light);
-	void _render_positional_light_high_tier(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light);
+	void _render_positional_light_projective(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const GlActiveLight &p_light, PositionalLightTier p_tier);
 	void _render_positional_lights_projective(RenderListParameters *p_params, const RenderDataGLES1 *p_render_data, uint32_t p_element_count, bool p_alpha_pass, const LocalVector<GlActiveLight> &p_positional_lights);
+
 	int _get_light_chunk_capacity() const;
 	void _gl_set_light_chunk_state(int p_active_count);
 	void _gl_setup_light(bool p_two_sided = false);
@@ -643,23 +644,18 @@ private:
 	void _set_active_light_enable_mask(uint32_t p_desired_mask);
 	bool _apply_active_light_mask_for_aabb(const AABB &p_aabb);
 
-	/* GL SHADOW PROJECTION STATE */
+	/* GL SHADOW & PROJECTIVE PASS STATE */
 
 	void _gl_batch_material_manage_texture_shadows();
-	void _gl_push_shadow_projection_matrices(const Transform3D &p_world_xform);
-	void _gl_pop_shadow_projection_matrices();
-
-	/* GL PROJECTIVE LIGHT PASS STATE */
-
 	void _gl_bind_light_projective_material(GLES1::SceneMaterialData *p_material_data, const Transform3D &p_world_transform, bool p_transparent);
-	void _gl_push_light_projective_matrices(const Transform3D &p_world_xform);
-	void _gl_pop_light_projective_matrices();
+	uint32_t _gl_get_active_projective_tu_count() const;
+	void _gl_push_projective_texture_matrices(const Transform3D &p_world_xform);
+	void _gl_pop_projective_texture_matrices();
 
 	/* GL IMMEDIATE-MODE (RSII) HELPERS */
 
-	void _gl_rsii_setup_shadow_projection_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset = 0);
+	void _gl_rsii_bind_position_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset, uint32_t p_max_tu);
 	void _gl_rsii_apply_modulated_vertex_colors(const GeometryInstanceSurface *p_surface, const GLES1::SceneMaterialData *p_material_data, uint64_t p_input_mask, uint32_t p_vertex_offset = 0);
-	void _gl_rsii_setup_light_projective_texcoords(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_use_deformed_instance, uint32_t p_vertex_offset = 0);
 
 	/* UTILITIES */
 
@@ -1196,6 +1192,8 @@ private:
 	void batch_get_hardware_limits(BatchType::BatchLimits &r_limits);
 	void batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count);
 	PassSurfaceState _batch_resolve_pass_surface_state(const GeometryInstanceSurface *p_surface) const;
+	RS::CullMode _batch_resolve_active_cull_mode(const GLES1::SceneMaterialData *p_material_data) const;
+	float _batch_resolve_active_alpha_fade() const;
 	float batch_get_item_depth(const GeometryInstanceSurface *p_surface, const Transform3D &p_camera_transform);
 	uint64_t _batch_compute_canonical_material_id(const GLES1::SceneMaterialData *p_material, const GLES1::SceneShaderData *p_shader) const;
 	uint64_t batch_get_state_hash(const GeometryInstanceSurface *p_surface);
@@ -1253,6 +1251,9 @@ private:
 	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool p_use_wireframe, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr);
 	bool _batch_util_draw_surface_ranges(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, RS::PrimitiveType p_primitive, bool p_allow_deformed_instance, uint32_t p_offset, uint32_t p_count, const GLES1::SceneMaterialData *p_material_data, const BatchType::Batch3D *p_batch, int p_instances, const MultiMeshInstanceData *p_mm, const Transform3D *p_view_matrix);
 	void _batch_util_unbind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, bool p_use_index_buffer, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test);
+	void _batch_util_dispatch_static_surface(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, RS::PrimitiveType p_primitive, bool p_allow_deformed_instance, const GLES1::SceneMaterialData *p_material_data, const BatchType::Batch3D *p_batch, int p_instances, const MultiMeshInstanceData *p_mm, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test);
+	void _batch_util_setup_secondary_texcoord_states(bool p_is_depth_only, bool p_is_depth_alpha, bool p_allow_projective_texcoords);
+	void _batch_util_bind_interleaved_arrays(const uint8_t *p_base_ptr, uint32_t p_stride, bool p_is_depth_only, bool p_is_depth_alpha, bool p_has_color, bool p_allow_projective_texcoords, bool p_use_palette);
 	void _batch_util_resolve_surface_transforms(const Transform3D &p_model_matrix, const Transform3D &p_view_matrix, const GLES1::SceneShaderData *p_shader, Transform3D &r_model_view, Transform3D &r_world_matrix) const;
 	Transform3D _batch_util_compute_billboard_modelview(const Transform3D &p_model_matrix, const Transform3D &p_view_matrix, const Transform3D &p_main_cam_inv_view_matrix, const Projection &p_projection, const GLES1::SceneShaderData *p_shader) const;
 	void _batch_util_draw_surface_instances(const GeometryInstanceSurface *p_surface, const Transform3D &p_base_transform, const Transform3D &p_view_matrix, int p_instances, const MultiMeshInstanceData *p_mm, bool p_has_indices, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, const uint8_t *p_index_client_ptr, uint32_t p_index_offset = 0);

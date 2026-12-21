@@ -306,6 +306,8 @@ private:
 		int current_light = 0;
 	} directional_shadow;
 
+	void _free_directional_shadow_atlas();
+
 public:
 	static LightStorage *get_singleton();
 

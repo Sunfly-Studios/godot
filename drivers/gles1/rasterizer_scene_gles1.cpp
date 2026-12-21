@@ -1528,24 +1528,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	glDisable(GL_LIGHTING);
 	glDisable(GL_FOG);
 
-	int max_textures = GLES1_CONFIG->max_texture_units;
-	for (int i = 0; i < max_textures; i++) {
-		if (max_textures > 1) {
-			glActiveTexture(GL_TEXTURE0 + i);
-			glClientActiveTexture(GL_TEXTURE0 + i);
-		}
-		glDisable(GL_TEXTURE_2D);
-		glBindTexture(GL_TEXTURE_2D, 0);
-		if (GLES1_CONFIG->support_cubemap) {
-			glDisable(GL_TEXTURE_CUBE_MAP);
-			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-		}
-		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-	}
-	if (max_textures > 1) {
-		glActiveTexture(GL_TEXTURE0);
-		glClientActiveTexture(GL_TEXTURE0);
-	}
+	GLES1Scene::_gl_scrub_texture_units(0, false, true);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glDisable GL_LIGHTING, GL_FOG and texture unit cleanup");
 
 	// We need UV coordinates to sample the sky texture, and colors for fallback.
@@ -2216,24 +2199,7 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 
 			glDisable(GL_LIGHTING);
 
-			int max_textures = GLES1_CONFIG->max_texture_units;
-			for (int i = 0; i < max_textures; i++) {
-				if (max_textures > 1) {
-					glActiveTexture(GL_TEXTURE0 + i);
-					glClientActiveTexture(GL_TEXTURE0 + i);
-				}
-				glDisable(GL_TEXTURE_2D);
-				glBindTexture(GL_TEXTURE_2D, 0);
-				if (GLES1_CONFIG->support_cubemap) {
-					glDisable(GL_TEXTURE_CUBE_MAP);
-					glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-				}
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			if (max_textures > 1) {
-				glActiveTexture(GL_TEXTURE0);
-				glClientActiveTexture(GL_TEXTURE0);
-			}
+			GLES1Scene::_gl_scrub_texture_units(0, false, true);
 
 			// Enable for 3D UVWs
 			_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_COLOR | GL_CLIENT_STATE_TEXCOORD);
@@ -4031,13 +3997,7 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 			// (safe for the whole batch because the batch state hash keys resolve the cull mode).
 			// Immediate draws (since this function is used there as well) don't have an issue with this
 			// and override shadow cull mode at the call site.
-			RS::CullMode resolved_cull = p_material_data->shader_data->cull_mode;
-			if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
-				const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
-				if (first_surf) {
-					resolved_cull = _batch_resolve_pass_surface_state(first_surf).cull_mode;
-				}
-			}
+			const RS::CullMode resolved_cull = _batch_resolve_active_cull_mode(p_material_data);
 
 			// Shadow generation flips culled surfaces to front-face culling
 			// to reduce self-shadowing. Double-sided stays disabled.
@@ -4055,13 +4015,7 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 
 			if (bdata.pass_mode != PASS_MODE_SHADOW) {
 				// Get and apply the alpha fade for this pass
-				float alpha_fade = scene_state.immediate_distance_fade_alpha;
-				if (_render_item_state.curr_batch && _render_item_state.curr_batch->first_item_ref < (uint32_t)bdata.item_refs.size()) {
-					const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(bdata.item_refs[_render_item_state.curr_batch->first_item_ref].surface);
-					if (first_surf) {
-						alpha_fade = first_surf->distance_fade_alpha;
-					}
-				}
+				const float alpha_fade = _batch_resolve_active_alpha_fade();
 				_gl_setup_material_pass(p_material_data, scene_state.is_additive_pass, alpha_fade);
 				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_bind_material: _gl_setup_material_pass");
 			} else {
@@ -4219,13 +4173,11 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		GLES1::Router::load_matrix(_gl_load_transform(model_view));
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: glLoadMatrixf MODELVIEW single-item");
 
-		_gl_push_shadow_projection_matrices(effective_world);
-		_gl_push_light_projective_matrices(effective_world);
+		_gl_push_projective_texture_matrices(effective_world);
 
 		const bool ok = _batch_render_generic(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
 
-		_gl_pop_light_projective_matrices();
-		_gl_pop_shadow_projection_matrices();
+		_gl_pop_projective_texture_matrices();
 
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: single-item");
 		return ok;
@@ -4271,73 +4223,7 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	// Identify the active FVF layout tier to configure client array states and byte offsets.
 	const bool is_depth_only = _batch_util_is_depth_only_fvf(bdata.fvf);
 	const bool is_depth_alpha = _batch_util_is_depth_alpha_fvf(bdata.fvf);
-	const bool is_tier1 = (bdata.fvf == BatcherEnums::FVF_3D_TIER1_BASE);
-
-	uint32_t stride = bdata.unit_vertices.get_unit_size_bytes();
-	uint32_t flags = GL_CLIENT_STATE_VERTEX;
-	const bool use_color = (
-		p_has_color &&
-		!is_tier1 &&
-		!is_depth_only &&
-		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
-	);
-
-	if (is_depth_alpha) {
-		// Alpha-scissor depth passes only need positions and primary UVs.
-		flags |= GL_CLIENT_STATE_TEXCOORD;
-		if (use_color) {
-			flags |= GL_CLIENT_STATE_COLOR;
-		}
-	} else if (!is_depth_only) {
-		flags |= GL_CLIENT_STATE_TEXCOORD | GL_CLIENT_STATE_NORMAL;
-		if (use_color && bdata.pass_mode != PASS_MODE_SHADOW) {
-			flags |= GL_CLIENT_STATE_COLOR;
-		}
-	}
-
-	_gl_set_client_states(flags);
-
-	// Configure secondary texture unit client states
-	// (TU1 for multi-texture/shadow map, TU2 for Z-bound gradient, TU1..TU3 for projective lighting).
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
-			const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
-			for (uint32_t tu = 1; tu < static_cast<uint32_t>(GLES1_CONFIG->max_texture_units) && tu <= 3U; tu++) {
-				glClientActiveTexture(GL_TEXTURE0 + tu);
-				if (tu <= max_proj_tu) {
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				} else {
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: projective light client texcoord setup");
-		} else {
-			glClientActiveTexture(GL_TEXTURE1);
-			if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			} else if (!is_depth_only && !is_depth_alpha && bdata.pass_mode != PASS_MODE_SHADOW) {
-				glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-			} else {
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glClientActiveTexture GL_TEXTURE1 setup");
-
-			if (GLES1_CONFIG->max_texture_units > 2) {
-				glClientActiveTexture(GL_TEXTURE2);
-				if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
-					glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-				} else {
-					glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-				}
-			}
-			if (GLES1_CONFIG->max_texture_units > 3) {
-				glClientActiveTexture(GL_TEXTURE3);
-				glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-			}
-		}
-
-		glClientActiveTexture(GL_TEXTURE0);
-	}
+	const uint32_t stride = bdata.unit_vertices.get_unit_size_bytes();
 
 	bool use_palette = false;
 	if (GLES1_CONFIG->support_matrix_palette && bdata.fvf == BatcherEnums::FVF_3D_TIER4_PALETTE) {
@@ -4355,57 +4241,7 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	const uint32_t ibo_byte_ofs = _render_item_state.curr_batch ? _render_item_state.curr_batch->ibo_byte_offset : 0;
 
 	const uint8_t *base_ptr = _batch_util_resolve_base_ptr(gl_vbo, vbo_byte_ofs);
-	const BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
-	const GLenum coord_type = _gl_is_fixed_coord_type();
-
-	// Bind interleaved attribute pointers for position, quantized SNORM8 normal, UV, and RGBA8 color.
-	glVertexPointer(3, coord_type, stride, base_ptr + ofs.pos);
-
-	if (is_depth_alpha) {
-		glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
-		if (use_color) {
-			glColorPointer(4, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.col);
-		}
-	} else if (!is_depth_only) {
-		glNormalPointer(GL_BYTE, stride, base_ptr + ofs.norm);
-		glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
-		if (use_color) {
-			glColorPointer(4, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.col);
-		}
-	}
-
-	// Route 3D vertex positions into TU1 and TU2 texture coordinates during shadow projection passes,
-	// or TU1..TU3 during projective light passes so hardware texture matrices project vertices into light space.
-	// Otherwise, bind primary UVs to TU1 for multi-texture combine passes.
-	if (bdata.pass_mode == PASS_MODE_LIGHT_PROJECTIVE) {
-		const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
-		for (uint32_t tu = 1; tu <= max_proj_tu && tu <= 3U; tu++) {
-			glClientActiveTexture(GL_TEXTURE0 + tu);
-			glTexCoordPointer(3, coord_type, stride, base_ptr + ofs.pos);
-		}
-		glClientActiveTexture(GL_TEXTURE0);
-	} else if (bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
-		if (GLES1_CONFIG->max_texture_units > 1) {
-			glClientActiveTexture(GL_TEXTURE1);
-			glTexCoordPointer(3, coord_type, stride, base_ptr + ofs.pos);
-		}
-		if (GLES1_CONFIG->max_texture_units > 2) {
-			glClientActiveTexture(GL_TEXTURE2);
-			glTexCoordPointer(3, coord_type, stride, base_ptr + ofs.pos);
-		}
-		glClientActiveTexture(GL_TEXTURE0);
-	} else if (!is_depth_only && !is_depth_alpha && GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE1);
-		glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
-		glClientActiveTexture(GL_TEXTURE0);
-	}
-
-	if (use_palette) {
-		glMatrixIndexPointerOES(1, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.m_idx);
-		glWeightPointerOES(1, coord_type, stride, base_ptr + ofs.weight);
-	}
-
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: vertex attribute pointers");
+	_batch_util_bind_interleaved_arrays(base_ptr, stride, is_depth_only, is_depth_alpha, p_has_color, true, use_palette);
 
 	// Issue draw call
 	if (gl_ibo != 0) {
@@ -4514,14 +4350,7 @@ bool RasterizerSceneGLES1::_batch_render_same_mesh_group(GLES1::SceneMaterialDat
 
 	const uint64_t input_mask = _set_rendering_input_mask<true>(p_material_data, first_surf, &p_batch);
 
-	// Reconstruct the view matrix
-	Transform3D view_matrix;
-	_gl_reconstruct_view_matrix(view_matrix, scene_state.ubo.view_matrix);
-
-	// Dispatch all draw ranges across the grouped item references.
-	const bool any_used_index_buffer = _batch_util_draw_surface_ranges(first_surf, input_mask, p_primitive, false, 0, 0, p_material_data, &p_batch, 0, nullptr, &view_matrix);
-
-	_batch_util_unbind_surface_static_arrays_and_ibo(first_surf, any_used_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
+	_batch_util_dispatch_static_surface(first_surf, input_mask, p_primitive, false, p_material_data, &p_batch, 0, nullptr, prev_cull_mode, prev_depth_draw, prev_depth_test);
 	return true;
 }
 
@@ -4567,86 +4396,12 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 	const bool is_depth_only = _batch_util_is_depth_only_fvf(bdata.fvf);
 	const bool is_depth_alpha = _batch_util_is_depth_alpha_fvf(bdata.fvf);
 	const uint32_t stride = bdata.unit_vertices.get_unit_size_bytes();
-
-	uint32_t client_flags = GL_CLIENT_STATE_VERTEX;
-	const bool use_color = (
-		!is_depth_only &&
-		bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE &&
-		(is_depth_alpha ? ((p_batch.flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) : (bdata.pass_mode != PASS_MODE_SHADOW))
-	);
-	if (is_depth_alpha) {
-		client_flags |= GL_CLIENT_STATE_TEXCOORD;
-		if (use_color) {
-			client_flags |= GL_CLIENT_STATE_COLOR;
-		}
-	} else if (!is_depth_only) {
-		client_flags |= GL_CLIENT_STATE_TEXCOORD | GL_CLIENT_STATE_NORMAL;
-		if (use_color) {
-			client_flags |= GL_CLIENT_STATE_COLOR;
-		}
-	}
-	_gl_set_client_states(client_flags);
-
-	if (GLES1_CONFIG->max_texture_units > 1) {
-		glClientActiveTexture(GL_TEXTURE1);
-		if (
-			!is_depth_only &&
-			!is_depth_alpha &&
-			bdata.pass_mode != PASS_MODE_SHADOW &&
-			bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
-			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
-		) {
-			glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-		} else {
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		if (GLES1_CONFIG->max_texture_units > 2) {
-			glClientActiveTexture(GL_TEXTURE2);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		if (GLES1_CONFIG->max_texture_units > 3) {
-			glClientActiveTexture(GL_TEXTURE3);
-			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-		}
-		glClientActiveTexture(GL_TEXTURE0);
-	}
+	const bool has_color = is_depth_alpha ? ((p_batch.flags & BatcherEnums::BTF_3D_USES_COLORS) != 0) : true;
 
 	GLMatrixPaletteScope palette_scope(true, &scene_state.matrix_palette_active);
 
 	const uint8_t *base_ptr = _batch_util_resolve_base_ptr(gl_vbo, p_batch.vbo_byte_offset);
-	const BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
-	const GLenum coord_type = _gl_is_fixed_coord_type();
-
-	glVertexPointer(3, coord_type, stride, base_ptr + ofs.pos);
-	if (is_depth_alpha) {
-		glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
-		if (use_color) {
-			glColorPointer(4, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.col);
-		}
-	} else if (!is_depth_only) {
-		glNormalPointer(GL_BYTE, stride, base_ptr + ofs.norm);
-		glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
-		if (use_color) {
-			glColorPointer(4, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.col);
-		}
-		if (
-			GLES1_CONFIG->max_texture_units > 1 &&
-			bdata.pass_mode != PASS_MODE_SHADOW_PROJECTION &&
-			bdata.pass_mode != PASS_MODE_LIGHT_PROJECTIVE
-		) {
-			glClientActiveTexture(GL_TEXTURE1);
-			glTexCoordPointer(2, coord_type, stride, base_ptr + ofs.uv);
-			glClientActiveTexture(GL_TEXTURE0);
-		}
-	}
-
-	glMatrixIndexPointerOES(1, GL_UNSIGNED_BYTE, stride, base_ptr + ofs.m_idx);
-	if (!is_depth_only) {
-		glWeightPointerOES(1, coord_type, stride, base_ptr + ofs.weight);
-	} else {
-		glDisableClientState(GL_WEIGHT_ARRAY_OES);
-	}
-	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_mpi: vertex attribute pointers");
+	_batch_util_bind_interleaved_arrays(base_ptr, stride, is_depth_only, is_depth_alpha, has_color, false, true);
 
 	if (gl_ibo != 0) {
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl_ibo);
@@ -4772,17 +4527,7 @@ void RasterizerSceneGLES1::render_single_item_immediate(const GeometryInstanceSu
 	}
 
 	const MultiMeshInstanceData mm = _get_multimesh_data(p_surface);
-
-	// Reconstruct the camera view matrix so other rendering passes that have
-	// mutated it never depend on whatever modelview matrix was left bound
-	// by a previous batch.
-	Transform3D view_matrix;
-	_gl_reconstruct_view_matrix(view_matrix, scene_state.ubo.view_matrix);
-
-	// Dispatch all hardware-safe draw ranges for this immediate surface.
-	const bool any_used_index_buffer = _batch_util_draw_surface_ranges(p_surface, input_mask, p_surface->primitive, true, 0, 0, pass_state.material, nullptr, instances, &mm, &view_matrix);
-
-	_batch_util_unbind_surface_static_arrays_and_ibo(p_surface, any_used_index_buffer, prev_cull_mode, prev_depth_draw, prev_depth_test);
+	_batch_util_dispatch_static_surface(p_surface, input_mask, p_surface->primitive, true, pass_state.material, nullptr, instances, &mm, prev_cull_mode, prev_depth_draw, prev_depth_test);
 }
 
 /* EDITOR DRAW */
