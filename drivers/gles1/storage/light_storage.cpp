@@ -1947,7 +1947,7 @@ void LightStorage::_free_directional_shadow_atlas() {
 	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 
 	if (directional_shadow.depth != 0) {
-		if (utils && utils->has_texture_data(directional_shadow.depth)) {
+		if (utils->has_texture_data(directional_shadow.depth)) {
 			utils->texture_free_data(directional_shadow.depth);
 		} else {
 			glDeleteTextures(1, &directional_shadow.depth);
@@ -1956,7 +1956,7 @@ void LightStorage::_free_directional_shadow_atlas() {
 	}
 
 	if (directional_shadow.color != 0) {
-		if (utils && utils->has_texture_data(directional_shadow.color)) {
+		if (utils->has_texture_data(directional_shadow.color)) {
 			utils->texture_free_data(directional_shadow.color);
 		} else {
 			glDeleteTextures(1, &directional_shadow.color);

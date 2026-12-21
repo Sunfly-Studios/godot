@@ -264,6 +264,7 @@ void RasterizerSceneGLES1::_gl_rsii_bind_position_texcoords(const GeometryInstan
 	}
 
 	if (!ver || (proj_vbo == 0 && proj_ptr == nullptr)) {
+		// Nothing to do if we find nothing...
 		return;
 	}
 
@@ -274,11 +275,16 @@ void RasterizerSceneGLES1::_gl_rsii_bind_position_texcoords(const GeometryInstan
 	}
 
 	const GLES1::Mesh::Surface::Attrib &v_attrib = ver->attribs[RS::ARRAY_VERTEX];
-	const size_t byte_offset = (static_cast<size_t>(v_attrib.offset) +
-			(static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(v_attrib.stride)));
-	const void *v_ofs_ptr = (proj_vbo != 0)
-			? reinterpret_cast<const void *>(static_cast<uintptr_t>(byte_offset))
-			: reinterpret_cast<const void *>(proj_ptr + byte_offset);
+	const size_t byte_offset = (
+		static_cast<size_t>(v_attrib.offset) +
+		(static_cast<size_t>(p_vertex_offset) * static_cast<size_t>(v_attrib.stride))
+	);
+	const void *v_ofs_ptr = nullptr;
+	if (proj_vbo != 0) {
+		v_ofs_ptr = reinterpret_cast<const void *>(static_cast<uintptr_t>(byte_offset));
+	} else {
+		v_ofs_ptr = reinterpret_cast<const void *>(proj_ptr + byte_offset);
+	}
 
 	// Route 3D vertex positions into TU1..p_max_tu so hardware GL_TEXTURE matrices
 	// project local vertices into light/shadow clip-space.
