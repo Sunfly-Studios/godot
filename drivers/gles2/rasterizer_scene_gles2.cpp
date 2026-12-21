@@ -1193,6 +1193,7 @@ void RasterizerSceneGLES2::_update_sky_radiance(RID p_env, const Projection &p_p
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES2::TIME, (float)time, shader_data->version, SkyShaderGLES2::MODE_CUBEMAP, sky_spec);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES2::PROJECTION, cm.columns[2][0], cm.columns[0][0], cm.columns[2][1], cm.columns[1][1], shader_data->version, SkyShaderGLES2::MODE_CUBEMAP, sky_spec);
 		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES2::LUMINANCE_MULTIPLIER, p_sky_energy_multiplier, shader_data->version, SkyShaderGLES2::MODE_CUBEMAP, sky_spec);
+		material_storage->shaders.sky_shader.version_set_uniform(SkyShaderGLES2::EXPOSURE, 1.0f, shader_data->version, SkyShaderGLES2::MODE_CUBEMAP, sky_spec);
 
 		_bind_sky_directional_lights(shader_data->version, SkyShaderGLES2::MODE_CUBEMAP, sky_spec);
 
@@ -3368,21 +3369,26 @@ void RasterizerSceneGLES2::_setup_environment(const RenderDataGLES2 *p_render_da
 			scene_state.ubo.ambient_light_color_energy[0] = color.r * bg_energy_multiplier;
 			scene_state.ubo.ambient_light_color_energy[1] = color.g * bg_energy_multiplier;
 			scene_state.ubo.ambient_light_color_energy[2] = color.b * bg_energy_multiplier;
+			scene_state.ubo.ambient_light_color_energy[3] = bg_energy_multiplier;
+			scene_state.ubo.ambient_color_sky_mix = 0.0f;
 			scene_state.ubo.use_ambient_light = 1;
 			scene_state.ubo.use_ambient_cubemap = 0;
 		} else {
-			float energy = environment_get_ambient_light_energy(p_render_data->environment);
+			const bool bg_is_sky = (ambient_src == RS::ENV_AMBIENT_SOURCE_BG && env_bg == RS::ENV_BG_SKY);
+			float energy = bg_is_sky ? bg_energy_multiplier : environment_get_ambient_light_energy(p_render_data->environment);
 			Color color = environment_get_ambient_light(p_render_data->environment);
 			color = color.srgb_to_linear();
 			scene_state.ubo.ambient_light_color_energy[0] = color.r * energy;
 			scene_state.ubo.ambient_light_color_energy[1] = color.g * energy;
 			scene_state.ubo.ambient_light_color_energy[2] = color.b * energy;
+			scene_state.ubo.ambient_light_color_energy[3] = energy;
+			scene_state.ubo.ambient_color_sky_mix = bg_is_sky ? 1.0f : environment_get_ambient_sky_contribution(p_render_data->environment);
 
 			Basis sky_transform = environment_get_sky_orientation(p_render_data->environment);
 			sky_transform = sky_transform.inverse() * p_render_data->cam_transform.basis;
 			_gl_basis_to_array(sky_transform, scene_state.ubo.radiance_inverse_xform);
 
-			scene_state.ubo.use_ambient_cubemap = ((ambient_src == RS::ENV_AMBIENT_SOURCE_BG && env_bg == RS::ENV_BG_SKY) || ambient_src == RS::ENV_AMBIENT_SOURCE_SKY) ? 1 : 0;
+			scene_state.ubo.use_ambient_cubemap = (bg_is_sky || ambient_src == RS::ENV_AMBIENT_SOURCE_SKY) ? 1 : 0;
 			scene_state.ubo.use_ambient_light = (scene_state.ubo.use_ambient_cubemap || ambient_src == RS::ENV_AMBIENT_SOURCE_COLOR) ? 1 : 0;
 		}
 

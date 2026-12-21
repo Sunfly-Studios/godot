@@ -184,7 +184,8 @@ void main() {
 	}
 
 	color *= luminance_multiplier;
-	
+
+#ifndef USE_CUBEMAP_PASS
 	// Convert to Linear for tonemapping so color matches scene shader better
 	color = srgb_to_linear(color);
 	color *= exposure;
@@ -200,6 +201,7 @@ void main() {
 #ifdef USE_COLOR_CORRECTION
 	color = apply_color_correction(color, color_correction);
 #endif
+#endif // !USE_CUBEMAP_PASS
 
 	highp vec4 frag_color = vec4(color, alpha);
 
