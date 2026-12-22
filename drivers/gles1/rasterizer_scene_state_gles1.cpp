@@ -454,12 +454,12 @@ void RasterizerSceneGLES1::_gl_bind_lightmap(const GeometryInstanceSurface *p_su
 	}
 
 	if (
-			GLES1_CONFIG->max_texture_units <= 1 ||
-			scene_state.is_additive_pass ||
-			(bdata.pass_mode != PASS_MODE_COLOR && bdata.pass_mode != PASS_MODE_COLOR_TRANSPARENT) ||
-			!p_surface ||
-			!p_surface->owner ||
-			!p_surface->owner->lightmap_instance.is_valid()) {
+		GLES1_CONFIG->max_texture_units <= 1 ||
+		scene_state.is_additive_pass ||
+		(bdata.pass_mode != PASS_MODE_COLOR && bdata.pass_mode != PASS_MODE_COLOR_TRANSPARENT) ||
+		!p_surface ||
+		!p_surface->owner ||
+		!p_surface->owner->lightmap_instance.is_valid()) {
 		return;
 	}
 
@@ -474,10 +474,11 @@ void RasterizerSceneGLES1::_gl_bind_lightmap(const GeometryInstanceSurface *p_su
 	}
 
 	GLES1::TextureStorage::get_singleton()->texture_bind_and_validate(
-			lm->light_texture,
-			GL_TEXTURE1,
-			RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR,
-			RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED);
+		lm->light_texture,
+		GL_TEXTURE1,
+		RS::CANVAS_ITEM_TEXTURE_FILTER_LINEAR,
+		RS::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED
+	);
 
 	if (GLES1_CONFIG->support_texture_env_combine) {
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);

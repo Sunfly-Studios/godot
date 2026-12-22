@@ -632,6 +632,7 @@ void RasterizerSceneGLES1::_render_positional_light_projective(RenderListParamet
 	scene_state.active_chunk_light_count = 1;
 	scene_state.active_chunk_directional_mask = 0;
 	scene_state.active_chunk_positional_mask = 1U;
+	scene_state.active_chunk_light_bounds[0] = light_bounds;
 	scene_state.active_chunk_static_mask = (ld.bake_mode == RS::LIGHT_BAKE_STATIC) ? 1U : 0U;
 	{
 		const bool is_spot = (p_light.type == RS::LIGHT_SPOT);
