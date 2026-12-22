@@ -447,6 +447,14 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 
 			plane_near[3] = -split_near;
 			plane_far[3] = split_far;
+
+			scene_state.has_active_split_z_slab = true;
+			scene_state.active_split_z_has_far = true;
+			scene_state.active_split_z_near = split_near;
+			scene_state.active_split_z_far = split_far;
+			scene_state.active_split_view_matrix = p_render_data->inv_cam_transform;
+		} else {
+			scene_state.has_active_split_z_slab = false;
 		}
 
 		GLClipPlaneScope clip_scope(false, plane_near, plane_far);
@@ -468,10 +476,17 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		if (use_omni_clip) {
 			GLES1::LightInstance *li = scene_state.omni_light_sort[p_light.index].instance;
 			_compute_omni_face_clip_planes(li->shadow_transform[split].transform, omni_planes);
+			scene_state.has_active_omni_face_planes = true;
+			memcpy(scene_state.active_omni_face_planes, omni_planes, sizeof(omni_planes));
+		} else {
+			scene_state.has_active_omni_face_planes = false;
 		}
 		GLOmniClipPlaneScope omni_clip_scope(use_omni_clip, omni_planes);
 
 		_render_list_template<p_pass_mode>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
+
+		scene_state.has_active_split_z_slab = false;
+		scene_state.has_active_omni_face_planes = false;
 
 		if (use_proj_tex) {
 			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_light_shadows: projective texturing execution");
@@ -495,11 +510,18 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 		glMatrixMode(GL_MODELVIEW);
 		GLES1::Router::load_matrix(_gl_load_transform(p_render_data->inv_cam_transform));
 
+		scene_state.has_active_split_z_slab = true;
+		scene_state.active_split_z_has_far = false;
+		scene_state.active_split_z_near = last_split_far;
+		scene_state.active_split_view_matrix = p_render_data->inv_cam_transform;
+
 		if (p_alpha_pass) {
 			_render_list_template<PASS_MODE_COLOR_TRANSPARENT>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 		} else {
 			_render_list_template<PASS_MODE_COLOR>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
 		}
+
+		scene_state.has_active_split_z_slab = false;
 
 		glDisable(GL_CLIP_PLANE0);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_light_shadows: glDisable GL_CLIP_PLANE0 far unshadowed pass");
@@ -507,6 +529,8 @@ void RasterizerSceneGLES1::_render_light_shadows(RenderListParameters *p_params,
 
 	// Clean up
 	scene_state.has_active_light_bounds = false;
+	scene_state.has_active_omni_face_planes = false;
+	scene_state.has_active_split_z_slab = false;
 	scene_state.active_chunk_light_count = 0;
 	scene_state.active_chunk_directional_mask = 0;
 	scene_state.active_chunk_positional_mask = 0;

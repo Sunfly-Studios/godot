@@ -890,10 +890,56 @@ AABB RasterizerSceneGLES1::_compute_positional_light_aabb(const LightData &p_lig
 }
 
 bool RasterizerSceneGLES1::_is_aabb_culled_by_active_light(const AABB &p_aabb) const {
-	if (!scene_state.is_additive_pass || !scene_state.has_active_light_bounds) {
+	if (!scene_state.is_additive_pass) {
 		return false;
 	}
-	return !scene_state.active_light_bounds.intersects(p_aabb);
+
+	if (scene_state.has_active_light_bounds && !scene_state.active_light_bounds.intersects(p_aabb)) {
+		return true;
+	}
+
+	if (scene_state.has_active_omni_face_planes) {
+		// Reject AABBs completely outside any of the 4 world-space omni face pyramid planes.
+		const Vector3 aabb_min = p_aabb.position;
+		const Vector3 aabb_max = p_aabb.position + p_aabb.size;
+		for (int i = 0; i < 4; i++) {
+			const float nx = scene_state.active_omni_face_planes[i][0];
+			const float ny = scene_state.active_omni_face_planes[i][1];
+			const float nz = scene_state.active_omni_face_planes[i][2];
+			const float d = scene_state.active_omni_face_planes[i][3];
+			const float px = (nx >= 0.0f) ? aabb_max.x : aabb_min.x;
+			const float py = (ny >= 0.0f) ? aabb_max.y : aabb_min.y;
+			const float pz = (nz >= 0.0f) ? aabb_max.z : aabb_min.z;
+			if ((nx * px + ny * py + nz * pz + d) < 0.0f) {
+				return true;
+			}
+		}
+	}
+
+	if (scene_state.has_active_split_z_slab) {
+		// Project world-space AABB onto the camera view-space Z axis to cull against [split_near, split_far].
+		const Vector3 half_extents = p_aabb.size * 0.5f;
+		const Vector3 center = p_aabb.position + half_extents;
+		const Vector3 &view_z_row = scene_state.active_split_view_matrix.basis.rows[2];
+		const float center_z = view_z_row.dot(center) + scene_state.active_split_view_matrix.origin.z;
+		const float extent_z = (
+			Math::abs(view_z_row.x) * half_extents.x +
+			Math::abs(view_z_row.y) * half_extents.y +
+			Math::abs(view_z_row.z) * half_extents.z
+		);
+		const float min_eye_z = center_z - extent_z;
+		const float max_eye_z = center_z + extent_z;
+
+		// Split [split_near, split_far] corresponds to eye_z in [-split_far, -split_near].
+		if (min_eye_z > -scene_state.active_split_z_near) {
+			return true;
+		}
+		if (scene_state.active_split_z_has_far && max_eye_z < -scene_state.active_split_z_far) {
+			return true;
+		}
+	}
+
+	return false;
 }
 
 uint32_t RasterizerSceneGLES1::_compute_active_light_mask_for_aabb(const AABB &p_aabb, bool p_uses_lightmap) const {
@@ -943,6 +989,9 @@ void RasterizerSceneGLES1::_set_active_light_enable_mask(uint32_t p_desired_mask
 bool RasterizerSceneGLES1::_apply_active_light_mask_for_aabb(const AABB &p_aabb, bool p_uses_lightmap) {
 	if (!scene_state.is_additive_pass || scene_state.active_chunk_light_count == 0) {
 		return true;
+	}
+	if (_is_aabb_culled_by_active_light(p_aabb)) {
+		return false;
 	}
 	if (scene_state.active_chunk_positional_mask == 0 && !(p_uses_lightmap && scene_state.active_chunk_static_mask != 0)) {
 		return true;
@@ -1002,8 +1051,10 @@ void RasterizerSceneGLES1::SceneState::reset_gl_state() {
 	}
 	projective_light.active = false;
 	projective_light.active_tu_count = 0;
+	has_active_omni_face_planes = false;
+	has_active_split_z_slab = false;
+	active_split_z_has_far = false;
 	base_pass_directional_light_mask = 0;
-	active_chunk_static_mask = 0;
 	current_lightmap_active = false;
 	current_lighting_enabled = false;
 	prev_lightmap_lighting_enabled = false;

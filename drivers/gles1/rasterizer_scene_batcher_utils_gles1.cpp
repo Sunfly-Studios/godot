@@ -394,11 +394,22 @@ void RasterizerSceneGLES1::_batch_util_bind_interleaved_arrays(const uint8_t *p_
 	// (TU1 for multi-texture/shadow map, TU2 for Z-bound gradient, TU1..TU3 for projective lighting).
 	_batch_util_setup_secondary_texcoord_states(p_is_depth_only, p_is_depth_alpha, p_allow_projective_texcoords);
 
-	const BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
+	BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
+	const bool is_quantized = _render_item_state.curr_batch && _render_item_state.curr_batch->use_quantized_pos;
+	if (is_quantized) {
+		// Quantised positions occupy must be offset by the delta
+		ofs.norm -= BatchType::QUANT_POS_BYTE_DELTA;
+		ofs.uv -= BatchType::QUANT_POS_BYTE_DELTA;
+		ofs.uv2 -= BatchType::QUANT_POS_BYTE_DELTA;
+		ofs.col -= BatchType::QUANT_POS_BYTE_DELTA;
+		ofs.m_idx -= BatchType::QUANT_POS_BYTE_DELTA;
+		ofs.weight -= BatchType::QUANT_POS_BYTE_DELTA;
+	}
 	const GLenum coord_type = _gl_is_fixed_coord_type();
+	const GLenum pos_type = is_quantized ? GL_SHORT : coord_type;
 
 	// Bind interleaved attribute pointers for position, quantized SNORM8 normal, UV, and RGBA8 color.
-	glVertexPointer(3, coord_type, p_stride, p_base_ptr + ofs.pos);
+	glVertexPointer(3, pos_type, p_stride, p_base_ptr + ofs.pos);
 
 	if (p_is_depth_alpha) {
 		glTexCoordPointer(2, coord_type, p_stride, p_base_ptr + ofs.uv);
@@ -421,15 +432,15 @@ void RasterizerSceneGLES1::_batch_util_bind_interleaved_arrays(const uint8_t *p_
 			const uint32_t max_proj_tu = MIN(scene_state.projective_light.active_tu_count, static_cast<uint32_t>(GLES1_CONFIG->max_texture_units - 1));
 			for (uint32_t tu = 1; tu <= max_proj_tu && tu <= 3U; tu++) {
 				glClientActiveTexture(GL_TEXTURE0 + tu);
-				glTexCoordPointer(3, coord_type, p_stride, p_base_ptr + ofs.pos);
+				glTexCoordPointer(3, pos_type, p_stride, p_base_ptr + ofs.pos);
 			}
 			glClientActiveTexture(GL_TEXTURE0);
 		} else if (p_allow_projective_texcoords && bdata.pass_mode == PASS_MODE_SHADOW_PROJECTION) {
 			glClientActiveTexture(GL_TEXTURE1);
-			glTexCoordPointer(3, coord_type, p_stride, p_base_ptr + ofs.pos);
+			glTexCoordPointer(3, pos_type, p_stride, p_base_ptr + ofs.pos);
 			if (GLES1_CONFIG->max_texture_units > 2) {
 				glClientActiveTexture(GL_TEXTURE2);
-				glTexCoordPointer(3, coord_type, p_stride, p_base_ptr + ofs.pos);
+				glTexCoordPointer(3, pos_type, p_stride, p_base_ptr + ofs.pos);
 			}
 			glClientActiveTexture(GL_TEXTURE0);
 		} else if (
@@ -913,8 +924,59 @@ bool RasterizerSceneGLES1::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_p
 		return false;
 	}
 
+	r_pool.vbo_capacity_bytes = p_vbo_bytes;
+	r_pool.ibo_capacity_bytes = p_ibo_bytes;
 	utils->vram_gov_record_alloc(p_domain, slab_bytes);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_allocate_vbo_pool: pool_allocation");
+	return true;
+}
+
+bool RasterizerSceneGLES1::_batch_util_grow_transient_pool(BatchType::VBOPool &r_pool, uint32_t p_new_vbo_bytes, uint32_t p_new_ibo_bytes) {
+	if (!GLES1_CONFIG->support_vbo || r_pool.gl_vertex_buffer == 0 || r_pool.gl_index_buffer == 0) {
+		return false;
+	}
+
+	const uint32_t target_vbo = MAX(r_pool.vbo_capacity_bytes, p_new_vbo_bytes);
+	const uint32_t target_ibo = MAX(r_pool.ibo_capacity_bytes, p_new_ibo_bytes);
+	const uint64_t old_bytes = static_cast<uint64_t>(r_pool.vbo_capacity_bytes) + static_cast<uint64_t>(r_pool.ibo_capacity_bytes);
+	const uint64_t new_bytes = static_cast<uint64_t>(target_vbo) + static_cast<uint64_t>(target_ibo);
+	if (new_bytes <= old_bytes) {
+		return true;
+	}
+
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+	const uint64_t delta_bytes = new_bytes - old_bytes;
+	if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_TRANSIENT, delta_bytes)) {
+		return false;
+	}
+
+	if (target_vbo > r_pool.vbo_capacity_bytes) {
+		glBindBuffer(GL_ARRAY_BUFFER, r_pool.gl_vertex_buffer);
+		glBufferData(GL_ARRAY_BUFFER, target_vbo, nullptr, GL_DYNAMIC_DRAW);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			utils->vram_gov_report_oom(target_vbo, delta_bytes);
+			return false;
+		}
+		glBindBuffer(GL_ARRAY_BUFFER, 0);
+		utils->vram_gov_record_resize(VRAM_DOMAIN_SCENE_TRANSIENT, r_pool.vbo_capacity_bytes, target_vbo);
+		r_pool.vbo_capacity_bytes = target_vbo;
+	}
+
+	if (target_ibo > r_pool.ibo_capacity_bytes) {
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, r_pool.gl_index_buffer);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, target_ibo, nullptr, GL_DYNAMIC_DRAW);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			utils->vram_gov_report_oom(target_ibo, delta_bytes);
+			return false;
+		}
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+		utils->vram_gov_record_resize(VRAM_DOMAIN_SCENE_TRANSIENT, r_pool.ibo_capacity_bytes, target_ibo);
+		r_pool.ibo_capacity_bytes = target_ibo;
+	}
+
+	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_util_grow_transient_pool: grow transient slab");
 	return true;
 }
 

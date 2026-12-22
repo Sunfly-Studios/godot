@@ -375,6 +375,7 @@ private:
 		// Independent per-frame transform tracking for MPI dynamic detection.
 		mutable uint32_t prev_frame_transform_hash = 0;
 		mutable uint64_t last_transform_frame = 0;
+		mutable uint8_t dynamic_cooldown_frames = 0;
 		mutable bool is_dynamic_frame = false;
 
 		void *surface = nullptr;
@@ -837,6 +838,7 @@ private:
 	/* BATCH VBO POOL LIFECYCLE */
 
 	bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT);
+	bool _batch_util_grow_transient_pool(BatchType::VBOPool &r_pool, uint32_t p_new_vbo_bytes, uint32_t p_new_ibo_bytes);
 	bool _batch_util_resolve_batch_buffers(const BatchType::Batch3D *p_batch, GLuint &r_gl_vbo, GLuint &r_gl_ibo);
 	const uint8_t *_batch_util_resolve_base_ptr(GLuint &r_gl_vbo, const uint32_t &r_offset);
 	void _batch_util_reset_vbo_pools();
@@ -1051,6 +1053,17 @@ private:
 		bool is_additive_pass = false;
 		bool has_active_light_bounds = false;
 		AABB active_light_bounds;
+
+		// Per-face omni pyramid half-spaces (world space) for 6-face shadow culling.
+		bool has_active_omni_face_planes = false;
+		GLfloat active_omni_face_planes[4][4] = {};
+
+		// Per-split directional view-space Z-slab bounds for cascade and far-pass culling.
+		bool has_active_split_z_slab = false;
+		bool active_split_z_has_far = false;
+		float active_split_z_near = 0.0f;
+		float active_split_z_far = 0.0f;
+		Transform3D active_split_view_matrix;
 
 		// Light chunks
 		static constexpr uint32_t MAX_CHUNK_LIGHTS = 32;

@@ -775,6 +775,9 @@ void ShaderGLES2::_clear_version(Version *p_version) {
 
 	for (int i = 0; i < variant_count; i++) {
 		for (OAHashMap<uint64_t, Version::Specialization>::Iterator it = p_version->variants[i].iter(); it.valid; it = p_version->variants[i].next_iter(it)) {
+			if (current_shader == it.value) {
+				current_shader = nullptr;
+			}
 			if (it.value->vert_id != 0) {
 				glDeleteShader(it.value->vert_id);
 				it.value->vert_id = 0;

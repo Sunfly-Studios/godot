@@ -787,6 +787,7 @@ void RasterizerSceneGLES1::_remove_cached_surface(GeometryInstanceSurface *p_sur
 	p_surface->cached_transform_hash = 0;
 	p_surface->prev_frame_transform_hash = 0;
 	p_surface->last_transform_frame = 0;
+	p_surface->dynamic_cooldown_frames = 0;
 	p_surface->is_dynamic_frame = false;
 
 	if (p_surface->gizmo_cached) {
@@ -958,6 +959,7 @@ void RasterizerSceneGLES1::_geometry_instance_add_surface_with_material(Geometry
 	surf->cached_transform_hash = 0;
 	surf->prev_frame_transform_hash = 0;
 	surf->last_transform_frame = 0;
+	surf->dynamic_cooldown_frames = 0;
 	surf->is_dynamic_frame = false;
 
 	surf->owner = ginstance;
@@ -3537,39 +3539,10 @@ bool RasterizerSceneGLES1::batch_try_reuse_cached_vbo_slot_3d(BatchType::Batch3D
 		return false;
 	}
 
-	// Fast-path: check current sequential slot cursor first.
-	if (bdata.current_vbo_index < bdata.vbo_pool.size()) {
-		const BatchType::VBOPool &pool = bdata.vbo_pool[bdata.current_vbo_index];
-		if (pool.gl_vertex_buffer != 0 && pool.gl_index_buffer != 0) {
-			if (bdata.current_vbo_slot_index < pool.cached_slots.size()) {
-				const BatchType::CachedBatchSlot3D &slot = pool.cached_slots[bdata.current_vbo_slot_index];
-				if (
-					slot.content_hash == p_content_hash &&
-					slot.vbo_byte_offset == bdata.current_vbo_byte_offset &&
-					slot.ibo_byte_offset == bdata.current_ibo_byte_offset
-				) {
-					r_batch.use_transient_vbo = false;
-					r_batch.vbo_index = bdata.current_vbo_index;
-					r_batch.vbo_byte_offset = slot.vbo_byte_offset;
-					r_batch.ibo_byte_offset = slot.ibo_byte_offset;
-					r_batch.num_verts = slot.num_verts;
-					r_batch.num_indices = slot.num_indices;
-					r_batch.fvf = slot.fvf;
-					r_batch.flags = slot.flags;
-
-					bdata.vbo_pool[bdata.current_vbo_index].last_used_frame = RSG::rasterizer->get_frame_number();
-					bdata.current_vbo_byte_offset += slot.aligned_vbo_bytes;
-					bdata.current_ibo_byte_offset += slot.aligned_ibo_bytes;
-					bdata.current_vbo_slot_index++;
-					return true;
-				}
-			}
-		}
-	}
-
 	// Search all existing valid VBO pools for any cached slot with matching the hash.
 	// This allows 32-instance Tier 4 MultiMesh chunks and depth-reordered static batches
 	// to share or reuse already-uploaded VBO data without re-uploading or invalidating the pool.
+	// Cache hits never mutate slab bump cursors because free-list reuse decouples slot indices from byte offsets.
 	const BatchType::CachedSlotLocation3D *loc = bdata.vbo_slot_lookup.find(p_content_hash);
 	if (loc && loc->pool_index < bdata.vbo_pool.size()) {
 		const uint32_t p = loc->pool_index;
@@ -3583,7 +3556,9 @@ bool RasterizerSceneGLES1::batch_try_reuse_cached_vbo_slot_3d(BatchType::Batch3D
 			search_pool.cached_slots[s].content_hash == p_content_hash
 		) {
 			const BatchType::CachedBatchSlot3D &slot = search_pool.cached_slots[s];
-			search_pool.last_used_frame = RSG::rasterizer->get_frame_number();
+			const uint64_t frame_num = RSG::rasterizer->get_frame_number();
+			search_pool.last_used_frame = frame_num;
+			search_pool.cached_slots[s].last_used_frame = frame_num;
 			r_batch.use_transient_vbo = false;
 			r_batch.vbo_index = p;
 			r_batch.vbo_byte_offset = slot.vbo_byte_offset;
@@ -3592,19 +3567,9 @@ bool RasterizerSceneGLES1::batch_try_reuse_cached_vbo_slot_3d(BatchType::Batch3D
 			r_batch.num_indices = slot.num_indices;
 			r_batch.fvf = slot.fvf;
 			r_batch.flags = slot.flags;
-
-			// Advance the write cursor past this slot if it resides in the active pool
-			// so subsequent new uploads append cleanly after it.
-			if (p == bdata.current_vbo_index && s >= bdata.current_vbo_slot_index) {
-				bdata.current_vbo_byte_offset = slot.vbo_byte_offset + slot.aligned_vbo_bytes;
-				bdata.current_ibo_byte_offset = slot.ibo_byte_offset + slot.aligned_ibo_bytes;
-				bdata.current_vbo_slot_index = s + 1;
-			} else if (p > bdata.current_vbo_index) {
-				bdata.current_vbo_index = p;
-				bdata.current_vbo_byte_offset = slot.vbo_byte_offset + slot.aligned_vbo_bytes;
-				bdata.current_ibo_byte_offset = slot.ibo_byte_offset + slot.aligned_ibo_bytes;
-				bdata.current_vbo_slot_index = s + 1;
-			}
+			r_batch.use_quantized_pos = slot.use_quantized_pos;
+			r_batch.quant_origin = slot.quant_origin;
+			r_batch.quant_scale = slot.quant_scale;
 			return true;
 		}
 
@@ -3628,7 +3593,14 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 	}
 
 	// Convert staged 3D vertices to GLfixed on CL
-	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl && bdata.total_verts > 0) {
+	if (
+		GLES1_CONFIG->is_common_lite &&
+		!GLES1_CONFIG->is_desktop_gl &&
+		bdata.total_verts > 0 &&
+
+		// ES-CL doesn't require quantisation and will break things
+		!r_batch.use_quantized_pos
+	) {
 		const BatchFVFOffsetsGLES1 ofs = _batch_util_get_fvf_offsets(bdata.fvf);
 		const bool is_depth_only = _batch_util_is_depth_only_fvf(bdata.fvf);
 		const bool has_uv = !is_depth_only;
@@ -3696,18 +3668,33 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		return true;
 	}
 
-	// Route uncached/transient batches (content_hash == 0) into the fixed-size
+	// Route uncached/transient batches (content_hash == 0) into the tiered
 	// per-frame transient ring buffer so one-off dynamic uploads never pollute
 	// or grow the persistent VBO cache pool.
 	if (p_content_hash == 0 && !GLES1_CONFIG->is_android_emulator) {
-		// Advance to the next ring slab if this batch overflows the remaining space.
+		// Record per-pass transient demand so future ring slots grow cleanly at offset 0.
+		bdata.transient_pass_vbo_bytes += aligned_vbo_bytes;
+		bdata.transient_pass_ibo_bytes += aligned_ibo_bytes;
+		if (bdata.transient_pass_vbo_bytes > bdata.transient_high_water_vbo_bytes) {
+			bdata.transient_high_water_vbo_bytes = MIN(bdata.transient_pass_vbo_bytes, max_vbo_bytes);
+		}
+		if (bdata.transient_pass_ibo_bytes > bdata.transient_high_water_ibo_bytes) {
+			bdata.transient_high_water_ibo_bytes = MIN(bdata.transient_pass_ibo_bytes, max_ibo_bytes);
+		}
+
+		BatchType::VBOPool &cur_ring = bdata.transient_vbo_ring[bdata.transient_ring_frame_index];
+		const bool has_existing_data = (bdata.transient_vbo_byte_offset > 0 || bdata.transient_ibo_byte_offset > 0);
+
+		// Never orphan/grow a slot that already holds earlier batches from this pass
+		// because multi-pass lighting replays still read them. Advance to the next slot instead.
 		if (
-			(bdata.transient_vbo_byte_offset + aligned_vbo_bytes > max_vbo_bytes) ||
-			(bdata.transient_ibo_byte_offset + aligned_ibo_bytes > max_ibo_bytes)
+			has_existing_data &&
+			((bdata.transient_vbo_byte_offset + aligned_vbo_bytes > cur_ring.vbo_capacity_bytes) ||
+				(bdata.transient_ibo_byte_offset + aligned_ibo_bytes > cur_ring.ibo_capacity_bytes))
 		) {
 			bdata.transient_ring_advances_in_pass++;
 			if (bdata.transient_ring_advances_in_pass >= BatchType::BatchData3D::TRANSIENT_RING_SIZE) {
-				// Fixed-size transient ring exhausted for this pass. Demote to SMDD/SMSG.
+				// Transient ring exhausted for this pass. Demote to SMDD/SMSG.
 				return false;
 			}
 			bdata.advance_transient_ring();
@@ -3716,21 +3703,43 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		const uint32_t transient_slot_idx = bdata.transient_ring_frame_index;
 		BatchType::VBOPool &ring = bdata.transient_vbo_ring[transient_slot_idx];
 
-		// Lazily allocate the VBO/IBO pair for this frame's ring slot on first use.
+		const uint32_t desired_vbo_bytes = BatchType::BatchData3D::compute_transient_tier_bytes(
+			MAX(aligned_vbo_bytes, bdata.transient_high_water_vbo_bytes),
+			BatchType::BatchData3D::TRANSIENT_INITIAL_VBO_BYTES,
+			max_vbo_bytes
+		);
+		const uint32_t desired_ibo_bytes = BatchType::BatchData3D::compute_transient_tier_bytes(
+			MAX(aligned_ibo_bytes, bdata.transient_high_water_ibo_bytes),
+			BatchType::BatchData3D::TRANSIENT_INITIAL_IBO_BYTES,
+			max_ibo_bytes
+		);
+
+		// Lazily allocate the VBO/IBO pair for this frame's ring slot at the minimal tier.
 		if (ring.gl_vertex_buffer == 0 || ring.gl_index_buffer == 0) {
-			if (unlikely(!_batch_util_allocate_vbo_pool(ring, max_vbo_bytes, max_ibo_bytes, VRAM_DOMAIN_SCENE_TRANSIENT))) {
+			if (unlikely(!_batch_util_allocate_vbo_pool(ring, desired_vbo_bytes, desired_ibo_bytes, VRAM_DOMAIN_SCENE_TRANSIENT))) {
 				return false;
+			}
+		} else if (
+			bdata.transient_vbo_byte_offset == 0 &&
+			bdata.transient_ibo_byte_offset == 0 &&
+			(desired_vbo_bytes > ring.vbo_capacity_bytes || desired_ibo_bytes > ring.ibo_capacity_bytes)
+		) {
+			// Safe to grow at offset 0 before any batches in this pass reference the slot.
+			if (unlikely(!_batch_util_grow_transient_pool(ring, desired_vbo_bytes, desired_ibo_bytes))) {
+				if (aligned_vbo_bytes > ring.vbo_capacity_bytes || aligned_ibo_bytes > ring.ibo_capacity_bytes) {
+					return false;
+				}
 			}
 		}
 
 		// Ring slots are already rotated per frame, upload directly.
 		glBindBuffer(GL_ARRAY_BUFFER, ring.gl_vertex_buffer);
-		const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(max_vbo_bytes, bdata.transient_vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+		const bool vbo_ok = _batch_buffer_orphan_and_upload_3d(ring.vbo_capacity_bytes, bdata.transient_vbo_byte_offset, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
 
 		bool ibo_ok = false;
 		if (likely(vbo_ok)) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ring.gl_index_buffer);
-			ibo_ok = _batch_buffer_orphan_and_upload_3d(max_ibo_bytes, bdata.transient_ibo_byte_offset, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+			ibo_ok = _batch_buffer_orphan_and_upload_3d(ring.ibo_capacity_bytes, bdata.transient_ibo_byte_offset, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
 		}
 
 		glBindBuffer(GL_ARRAY_BUFFER, 0);
@@ -3750,49 +3759,105 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 	}
 
 	r_batch.use_transient_vbo = false;
+	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
+	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
+	const uint64_t slab_bytes = static_cast<uint64_t>(max_vbo_bytes) + static_cast<uint64_t>(max_ibo_bytes);
+
 	if (GLES1_CONFIG->is_android_emulator) {
 		bdata.current_vbo_byte_offset = 0;
 		bdata.current_ibo_byte_offset = 0;
 		bdata.current_vbo_slot_index = 0;
 	} else {
-		// If the current pool still has valid cached slots from earlier this frame or last frame,
-		// append after the last cached slot.
-		if (
-			bdata.current_vbo_index < bdata.vbo_pool.size() &&
-			bdata.current_vbo_slot_index < bdata.vbo_pool[bdata.current_vbo_index].cached_slots.size()
-		) {
-			const BatchType::VBOPool &cur_pool = bdata.vbo_pool[bdata.current_vbo_index];
-			const BatchType::CachedBatchSlot3D &last_slot = cur_pool.cached_slots[cur_pool.cached_slots.size() - 1];
-			bdata.current_vbo_byte_offset = last_slot.vbo_byte_offset + last_slot.aligned_vbo_bytes;
-			bdata.current_ibo_byte_offset = last_slot.ibo_byte_offset + last_slot.aligned_ibo_bytes;
-			bdata.current_vbo_slot_index = cur_pool.cached_slots.size();
+		// Scan existing live slabs using their authoritative bump watermarks
+		// so free-list reuse never rewinds an append offset over live slots.
+		uint32_t target_pool_idx = bdata.vbo_pool.size();
+		for (uint32_t p = 0; p < bdata.vbo_pool.size(); p++) {
+			const BatchType::VBOPool &cand = bdata.vbo_pool[p];
+			if (
+				cand.gl_vertex_buffer != 0 &&
+				cand.gl_index_buffer != 0 &&
+				(cand.vbo_bump_offset + aligned_vbo_bytes <= max_vbo_bytes) &&
+				(cand.ibo_bump_offset + aligned_ibo_bytes <= max_ibo_bytes)
+			) {
+				target_pool_idx = p;
+				break;
+			}
+		}
+		bdata.current_vbo_index = target_pool_idx;
+	}
+
+	// Before allocating a new persistent slab, try reclaiming aged-out slots
+	// in-place from existing slabs's free-lists.
+	if (GLES1_CONFIG->support_vbo && !GLES1_CONFIG->is_android_emulator && bdata.current_vbo_index >= bdata.vbo_pool.size()) {
+		for (uint32_t p = 0; p < bdata.vbo_pool.size(); p++) {
+			bdata.evict_stale_slots_in_pool(p, current_frame);
+			uint32_t fl_vbo_ofs = 0;
+			uint32_t fl_ibo_ofs = 0;
+			uint32_t fl_slot_idx = 0;
+			if (bdata.try_alloc_from_pool_freelist(p, aligned_vbo_bytes, aligned_ibo_bytes, fl_vbo_ofs, fl_ibo_ofs, fl_slot_idx)) {
+				BatchType::VBOPool &fl_pool = bdata.vbo_pool[p];
+				glBindBuffer(GL_ARRAY_BUFFER, fl_pool.gl_vertex_buffer);
+				const bool fl_vbo_ok = _batch_buffer_orphan_and_upload_3d(max_vbo_bytes, fl_vbo_ofs, bytes_to_upload, bdata.unit_vertices.get_data(), GL_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+
+				bool fl_ibo_ok = false;
+				if (likely(fl_vbo_ok)) {
+					glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, fl_pool.gl_index_buffer);
+					fl_ibo_ok = _batch_buffer_orphan_and_upload_3d(max_ibo_bytes, fl_ibo_ofs, indices_bytes_to_upload, bdata.indices.get_data(), GL_ELEMENT_ARRAY_BUFFER, GL_DYNAMIC_DRAW, true);
+				}
+
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_upload_buffers_3d: freelist unbind buffers");
+
+				if (unlikely(!fl_vbo_ok || !fl_ibo_ok)) {
+					// Return popped blocks to the free-lists so a failed upload never leaks.
+					fl_pool.free_vbo_blocks.push_back(SceneBatcher3D::FreeBlock3D{ fl_vbo_ofs, aligned_vbo_bytes });
+					fl_pool.free_ibo_blocks.push_back(SceneBatcher3D::FreeBlock3D{ fl_ibo_ofs, aligned_ibo_bytes });
+					return false;
+				}
+
+				r_batch.use_transient_vbo = false;
+				r_batch.vbo_index = p;
+				r_batch.vbo_byte_offset = fl_vbo_ofs;
+				r_batch.ibo_byte_offset = fl_ibo_ofs;
+
+				BatchType::CachedBatchSlot3D slot{};
+				slot.content_hash = p_content_hash;
+				slot.vbo_byte_offset = fl_vbo_ofs;
+				slot.ibo_byte_offset = fl_ibo_ofs;
+				slot.aligned_vbo_bytes = aligned_vbo_bytes;
+				slot.aligned_ibo_bytes = aligned_ibo_bytes;
+				slot.num_verts = r_batch.num_verts;
+				slot.num_indices = r_batch.num_indices;
+				slot.fvf = r_batch.fvf;
+				slot.flags = r_batch.flags;
+				slot.use_quantized_pos = r_batch.use_quantized_pos;
+				slot.quant_origin = r_batch.quant_origin;
+				slot.quant_scale = r_batch.quant_scale;
+				slot.last_used_frame = current_frame;
+
+				if (fl_slot_idx < fl_pool.cached_slots.size()) {
+					fl_pool.cached_slots[fl_slot_idx] = slot;
+				} else {
+					fl_pool.cached_slots.push_back(slot);
+				}
+				bdata.vbo_slot_lookup.insert(
+					p_content_hash,
+					BatchType::CachedSlotLocation3D{ p, fl_slot_idx }
+				);
+				fl_pool.last_used_frame = current_frame;
+				return true;
+			}
 		}
 
-		while (
-			bdata.current_vbo_index < bdata.vbo_pool.size() &&
-			(bdata.current_vbo_byte_offset > 0 || bdata.current_ibo_byte_offset > 0) &&
-			((bdata.current_vbo_byte_offset + aligned_vbo_bytes > max_vbo_bytes) ||
-				(bdata.current_ibo_byte_offset + aligned_ibo_bytes > max_ibo_bytes))
-		) {
-			bdata.current_vbo_index++;
-			if (bdata.current_vbo_index < bdata.vbo_pool.size() && bdata.vbo_pool[bdata.current_vbo_index].cached_slots.size() > 0) {
-				const BatchType::VBOPool &next_pool = bdata.vbo_pool[bdata.current_vbo_index];
-				const BatchType::CachedBatchSlot3D &last_slot = next_pool.cached_slots[next_pool.cached_slots.size() - 1];
-				bdata.current_vbo_byte_offset = last_slot.vbo_byte_offset + last_slot.aligned_vbo_bytes;
-				bdata.current_ibo_byte_offset = last_slot.ibo_byte_offset + last_slot.aligned_ibo_bytes;
-				bdata.current_vbo_slot_index = next_pool.cached_slots.size();
-			} else {
-				bdata.current_vbo_byte_offset = 0;
-				bdata.current_ibo_byte_offset = 0;
-				bdata.current_vbo_slot_index = 0;
+		// Reuse an already-shrunk (empty handle) slab slot before pushing a new entry.
+		for (uint32_t p = 0; p < bdata.vbo_pool.size(); p++) {
+			if (bdata.vbo_pool[p].gl_vertex_buffer == 0 || bdata.vbo_pool[p].gl_index_buffer == 0) {
+				bdata.current_vbo_index = p;
+				break;
 			}
 		}
 	}
-
-	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
-	const uint64_t current_frame = RSG::rasterizer->get_frame_number();
-	const uint64_t slab_bytes = static_cast<uint64_t>(max_vbo_bytes) + static_cast<uint64_t>(max_ibo_bytes);
-	bool pool_created = false;
 
 	const bool needs_new_slab = (
 		bdata.current_vbo_index >= bdata.vbo_pool.size() ||
@@ -3806,9 +3871,6 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 			if (lru_idx >= 0) {
 				// Recycle an already-allocated persistent slab from a previous frame in-place from offset 0.
 				bdata.current_vbo_index = static_cast<uint32_t>(lru_idx);
-				bdata.current_vbo_byte_offset = 0;
-				bdata.current_ibo_byte_offset = 0;
-				bdata.current_vbo_slot_index = 0;
 				bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 			} else {
 				// Every persistent slab is active in the current frame. Demote.
@@ -3819,17 +3881,11 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 			if (stale_idx >= 0) {
 				// Reclaim a stale persistent slab from offset 0.
 				bdata.current_vbo_index = static_cast<uint32_t>(stale_idx);
-				bdata.current_vbo_byte_offset = 0;
-				bdata.current_ibo_byte_offset = 0;
-				bdata.current_vbo_slot_index = 0;
 				bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 			} else if (bdata.vbo_pool.size() >= BatchType::BatchData3D::HARD_PERSISTENT_VBO_POOLS) {
 				const int lru_idx = bdata.find_lru_vbo_pool_prev_frame(current_frame);
 				if (lru_idx >= 0) {
 					bdata.current_vbo_index = static_cast<uint32_t>(lru_idx);
-					bdata.current_vbo_byte_offset = 0;
-					bdata.current_ibo_byte_offset = 0;
-					bdata.current_vbo_slot_index = 0;
 					bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 				} else {
 					// All persistent slabs are active in the current frame. Demote.
@@ -3845,12 +3901,8 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 			return false;
 		}
 		bdata.vbo_pool.push_back(new_pool);
-		pool_created = true;
 	}
 
-	r_batch.vbo_index = bdata.current_vbo_index;
-	r_batch.vbo_byte_offset = bdata.current_vbo_byte_offset;
-	r_batch.ibo_byte_offset = bdata.current_ibo_byte_offset;
 	BatchType::VBOPool &pool = bdata.vbo_pool[bdata.current_vbo_index];
 
 	// Lazily reallocate VBO/IBO if this persistent slab was previously shrunk by stale eviction.
@@ -3858,25 +3910,15 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		if (unlikely(!_batch_util_allocate_vbo_pool(pool, max_vbo_bytes, max_ibo_bytes, VRAM_DOMAIN_SCENE_PERSISTENT))) {
 			return false;
 		}
-		bdata.current_vbo_byte_offset = 0;
-		bdata.current_ibo_byte_offset = 0;
-		bdata.current_vbo_slot_index = 0;
-		r_batch.vbo_byte_offset = 0;
-		r_batch.ibo_byte_offset = 0;
-		pool_created = true;
+		bdata.clear_pool_cached_slots(bdata.current_vbo_index);
 	}
 
-	const bool is_sub_alloc = (
-		!GLES1_CONFIG->is_android_emulator &&
-		(pool_created || bdata.current_vbo_byte_offset > 0 || bdata.current_ibo_byte_offset > 0)
-	);
+	r_batch.vbo_index = bdata.current_vbo_index;
+	r_batch.vbo_byte_offset = GLES1_CONFIG->is_android_emulator ? 0U : pool.vbo_bump_offset;
+	r_batch.ibo_byte_offset = GLES1_CONFIG->is_android_emulator ? 0U : pool.ibo_bump_offset;
 
-	// If we overwrite from offset 0, all subsequent cached slots in this VBO are invalidated.
-	if (!is_sub_alloc) {
+	if (GLES1_CONFIG->is_android_emulator) {
 		bdata.clear_pool_cached_slots(bdata.current_vbo_index);
-	} else if (bdata.current_vbo_slot_index < pool.cached_slots.size()) {
-		// A new upload at this offset invalidates any downstream cached slots that might overlap.
-		bdata.clear_pool_cached_slots(bdata.current_vbo_index, bdata.current_vbo_slot_index);
 	}
 
 	const bool skip_orphan = !GLES1_CONFIG->is_android_emulator;
@@ -3899,11 +3941,6 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_upload_buffers_3d: unbind buffers");
 
 	if (unlikely(!vbo_ok || !ibo_ok)) {
-		if (!is_sub_alloc) {
-			bdata.clear_pool_cached_slots(bdata.current_vbo_index);
-		} else if (bdata.current_vbo_slot_index < pool.cached_slots.size()) {
-			bdata.clear_pool_cached_slots(bdata.current_vbo_index, bdata.current_vbo_slot_index);
-		}
 		return false;
 	}
 
@@ -3922,8 +3959,12 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 		slot.num_indices = r_batch.num_indices;
 		slot.fvf = r_batch.fvf;
 		slot.flags = r_batch.flags;
+		slot.use_quantized_pos = r_batch.use_quantized_pos;
+		slot.quant_origin = r_batch.quant_origin;
+		slot.quant_scale = r_batch.quant_scale;
+		slot.last_used_frame = current_frame;
 
-		const uint32_t written_slot_index = bdata.current_vbo_slot_index;
+		const uint32_t written_slot_index = bdata.find_reusable_slot_index(bdata.current_vbo_index);
 		if (written_slot_index < pool.cached_slots.size()) {
 			pool.cached_slots[written_slot_index] = slot;
 		} else {
@@ -3936,10 +3977,8 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 			);
 		}
 		pool.last_used_frame = current_frame;
-		bdata.current_vbo_slot_index++;
-
-		bdata.current_vbo_byte_offset += aligned_vbo_bytes;
-		bdata.current_ibo_byte_offset += aligned_ibo_bytes;
+		pool.vbo_bump_offset += aligned_vbo_bytes;
+		pool.ibo_bump_offset += aligned_ibo_bytes;
 	}
 
 	return true;
@@ -4200,15 +4239,26 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 
 	if (!use_hardware_transform) {
 		// State-only multi-draw
-		_batch_bind_material(p_material_data, Transform3D(), p_transparent);
+		Transform3D dequant_world;
+		if (p_batch.use_quantized_pos) {
+			dequant_world.basis = Basis::from_scale(Vector3(p_batch.quant_scale, p_batch.quant_scale, p_batch.quant_scale));
+			dequant_world.origin = p_batch.quant_origin;
+		}
+		_batch_bind_material(p_material_data, dequant_world, p_transparent);
 		_gl_bind_lightmap(first_surf);
 
-		// Only supply the camera view matrix
+		// Supply the camera view matrix (combined with cell dequantization when quantized).
 		GLMatrixScope mod_scope(GL_MODELVIEW);
-		GLES1::Router::load_matrix(_gl_load_transform(view_matrix));
+		GLES1::Router::load_matrix(_gl_load_transform(p_batch.use_quantized_pos ? (view_matrix * dequant_world) : view_matrix));
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: Load view_matrix");
 
+		if (p_batch.use_quantized_pos) {
+			_gl_push_projective_texture_matrices(dequant_world);
+		}
 		const bool ok = _batch_render_generic(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
+		if (p_batch.use_quantized_pos) {
+			_gl_pop_projective_texture_matrices();
+		}
 		_gl_unbind_lightmap();
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: multi draw");
 		return ok;
@@ -4428,6 +4478,10 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 		GLES1_CONFIG->max_palette_matrices <= 0 ||
 		p_batch.mpi_palette_capacity == 0
 	) {
+		if (p_batch.is_heterogeneous_mpi) {
+			// Heterogeneous runs cannot demote to SMSG (which assumes a single mesh).
+			return false;
+		}
 		// Demote to SMSG.
 		return _batch_render_same_mesh_group(p_material_data, p_primitive, p_batch, p_transparent);
 	}
@@ -4485,12 +4539,54 @@ bool RasterizerSceneGLES1::_batch_render_mpi(GLES1::SceneMaterialData *p_materia
 	const uint32_t cap = MIN(p_batch.mpi_palette_capacity, static_cast<uint32_t>(GLES1_CONFIG->max_palette_matrices));
 
 	glMatrixMode(GL_MATRIX_PALETTE_OES);
+	if (p_batch.is_heterogeneous_mpi) {
+		// Heterogeneous MPI packs all refs into one draw call using palette slots 0..count-1.
+		if (!_apply_active_light_mask_for_aabb(p_batch.bounding_aabb, first_surf->owner->lightmap_instance.is_valid())) {
+			_gl_unbind_lightmap();
+			_gl_cleanup_batch_draw_state(true);
+			return true;
+		}
+
+		const uint32_t count = MIN(p_batch.num_item_refs, cap);
+		for (uint32_t r = 0; r < count; r++) {
+			const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch.first_item_ref + r];
+			Transform3D model_view;
+			Transform3D effective_world;
+			_batch_util_resolve_surface_transforms(ref.transform, view_matrix, active_shader, model_view, effective_world);
+			glCurrentPaletteMatrixOES(r);
+			GLES1::Router::load_matrix(_gl_load_transform(model_view));
+		}
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_mpi: heterogeneous palette load");
+
+		if (gl_ibo != 0) {
+			glDrawElements(primitive_gl, p_batch.num_indices, GL_UNSIGNED_SHORT, (void *)(uintptr_t)p_batch.ibo_byte_offset);
+			GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_mpi: glDrawElements VBO heterogeneous");
+		} else {
+			const uint64_t required_ibo_bytes = static_cast<uint64_t>(p_batch.ibo_byte_offset) + (static_cast<uint64_t>(p_batch.num_indices) * sizeof(uint16_t));
+			if (likely(required_ibo_bytes <= static_cast<uint64_t>(bdata.client_ibo_retain.size()))) {
+				const uint8_t *ibo_client_ptr = bdata.client_ibo_retain.ptr() + p_batch.ibo_byte_offset;
+				glDrawElements(primitive_gl, p_batch.num_indices, GL_UNSIGNED_SHORT, ibo_client_ptr);
+				GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_mpi: glDrawElements Client heterogeneous");
+			}
+		}
+		_budget_record_geometry(p_primitive, p_batch.num_indices);
+		_record_draw_call_info(scene_state.current_render_info);
+
+		_gl_unbind_lightmap();
+		_gl_cleanup_batch_draw_state(true);
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_mpi: cleanup heterogeneous");
+		return true;
+	}
+
 	uint32_t chunk_count = 0;
 
 	for (uint32_t r = 0; r < p_batch.num_item_refs; r++) {
 		const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch.first_item_ref + r];
 		const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(ref.surface);
 		if (!surf || !surf->owner || ref.instance_count == 0) {
+			continue;
+		}
+		if (_is_aabb_culled_by_active_light(surf->owner->transformed_aabb)) {
 			continue;
 		}
 		const bool surf_uses_lightmap = surf->owner->lightmap_instance.is_valid();
@@ -6095,6 +6191,7 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	Projection light_projection;
 	Transform3D light_transform;
 	GLuint shadow_fb = 0;
+	bool shadow_has_color = false;
 	Rect2i atlas_rect;
 
 	if (light_storage->light_get_type(base) == RS::LIGHT_DIRECTIONAL) {
@@ -6137,6 +6234,7 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 		zfar = RSG::light_storage->light_get_param(base, RS::LIGHT_PARAM_RANGE);
 		shadow_fb = light_storage->direction_shadow_get_fb();
+		shadow_has_color = light_storage->directional_shadow_has_color();
 		reverse_cull = !light_storage->light_get_reverse_cull_face_mode(base);
 
 		float bias_scale = light_storage->light_instance_get_shadow_bias_scale(p_light, p_pass);
@@ -6154,6 +6252,7 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 
 		int shadow_size = light_storage->shadow_atlas_get_quadrant_shadow_size(p_shadow_atlas, quadrant);
 		shadow_fb = light_storage->shadow_atlas_get_quadrant_shadow_fb(p_shadow_atlas, quadrant, shadow);
+		shadow_has_color = light_storage->shadow_atlas_get_quadrant_shadow_has_color(p_shadow_atlas, quadrant, shadow);
 
 		zfar = light_storage->light_get_param(base, RS::LIGHT_PARAM_RANGE);
 		reverse_cull = !light_storage->light_get_reverse_cull_face_mode(base);
@@ -6161,6 +6260,7 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 		if (light_storage->light_get_type(base) == RS::LIGHT_OMNI) {
 			ERR_FAIL_INDEX(p_pass, 6);
 			shadow_fb = light_storage->shadow_atlas_get_quadrant_omni_shadow_fb(p_shadow_atlas, quadrant, shadow, p_pass);
+			shadow_has_color = light_storage->shadow_atlas_get_quadrant_omni_shadow_has_color(p_shadow_atlas, quadrant, shadow);
 			if (shadow_fb == 0) {
 				return;
 			}
@@ -6217,8 +6317,12 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	scene_state.enable_gl_depth_draw(true);
 	glDepthFunc(GL_GEQUAL);
 
-	glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-	GLES1::Router::clear_color(1.0f, 1.0f, 1.0f, 1.0f);
+	if (shadow_has_color) {
+		glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+		GLES1::Router::clear_color(1.0f, 1.0f, 1.0f, 1.0f);
+	} else {
+		glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+	}
 	GLES1::Router::clear_depth(0.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_shadow_pass: clear_depth");
 
@@ -6226,7 +6330,7 @@ void RasterizerSceneGLES1::_render_shadow_pass(RID p_light, RID p_shadow_atlas, 
 	glScissor(atlas_rect.position.x, atlas_rect.position.y, atlas_rect.size.width, atlas_rect.size.height);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_shadow_pass: glScissor");
 
-	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+	glClear(shadow_has_color ? (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT) : GL_DEPTH_BUFFER_BIT);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_shadow_pass: glClear");
 
 	// Disable color writes to save memory bandwidth since FBO colour is a dummy
@@ -7495,8 +7599,11 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 				glDeleteBuffers(1, &bdata.transient_vbo_ring[i].gl_index_buffer);
 			}
 			if (had_buffers) {
-				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, slab_bytes);
+				const uint64_t ring_bytes = static_cast<uint64_t>(bdata.transient_vbo_ring[i].vbo_capacity_bytes) + static_cast<uint64_t>(bdata.transient_vbo_ring[i].ibo_capacity_bytes);
+				utils->vram_gov_record_free(VRAM_DOMAIN_SCENE_TRANSIENT, ring_bytes);
 			}
+			bdata.transient_vbo_ring[i].vbo_capacity_bytes = 0;
+			bdata.transient_vbo_ring[i].ibo_capacity_bytes = 0;
 		}
 
 		// Persistent VBO pools

@@ -162,17 +162,21 @@ void RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms(cons
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_NORMAL_BIAS, shadow_data.shadow_normal_bias, p_version, p_variant, p_spec_constants);
 				material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::POSITIONAL_SHADOW_ATLAS_PIXEL_SIZE, shadow_data.shadow_atlas_pixel_size, p_version, p_variant, p_spec_constants);
 
-				// Bind positional shadow map to texunit:-3 and immediately restore
-				// active texture unit to GL_TEXTURE0.
+				// Bind positional shadow map to texunit:-3 only when the texture or target changes,
+				// and immediately restore active texture unit to GL_TEXTURE0.
 				const GLuint shadow_tex = GLES2::LightStorage::get_singleton()->light_instance_get_shadow_texture(li->self, scene_state.current_shadow_atlas);
-				glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
-				if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI) {
-					glBindTexture(GL_TEXTURE_CUBE_MAP, shadow_tex);
-				} else {
-					glBindTexture(GL_TEXTURE_2D, shadow_tex);
+				constexpr GLenum shadow_target = (p_light_type == ADDITIVE_LIGHT_OMNI) ? GL_TEXTURE_CUBE_MAP : GL_TEXTURE_2D;
+				if (scene_state.current_positional_shadow_tex != shadow_tex || scene_state.current_positional_shadow_target != shadow_target) {
+					glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
+					if (scene_state.current_positional_shadow_tex != 0 && scene_state.current_positional_shadow_target != 0 && scene_state.current_positional_shadow_target != shadow_target) {
+						glBindTexture(scene_state.current_positional_shadow_target, 0);
+					}
+					glBindTexture(shadow_target, shadow_tex);
+					glActiveTexture(GL_TEXTURE0);
+					scene_state.current_positional_shadow_tex = shadow_tex;
+					scene_state.current_positional_shadow_target = shadow_target;
+					GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: bind positional shadow texture");
 				}
-				glActiveTexture(GL_TEXTURE0);
-				GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: bind positional shadow texture");
 			} else {
 				pos_shadow_active = false;
 			}
@@ -192,13 +196,17 @@ void RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms(cons
 					const Projection proj_mtx = _gl_array_to_projection(proj_data.matrix);
 					material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::SPOT_PROJECTOR_MATRIX, proj_mtx, p_version, p_variant, p_spec_constants);
 
-					// Bind spot projector texture to texunit:-7 and immediately restore GL_TEXTURE0.
-					glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
-					glBindTexture(GL_TEXTURE_2D, proj_tex);
-					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-					glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-					glActiveTexture(GL_TEXTURE0);
-					GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: bind spot projector texture");
+					// Bind spot projector texture to texunit:-7 only when the texture changes,
+					// and immediately restore GL_TEXTURE0.
+					if (scene_state.current_spot_projector_tex != proj_tex) {
+						glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
+						glBindTexture(GL_TEXTURE_2D, proj_tex);
+						glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+						glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+						glActiveTexture(GL_TEXTURE0);
+						scene_state.current_spot_projector_tex = proj_tex;
+						GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms: bind spot projector texture");
+					}
 				} else {
 					spot_projector_active = false;
 				}
@@ -206,12 +214,11 @@ void RasterizerSceneGLES2::_batch_util_upload_additive_light_chunk_uniforms(cons
 			material_storage->shaders.scene_shader.version_set_uniform(SceneShaderGLES2::SPOT_PROJECTOR_ENABLED, spot_projector_active, p_version, p_variant, p_spec_constants);
 		}
 
-		GLint current_program = 0;
-		glGetIntegerv(GL_CURRENT_PROGRAM, &current_program);
-		if (unlikely(current_program <= 0)) {
+		const GLuint current_program = material_storage->shaders.scene_shader.get_current_program();
+		if (unlikely(current_program == 0)) {
 			return;
 		}
-		const SceneState::ProgramAdditiveLightLocations &locs = scene_state.get_or_query_additive_light_locations(static_cast<GLuint>(current_program));
+		const SceneState::ProgramAdditiveLightLocations &locs = scene_state.get_or_query_additive_light_locations(current_program);
 		const SceneState::AdditiveLightSlotLocations *slots = (p_light_type == ADDITIVE_LIGHT_OMNI) ? locs.omni : locs.spot;
 
 		for (uint32_t slot = 0; slot < p_count; slot++) {
@@ -247,8 +254,6 @@ void RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks(const Lo
 	// so slot 0 shadow coord, texunit:-3 shadow maps, and texunit:-7 spot projectors stay isolated per light.
 	uint32_t unshadowed_chunk[SceneState::MAX_ADDITIVE_BATCH_LIGHTS] = {};
 	uint32_t unshadowed_count = 0;
-	bool bound_shadow_texture = false;
-	bool bound_projector_texture = false;
 
 	for (uint32_t i = 0; i < light_count; i++) {
 		const uint32_t light_id = ids_ptr[i];
@@ -261,12 +266,6 @@ void RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks(const Lo
 		if (has_shadow || has_projector) {
 			_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(&light_id, 1U, p_ctx.shader->version, p_additive_variant, p_pass_spec);
 			_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, &light_id, 1U);
-			if (has_shadow) {
-				bound_shadow_texture = true;
-			}
-			if (has_projector) {
-				bound_projector_texture = true;
-			}
 		} else {
 			unshadowed_chunk[unshadowed_count++] = light_id;
 			if (unshadowed_count == max_chunk) {
@@ -280,26 +279,6 @@ void RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks(const Lo
 	if (unshadowed_count > 0) {
 		_batch_util_upload_additive_light_chunk_uniforms<p_light_type>(unshadowed_chunk, unshadowed_count, p_ctx.shader->version, p_additive_variant, p_pass_spec);
 		_batch_util_dispatch_lane_draw<p_lane, p_light_type>(p_ctx, p_additive_variant, p_pass_spec, p_palette_loc, p_color_palette_loc, unshadowed_chunk, unshadowed_count);
-	}
-
-	// Unbind positional shadow texture from texunit:-3
-	if (bound_shadow_texture) {
-		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
-		if constexpr (p_light_type == ADDITIVE_LIGHT_OMNI) {
-			glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-		} else {
-			glBindTexture(GL_TEXTURE_2D, 0);
-		}
-		glActiveTexture(GL_TEXTURE0);
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks: unbind positional shadow texture");
-	}
-
-	// Unbind spot projector texture from texunit:-7
-	if (bound_projector_texture) {
-		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
-		glBindTexture(GL_TEXTURE_2D, 0);
-		glActiveTexture(GL_TEXTURE0);
-		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_dispatch_positional_light_chunks: unbind spot projector texture");
 	}
 }
 
@@ -377,6 +356,9 @@ void RasterizerSceneGLES2::_batch_util_execute_lane_additive_passes(const LaneDr
 	_batch_util_render_lane_additive_light_type<p_lane, ADDITIVE_LIGHT_OMNI>(unique_omni, p_ctx, additive_variant, additive_base_spec);
 	_batch_util_render_lane_additive_light_type<p_lane, ADDITIVE_LIGHT_SPOT>(unique_spot, p_ctx, additive_variant, additive_base_spec);
 
+	// Unbind positional shadow and projector textures before returning to transparent base passes.
+	_unbind_positional_light_textures();
+
 	// Restore state
 	_batch_util_end_additive_light_gl_state(was_blend, was_blend_mode, was_depth_draw);
 }
@@ -445,6 +427,20 @@ void RasterizerSceneGLES2::_batch_util_get_unique_light_vector(LocalVector<uint3
 	if constexpr (p_is_batch) {
 		if (_render_item_state.curr_batch) {
 			const BatchType::Batch3D &batch = *_render_item_state.curr_batch;
+			const bool is_bri_or_smdd = (
+				batch.fvf != BatcherEnums::FVF_3D_SAME_MESH_LOOP &&
+				batch.fvf != BatcherEnums::FVF_3D_PALETTE_INSTANCED &&
+				batch.mpi_palette_capacity < 2
+			);
+			if (is_bri_or_smdd && batch.num_item_refs > 0) {
+				// BRI batches share an identical hashes across all refs,
+				// so an unlit first owner means the entire batch has no paired lights.
+				const BatchType::BItemRef3D &first_ref = bdata.item_refs[batch.first_item_ref];
+				const GeometryInstanceSurface *first_surf = static_cast<const GeometryInstanceSurface *>(first_ref.surface);
+				if (first_surf && first_surf->owner && first_surf->owner->omni_light_gl_cache.is_empty() && first_surf->owner->spot_light_gl_cache.is_empty()) {
+					return;
+				}
+			}
 			for (uint32_t r = 0; r < batch.num_item_refs; r++) {
 				const BatchType::BItemRef3D &ref = bdata.item_refs[batch.first_item_ref + r];
 				const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(ref.surface);

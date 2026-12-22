@@ -62,10 +62,12 @@ public:
 		PASS_MODE_DEPTH,
 		PASS_MODE_MATERIAL,
 
-		// Specifically for FFP multi-pass shadows architecture
+		// Special pass modes
+
+		// FFP multi-pass shadows architecture pass
 		PASS_MODE_SHADOW_PROJECTION,
 
-		// Dedicated per-pixel projective positional lighting pass
+		// Per-pixel projective positional lighting emulation pass
 		PASS_MODE_LIGHT_PROJECTIVE,
 	};
 

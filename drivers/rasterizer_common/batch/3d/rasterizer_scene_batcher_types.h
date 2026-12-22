@@ -170,6 +170,12 @@ struct BatchTangent {
 };
 static_assert(sizeof(BatchTangent) == 4, "BatchTangent must be 4 bytes.");
 
+// Quantised 16-bit cell-local position (8 bytes aligned for GL_SHORT).
+struct alignas(4) BatchVector3Q {
+	int16_t x, y, z, pad;
+};
+static_assert(sizeof(BatchVector3Q) == 8, "BatchVector3Q must be 8 bytes.");
+
 // CONSTANTS
 
 // ID magic number that masks out the bits 16-31 (source mesh/surface ID)
@@ -195,6 +201,12 @@ static constexpr float BRI_SPATIAL_CELL_INV_SIZE = 1.0f / BRI_SPATIAL_CELL_SIZE;
 // worst-case CPU repack and GPU upload cost on frustum-edge misses.
 static constexpr uint32_t MAX_BRI_GROUP_VERTS = 8192U;
 static constexpr uint32_t MAX_BRI_GROUP_ITEMS = 64U;
+
+// Number of stationary frames a moving surface must remain still before
+// returning to static BRI cells.
+static constexpr uint8_t DYNAMIC_COOLDOWN_FRAMES = 15U;
+
+static constexpr uint32_t QUANT_POS_BYTE_DELTA = static_cast<uint32_t>(sizeof(BatchVector3) - sizeof(BatchVector3Q));
 
 // ENUMS
 
@@ -302,6 +314,10 @@ struct Batch3D {
 	BatcherEnums::FVF fvf;
 	uint32_t flags;
 	bool use_transient_vbo = false;
+	bool use_quantized_pos = false;
+	bool is_heterogeneous_mpi = false;
+	Vector3 quant_origin;
+	float quant_scale = 1.0f;
 	AABB bounding_aabb;
 };
 
@@ -334,6 +350,7 @@ struct BSortItem3D {
 	int8_t priority;
 	bool use_static_vbo_loop;
 	bool use_mpi;
+	bool is_heterogeneous_mpi;
 	bool is_dynamic;
 };
 
@@ -359,6 +376,7 @@ struct BItemJoined3D {
 	int8_t priority;
 	bool use_static_vbo_loop;
 	bool use_mpi;
+	bool is_heterogeneous_mpi;
 	bool is_dynamic;
 
 	// Single non-instanced items (or items that explicitly forbid CPU vertex baking)
@@ -406,6 +424,10 @@ struct CachedBatchSlot3D {
 	uint32_t num_indices = 0;
 	BatcherEnums::FVF fvf = BatcherEnums::FVF_3D_TIER1_BASE;
 	uint32_t flags = 0;
+	bool use_quantized_pos = false;
+	Vector3 quant_origin;
+	float quant_scale = 1.0f;
+	uint64_t last_used_frame = 0;
 };
 
 // Compact locator for cache VBO slot lookup
@@ -414,12 +436,24 @@ struct CachedSlotLocation3D {
 	uint32_t slot_index = 0;
 };
 
+// Reclaimed byte range inside a persistent VBO or IBO slab.
+struct FreeBlock3D {
+	uint32_t offset = 0;
+	uint32_t size = 0;
+};
+
 // Tracker for VBOs
 struct VBOPool {
 	uint32_t gl_vertex_buffer = 0;
 	uint32_t gl_index_buffer = 0;
+	uint32_t vbo_capacity_bytes = 0;
+	uint32_t ibo_capacity_bytes = 0;
+	uint32_t vbo_bump_offset = 0;
+	uint32_t ibo_bump_offset = 0;
 	uint64_t last_used_frame = 0;
 	LocalVector<CachedBatchSlot3D> cached_slots;
+	LocalVector<FreeBlock3D> free_vbo_blocks;
+	LocalVector<FreeBlock3D> free_ibo_blocks;
 };
 
 // Precomputed world-space culling volume for omni (sphere) and spot (sphere + cone) positional lights.

@@ -1560,17 +1560,16 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			}
 
 			if (is_omni) {
-				// Omni shadow slots own 6 separate 2D depth faces + 1 shared dummy color texture + 6 FBOs.
+				// Omni shadow slots own 6 separate 2D depth faces + 6 FBOs (and a shared dummy color texture only if depth-only FBOs are unsupported).
 				const int face_size = MAX(1, size / 2);
 				const uint64_t color_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * 4ULL;
 				const uint64_t depth_bytes = static_cast<uint64_t>(face_size) * static_cast<uint64_t>(face_size) * depth_bpp;
-				const uint64_t total_bytes = color_bytes + (depth_bytes * 6ULL);
-				if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, total_bytes)) {
+				const uint64_t total_depth_bytes = depth_bytes * 6ULL;
+				if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, total_depth_bytes)) {
 					continue;
 				}
 
 				ShadowAtlas::Quadrant::OmniShadowSlot slot;
-				glGenTextures(1, &slot.color_texture);
 				glGenTextures(6, slot.textures);
 				if (GLES1_CONFIG->support_fbo) {
 					glGenFramebuffersOES(6, slot.fbos);
@@ -1582,36 +1581,21 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 				}
 
 				// Shared dummy color texture attachment for FBO completeness across all 6 faces
-				glBindTexture(GL_TEXTURE_2D, slot.color_texture);
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, face_size, face_size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-				if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-					utils->vram_gov_report_oom(color_bytes, total_bytes);
-					glBindTexture(GL_TEXTURE_2D, 0);
-					if (GLES1_CONFIG->support_fbo) {
-						glDeleteFramebuffersOES(6, slot.fbos);
-					}
-					glDeleteTextures(6, slot.textures);
-					glDeleteTextures(1, &slot.color_texture);
-					return false;
-				}
-				GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glTexImage2D color");
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
+				bool needs_dummy_color = false;
 				for (int f = 0; f < 6; f++) {
 					glBindTexture(GL_TEXTURE_2D, slot.textures[f]);
 					glTexImage2D(GL_TEXTURE_2D, 0, format, face_size, face_size, 0, format, type, nullptr);
 					if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-						utils->vram_gov_report_oom(depth_bytes, total_bytes);
+						utils->vram_gov_report_oom(depth_bytes, total_depth_bytes);
 						glBindTexture(GL_TEXTURE_2D, 0);
 						if (GLES1_CONFIG->support_fbo) {
 							GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
 							glDeleteFramebuffersOES(6, slot.fbos);
 						}
 						glDeleteTextures(6, slot.textures);
-						glDeleteTextures(1, &slot.color_texture);
+						if (slot.color_texture != 0) {
+							glDeleteTextures(1, &slot.color_texture);
+						}
 						return false;
 					}
 					GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glTexImage2D depth face");
@@ -1622,11 +1606,64 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 
 					if (GLES1_CONFIG->support_fbo) {
 						GLES1::TextureStorage::get_singleton()->bind_framebuffer(slot.fbos[f]);
-						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, slot.color_texture, 0);
 						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_TEXTURE_2D, slot.textures[f], 0);
-						GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
-						if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
-							ERR_PRINT("Could not create omni shadow atlas framebuffer, status: " + GLES1::TextureStorage::get_singleton()->get_framebuffer_error(status));
+						if (!needs_dummy_color) {
+							if (GLES1_CONFIG->is_desktop_gl) {
+								glDrawBuffer(GL_NONE);
+								glReadBuffer(GL_NONE);
+							}
+							GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+							if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+								// Fallback: allocate a shared dummy color texture for legacy drivers that reject depth-only FBOs.
+								if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, color_bytes)) {
+									glBindTexture(GL_TEXTURE_2D, 0);
+									GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+									glDeleteFramebuffersOES(6, slot.fbos);
+									glDeleteTextures(6, slot.textures);
+									return false;
+								}
+								glGenTextures(1, &slot.color_texture);
+								glBindTexture(GL_TEXTURE_2D, slot.color_texture);
+								glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, face_size, face_size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+								if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+									utils->vram_gov_report_oom(color_bytes, total_depth_bytes + color_bytes);
+									glBindTexture(GL_TEXTURE_2D, 0);
+									GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+									glDeleteFramebuffersOES(6, slot.fbos);
+									glDeleteTextures(6, slot.textures);
+									glDeleteTextures(1, &slot.color_texture);
+									return false;
+								}
+								GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glTexImage2D color fallback");
+								GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+								GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+								GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+								GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+								needs_dummy_color = true;
+
+								// Retroactively attach the fallback color texture to any earlier faces.
+								for (int prev_f = 0; prev_f < f; prev_f++) {
+									GLES1::TextureStorage::get_singleton()->bind_framebuffer(slot.fbos[prev_f]);
+									if (GLES1_CONFIG->is_desktop_gl) {
+										glDrawBuffer(GL_COLOR_ATTACHMENT0_OES);
+										glReadBuffer(GL_COLOR_ATTACHMENT0_OES);
+									}
+									glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, slot.color_texture, 0);
+								}
+								GLES1::TextureStorage::get_singleton()->bind_framebuffer(slot.fbos[f]);
+							}
+						}
+
+						if (needs_dummy_color) {
+							if (GLES1_CONFIG->is_desktop_gl) {
+								glDrawBuffer(GL_COLOR_ATTACHMENT0_OES);
+								glReadBuffer(GL_COLOR_ATTACHMENT0_OES);
+							}
+							glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, slot.color_texture, 0);
+							GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+							if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+								ERR_PRINT("Could not create omni shadow atlas framebuffer, status: " + GLES1::TextureStorage::get_singleton()->get_framebuffer_error(status));
+							}
 						}
 						GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni glCheckFramebufferStatusOES");
 					}
@@ -1638,7 +1675,9 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 					GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: omni bind_framebuffer_system");
 				}
 
-				utils->texture_allocated_data(slot.color_texture, static_cast<uint32_t>(color_bytes), "Shadow atlas omni color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+				if (slot.color_texture != 0) {
+					utils->texture_allocated_data(slot.color_texture, static_cast<uint32_t>(color_bytes), "Shadow atlas omni color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+				}
 				for (int f = 0; f < 6; f++) {
 					utils->texture_allocated_data(slot.textures[f], static_cast<uint32_t>(depth_bytes), "Shadow atlas omni depth face", VRAM_DOMAIN_SCENE_PERSISTENT);
 				}
@@ -1656,7 +1695,7 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 
 			const uint64_t color_bytes = static_cast<uint64_t>(size) * static_cast<uint64_t>(size) * 4ULL;
 			const uint64_t depth_bytes = static_cast<uint64_t>(size) * static_cast<uint64_t>(size) * depth_bpp;
-			if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, color_bytes + depth_bytes)) {
+			if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, depth_bytes)) {
 				continue;
 			}
 
@@ -1664,7 +1703,6 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 			glGenTextures(1, &texture_id);
 
 			GLuint color_texture_id = 0;
-			glGenTextures(1, &color_texture_id);
 
 			GLuint fbo_id = 0;
 			if (GLES1_CONFIG->support_fbo) {
@@ -1676,42 +1714,17 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 				glActiveTexture(GL_TEXTURE0);
 			}
 
-			// Color texture attachment for FBO completeness
-			glBindTexture(GL_TEXTURE_2D, color_texture_id);
-			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-				utils->vram_gov_report_oom(color_bytes, color_bytes + depth_bytes);
-				glBindTexture(GL_TEXTURE_2D, 0);
-				if (GLES1_CONFIG->support_fbo) {
-					GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
-					glDeleteFramebuffersOES(1, &fbo_id);
-				}
-				glDeleteTextures(1, &color_texture_id);
-				glDeleteTextures(1, &texture_id);
-				return false;
-			}
-			GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: glTexImage2D color");
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-			GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-			if (GLES1_CONFIG->support_fbo) {
-				glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, color_texture_id, 0);
-			}
-
 			// Depth texture attachment
 			glBindTexture(GL_TEXTURE_2D, texture_id);
 
 			glTexImage2D(GL_TEXTURE_2D, 0, format, size, size, 0, format, type, nullptr);
 			if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-				utils->vram_gov_report_oom(depth_bytes, color_bytes + depth_bytes);
+				utils->vram_gov_report_oom(depth_bytes, depth_bytes);
 				glBindTexture(GL_TEXTURE_2D, 0);
 				if (GLES1_CONFIG->support_fbo) {
 					GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
 					glDeleteFramebuffersOES(1, &fbo_id);
 				}
-				glDeleteTextures(1, &color_texture_id);
 				glDeleteTextures(1, &texture_id);
 				return false;
 			}
@@ -1724,9 +1737,41 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 
 			if (GLES1_CONFIG->support_fbo) {
 				glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_TEXTURE_2D, texture_id, 0);
+				if (GLES1_CONFIG->is_desktop_gl) {
+					glDrawBuffer(GL_NONE);
+					glReadBuffer(GL_NONE);
+				}
 				GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
 				if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
-					ERR_PRINT("Could not create shadow atlas framebuffer, status: " + GLES1::TextureStorage::get_singleton()->get_framebuffer_error(status));
+					// Fallback: attach a dummy color texture for legacy drivers that reject depth-only FBOs.
+					if (utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, color_bytes)) {
+						glGenTextures(1, &color_texture_id);
+						glBindTexture(GL_TEXTURE_2D, color_texture_id);
+						glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+						if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+							utils->vram_gov_report_oom(color_bytes, color_bytes + depth_bytes);
+							glBindTexture(GL_TEXTURE_2D, 0);
+							GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
+							glDeleteFramebuffersOES(1, &fbo_id);
+							glDeleteTextures(1, &color_texture_id);
+							glDeleteTextures(1, &texture_id);
+							return false;
+						}
+						GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: glTexImage2D color fallback");
+						GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+						GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+						GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+						GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+						if (GLES1_CONFIG->is_desktop_gl) {
+							glDrawBuffer(GL_COLOR_ATTACHMENT0_OES);
+							glReadBuffer(GL_COLOR_ATTACHMENT0_OES);
+						}
+						glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, color_texture_id, 0);
+						status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+					}
+					if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+						ERR_PRINT("Could not create shadow atlas framebuffer, status: " + GLES1::TextureStorage::get_singleton()->get_framebuffer_error(status));
+					}
 				}
 				GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: glCheckFramebufferStatusOES");
 			}
@@ -1737,7 +1782,9 @@ bool LightStorage::_shadow_atlas_find_shadow(ShadowAtlas *shadow_atlas, int *p_i
 				GL_CHECK_ERROR("GLES1::LightStorage::_shadow_atlas_find_shadow: glBindFramebufferOES system_fbo");
 			}
 
-			utils->texture_allocated_data(color_texture_id, static_cast<uint32_t>(color_bytes), "Shadow atlas color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+			if (color_texture_id != 0) {
+				utils->texture_allocated_data(color_texture_id, static_cast<uint32_t>(color_bytes), "Shadow atlas color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+			}
 			utils->texture_allocated_data(texture_id, static_cast<uint32_t>(depth_bytes), "Shadow atlas depth texture", VRAM_DOMAIN_SCENE_PERSISTENT);
 
 			r_quadrant = qidx;
@@ -1846,7 +1893,7 @@ void LightStorage::update_directional_shadow_atlas() {
 		const uint64_t color_bytes = static_cast<uint64_t>(directional_shadow.size) * static_cast<uint64_t>(directional_shadow.size) * 4ULL;
 		const uint64_t depth_bytes = static_cast<uint64_t>(directional_shadow.size) * static_cast<uint64_t>(directional_shadow.size) * depth_bpp;
 
-		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, color_bytes + depth_bytes)) {
+		if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, depth_bytes)) {
 			return;
 		}
 
@@ -1854,44 +1901,20 @@ void LightStorage::update_directional_shadow_atlas() {
 		texture_storage->bind_framebuffer(directional_shadow.fbo);
 
 		glGenTextures(1, &directional_shadow.depth);
-		glGenTextures(1, &directional_shadow.color);
+		directional_shadow.color = 0;
 		if (GLES1_CONFIG->max_texture_units > 1) {
 			glActiveTexture(GL_TEXTURE0);
 		}
-
-		// Dummy color texture to satisfy FBO completeness
-		glBindTexture(GL_TEXTURE_2D, directional_shadow.color);
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, directional_shadow.size, directional_shadow.size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-			utils->vram_gov_report_oom(color_bytes, color_bytes + depth_bytes);
-			glBindTexture(GL_TEXTURE_2D, 0);
-			texture_storage->bind_framebuffer_system();
-			glDeleteTextures(1, &directional_shadow.color);
-			glDeleteTextures(1, &directional_shadow.depth);
-			glDeleteFramebuffersOES(1, &directional_shadow.fbo);
-			directional_shadow.color = 0;
-			directional_shadow.depth = 0;
-			directional_shadow.fbo = 0;
-			return;
-		}
-		GL_CHECK_ERROR("GLES1::LightStorage::update_directional_shadow_atlas: glTexImage2D color");
-		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, directional_shadow.color, 0);
 
 		// Depth texture
 		glBindTexture(GL_TEXTURE_2D, directional_shadow.depth);
 		glTexImage2D(GL_TEXTURE_2D, 0, format, directional_shadow.size, directional_shadow.size, 0, format, type, nullptr);
 		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
-			utils->vram_gov_report_oom(depth_bytes, color_bytes + depth_bytes);
+			utils->vram_gov_report_oom(depth_bytes, depth_bytes);
 			glBindTexture(GL_TEXTURE_2D, 0);
 			texture_storage->bind_framebuffer_system();
-			glDeleteTextures(1, &directional_shadow.color);
 			glDeleteTextures(1, &directional_shadow.depth);
 			glDeleteFramebuffersOES(1, &directional_shadow.fbo);
-			directional_shadow.color = 0;
 			directional_shadow.depth = 0;
 			directional_shadow.fbo = 0;
 			return;
@@ -1904,21 +1927,58 @@ void LightStorage::update_directional_shadow_atlas() {
 		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
 		glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_TEXTURE_2D, directional_shadow.depth, 0);
+		if (GLES1_CONFIG->is_desktop_gl) {
+			glDrawBuffer(GL_NONE);
+			glReadBuffer(GL_NONE);
+		}
 
 		GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
 		if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
-			ERR_PRINT("Could not create directional shadow framebuffer, status: " + texture_storage->get_framebuffer_error(status));
+			// Fallback: attach a dummy color texture to satisfy FBO completeness on legacy drivers.
+			if (utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_PERSISTENT, color_bytes)) {
+				glGenTextures(1, &directional_shadow.color);
+				glBindTexture(GL_TEXTURE_2D, directional_shadow.color);
+				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, directional_shadow.size, directional_shadow.size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+				if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+					utils->vram_gov_report_oom(color_bytes, color_bytes + depth_bytes);
+					glBindTexture(GL_TEXTURE_2D, 0);
+					texture_storage->bind_framebuffer_system();
+					glDeleteTextures(1, &directional_shadow.color);
+					glDeleteTextures(1, &directional_shadow.depth);
+					glDeleteFramebuffersOES(1, &directional_shadow.fbo);
+					directional_shadow.color = 0;
+					directional_shadow.depth = 0;
+					directional_shadow.fbo = 0;
+					return;
+				}
+				GL_CHECK_ERROR("GLES1::LightStorage::update_directional_shadow_atlas: glTexImage2D color fallback");
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+				if (GLES1_CONFIG->is_desktop_gl) {
+					glDrawBuffer(GL_COLOR_ATTACHMENT0_OES);
+					glReadBuffer(GL_COLOR_ATTACHMENT0_OES);
+				}
+				glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, directional_shadow.color, 0);
+				status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+			}
+			if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+				ERR_PRINT("Could not create directional shadow framebuffer, status: " + texture_storage->get_framebuffer_error(status));
+			}
 		}
 		GL_CHECK_ERROR("GLES1::LightStorage::update_directional_shadow_atlas: glCheckFramebufferStatusOES");
 
-		utils->texture_allocated_data(directional_shadow.color, static_cast<uint32_t>(color_bytes), "Directional shadow color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+		if (directional_shadow.color != 0) {
+			utils->texture_allocated_data(directional_shadow.color, static_cast<uint32_t>(color_bytes), "Directional shadow color texture", VRAM_DOMAIN_SCENE_PERSISTENT);
+		}
 		utils->texture_allocated_data(directional_shadow.depth, static_cast<uint32_t>(depth_bytes), "Directional shadow depth texture", VRAM_DOMAIN_SCENE_PERSISTENT);
 	}
 
 	glDepthMask(GL_TRUE);
-	if (directional_shadow.fbo != 0 && GLES1_CONFIG->support_fbo) {
+	if (directional_shadow.fbo != 0 && directional_shadow.color != 0 && GLES1_CONFIG->support_fbo) {
 		glBindFramebufferOES(GL_FRAMEBUFFER_OES, directional_shadow.fbo);
-		// Clear the new color texture to white
+		// Clear the fallback color texture to white
 		GLES1::Router::clear_color(1.0f, 1.0f, 1.0f, 1.0f);
 		glClear(GL_COLOR_BUFFER_BIT);
 		GL_CHECK_ERROR("GLES1::LightStorage::update_directional_shadow_atlas: glClear");

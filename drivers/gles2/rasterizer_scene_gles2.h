@@ -353,6 +353,7 @@ private:
 		// Independent per-frame transform tracking for MPI dynamic detection.
 		mutable uint32_t prev_frame_transform_hash = 0;
 		mutable uint64_t last_transform_frame = 0;
+		mutable uint8_t dynamic_cooldown_frames = 0;
 		mutable bool is_dynamic_frame = false;
 
 		void *surface = nullptr;
@@ -469,11 +470,12 @@ private:
 	SceneShaderGLES2::ShaderVariant _batch_util_get_batch_shader_variant();
 	void _batch_util_begin_additive_light_gl_state(bool &r_was_blend, GLES2::SceneShaderData::BlendMode &r_was_blend_mode, bool &r_was_depth_draw);
 	void _batch_util_end_additive_light_gl_state(bool p_was_blend, GLES2::SceneShaderData::BlendMode p_was_blend_mode, bool p_was_depth_draw);
+	void _unbind_positional_light_textures();
 
 	/* BATCH VBO POOL LIFECYCLE */
 
-	void _batch_util_cleanup_transient_pools();
 	bool _batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain = VRAM_DOMAIN_SCENE_PERSISTENT);
+	bool _batch_util_grow_transient_pool(BatchType::VBOPool &r_pool, uint32_t p_new_vbo_bytes, uint32_t p_new_ibo_bytes);
 	void _batch_util_reset_vbo_pools();
 
 	/* UTILITIES */
@@ -566,9 +568,48 @@ private:
 		);
 	}
 
+	_FORCE_INLINE_ bool _try_get_current_batch_index(uint32_t &r_batch_idx) const {
+		if (!_render_item_state.curr_batch || bdata.batches.size() == 0) {
+			return false;
+		}
+		const BatchType::Batch3D *base = &bdata.batches[0];
+		const BatchType::Batch3D *curr = _render_item_state.curr_batch;
+		const uintptr_t base_addr = reinterpret_cast<uintptr_t>(base);
+		const uintptr_t curr_addr = reinterpret_cast<uintptr_t>(curr);
+		const uintptr_t end_addr = reinterpret_cast<uintptr_t>(base + bdata.batches.size());
+		if (curr_addr < base_addr || curr_addr >= end_addr) {
+			return false;
+		}
+		r_batch_idx = static_cast<uint32_t>(curr - base);
+		return true;
+	}
+
+	void _cache_batch_positional_lights(const BatchType::Batch3D &p_batch, const GeometryInstanceSurface *p_first_surf);
+
 	// Populates scratch vector for the active pass-level positional additive replay and returns true if any lights intersect.
 	template <bool p_is_batch>
 	_FORCE_INLINE_ bool _has_active_positional_replay_lights(const GeometryInstanceSurface *p_surf = nullptr) {
+		if constexpr (p_is_batch) {
+			uint32_t batch_idx = 0;
+			if (_try_get_current_batch_index(batch_idx) && batch_idx < scene_state.batch_light_slices.size() && scene_state.batch_light_slices[batch_idx].resolved) {
+				const SceneState::BatchPositionalLightSlice &slice = scene_state.batch_light_slices[batch_idx];
+				if (scene_state.current_positional_additive_type == ADDITIVE_LIGHT_OMNI) {
+					if (slice.omni_count == 0) {
+						return false;
+					}
+					scene_state.group_omni_lights_scratch.resize(slice.omni_count);
+					memcpy(scene_state.group_omni_lights_scratch.ptr(), scene_state.batch_omni_light_ids.ptr() + slice.omni_offset, slice.omni_count * sizeof(uint32_t));
+					return true;
+				}
+				if (slice.spot_count == 0) {
+					return false;
+				}
+				scene_state.group_spot_lights_scratch.resize(slice.spot_count);
+				memcpy(scene_state.group_spot_lights_scratch.ptr(), scene_state.batch_spot_light_ids.ptr() + slice.spot_offset, slice.spot_count * sizeof(uint32_t));
+				return true;
+			}
+		}
+
 		if (scene_state.current_positional_additive_type == ADDITIVE_LIGHT_OMNI) {
 			_batch_util_get_unique_light_vector<ADDITIVE_LIGHT_OMNI, p_is_batch>(scene_state.group_omni_lights_scratch, p_surf);
 			return !scene_state.group_omni_lights_scratch.is_empty();
@@ -833,6 +874,26 @@ private:
 		LightData *spot_lights = nullptr;
 		ShadowData *positional_shadows = nullptr;
 		SpotProjectorData *spot_projectors = nullptr;
+
+		struct BatchPositionalLightSlice {
+			uint32_t omni_offset = 0;
+			uint32_t omni_count = 0;
+			uint32_t spot_offset = 0;
+			uint32_t spot_count = 0;
+			bool resolved = false;
+		};
+
+		LocalVector<BatchPositionalLightSlice> batch_light_slices;
+		LocalVector<uint32_t> batch_omni_light_ids;
+		LocalVector<uint32_t> batch_spot_light_ids;
+		bool opaque_replay_has_omni = false;
+		bool opaque_replay_has_spot = false;
+
+		// Tracks currently bound positional shadow (texunit:-3) and spot projector (texunit:-7)
+		// textures across consecutive additive batches to avoid redundant binds and unbinds.
+		GLuint current_positional_shadow_tex = 0;
+		GLenum current_positional_shadow_target = 0;
+		GLuint current_spot_projector_tex = 0;
 
 		LocalVector<uint32_t> group_omni_lights_scratch;
 		LocalVector<uint32_t> group_spot_lights_scratch;

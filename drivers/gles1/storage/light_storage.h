@@ -849,26 +849,34 @@ public:
 				atlas->debug_texture = shadow_atlas_get_debug_texture(p_atlas);
 			}
 
-			if (atlas->debug_color_texture == 0) {
-				glGenTextures(1, &atlas->debug_color_texture);
-				if (GLES1_CONFIG->max_texture_units > 1) {
-					glActiveTexture(GL_TEXTURE0);
-				}
-				glBindTexture(GL_TEXTURE_2D, atlas->debug_color_texture);
-				glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, atlas->size, atlas->size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-				GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-				glBindTexture(GL_TEXTURE_2D, 0);
-			}
-
 			if (GLES1_CONFIG->max_texture_units > 1) {
 				glActiveTexture(GL_TEXTURE0);
 			}
 
-			// Dummy color texture for FBO completeness
-			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, atlas->debug_color_texture, 0);
 			// Correct attachment point for the depth texture
 			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_TEXTURE_2D, atlas->debug_texture, 0);
+			if (GLES1_CONFIG->is_desktop_gl) {
+				glDrawBuffer(GL_NONE);
+				glReadBuffer(GL_NONE);
+			}
+
+			GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
+			if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
+				// Dummy color texture for FBO completeness
+				if (atlas->debug_color_texture == 0) {
+					glGenTextures(1, &atlas->debug_color_texture);
+					glBindTexture(GL_TEXTURE_2D, atlas->debug_color_texture);
+					glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, atlas->size, atlas->size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+					glBindTexture(GL_TEXTURE_2D, 0);
+				}
+				if (GLES1_CONFIG->is_desktop_gl) {
+					glDrawBuffer(GL_COLOR_ATTACHMENT0_OES);
+					glReadBuffer(GL_COLOR_ATTACHMENT0_OES);
+				}
+				glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, atlas->debug_color_texture, 0);
+			}
 
 			GLES1::TextureStorage::get_singleton()->bind_framebuffer_system();
 			GL_CHECK_ERROR("GLES1::LightStorage::shadow_atlas_get_debug_fb: glBindFramebufferOES");
@@ -951,6 +959,22 @@ public:
 		return atlas->quadrants[p_quadrant].fbos[p_shadow];
 	}
 
+	_FORCE_INLINE_ bool shadow_atlas_get_quadrant_shadow_has_color(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, false);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, false);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].color_textures.size(), false);
+		return atlas->quadrants[p_quadrant].color_textures[p_shadow] != 0;
+	}
+
+	_FORCE_INLINE_ bool shadow_atlas_get_quadrant_omni_shadow_has_color(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow) {
+		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
+		ERR_FAIL_NULL_V(atlas, false);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_quadrant, 4, false);
+		ERR_FAIL_UNSIGNED_INDEX_V(p_shadow, atlas->quadrants[p_quadrant].omni_slots.size(), false);
+		return atlas->quadrants[p_quadrant].omni_slots[p_shadow].color_texture != 0;
+	}
+
 	_FORCE_INLINE_ GLuint shadow_atlas_get_quadrant_omni_shadow_texture(RID p_atlas, uint32_t p_quadrant, uint32_t p_shadow, int p_face) {
 		ShadowAtlas *atlas = shadow_atlas_owner.get_or_null(p_atlas);
 		ERR_FAIL_NULL_V(atlas, 0);
@@ -1003,6 +1027,10 @@ public:
 
 	_FORCE_INLINE_ GLuint direction_shadow_get_fb() {
 		return directional_shadow.fbo;
+	}
+
+	_FORCE_INLINE_ bool directional_shadow_has_color() {
+		return directional_shadow.color != 0;
 	}
 
 	_FORCE_INLINE_ void directional_shadow_increase_current_light() {

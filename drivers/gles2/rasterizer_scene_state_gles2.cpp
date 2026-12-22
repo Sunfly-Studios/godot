@@ -321,6 +321,9 @@ void RasterizerSceneGLES2::SceneState::reset_gl_state() {
 	current_element_array_buffer = 0;
 	enabled_vertex_attrib_mask = 0;
 	instancing_attribs_dirty = true;
+	current_positional_shadow_tex = 0;
+	current_positional_shadow_target = 0;
+	current_spot_projector_tex = 0;
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::reset_gl_state: reset scene GL state");
 }
 

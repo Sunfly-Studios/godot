@@ -54,6 +54,8 @@ namespace GLES1 {
 		static PFNGLFRAMEBUFFERRENDERBUFFERPROC frameBufferRenderBuffer;
 		static PFNGLDELETERENDERBUFFERSPROC deleteRenderBuffers;
 		static PFNGLGENERATEMIPMAPPROC generateMipMap;
+		static PFNGLDRAWBUFFERPROC drawBuffer;
+		static PFNGLREADBUFFERPROC readBuffer;
 
 		// Typed DepthRange entry points
 		static PFNGLDEPTHRANGEPROC depthRange;
@@ -122,6 +124,10 @@ namespace GLES1 {
 // =========================================
 #ifndef GL_FRAMEBUFFER_SRGB_EXT
 #define GL_FRAMEBUFFER_SRGB_EXT 0x8DB9
+#endif
+
+#ifndef GL_NONE
+#define GL_NONE 0
 #endif
 
 // =========================================
@@ -238,6 +244,20 @@ namespace GLES1 {
 	do {                                                \
 		if (likely(GLES1::Polyfill::generateMipMap))    \
 			GLES1::Polyfill::generateMipMap(texture);   \
+	} while (0)
+
+#undef glDrawBuffer
+#define glDrawBuffer(mode)                       \
+	do {                                         \
+		if (likely(GLES1::Polyfill::drawBuffer)) \
+			GLES1::Polyfill::drawBuffer(mode);   \
+	} while (0)
+
+#undef glReadBuffer
+#define glReadBuffer(mode)                       \
+	do {                                         \
+		if (likely(GLES1::Polyfill::readBuffer)) \
+			GLES1::Polyfill::readBuffer(mode);   \
 	} while (0)
 
 // =========================================

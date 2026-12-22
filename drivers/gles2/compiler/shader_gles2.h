@@ -267,6 +267,10 @@ public:
 
 	bool version_free(RID p_version);
 
+	_FORCE_INLINE_ GLuint get_current_program() const {
+		return (current_shader && current_shader->ok) ? current_shader->id : 0;
+	}
+
 	static void set_shader_cache_dir(const String &p_dir);
 	static void set_shader_cache_save_compressed(bool p_enable);
 	static void set_shader_cache_save_compressed_zstd(bool p_enable);

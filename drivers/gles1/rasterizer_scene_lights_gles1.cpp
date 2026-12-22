@@ -620,7 +620,12 @@ void RasterizerSceneGLES1::_render_omni_6face_projective_passes(RenderListParame
 		GLOmniClipPlaneScope clip_scope(true, face_planes);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_render_omni_6face_projective_passes: setup omni face pass");
 
+		scene_state.has_active_omni_face_planes = true;
+		memcpy(scene_state.active_omni_face_planes, face_planes, sizeof(face_planes));
+
 		_render_list_template<PASS_MODE_LIGHT_PROJECTIVE>(p_params, p_render_data, 0, p_element_count, p_alpha_pass, true);
+
+		scene_state.has_active_omni_face_planes = false;
 	}
 }
 

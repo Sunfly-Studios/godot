@@ -56,6 +56,8 @@ namespace GLES1 {
 	PFNGLFRAMEBUFFERRENDERBUFFERPROC Polyfill::frameBufferRenderBuffer = nullptr;
 	PFNGLDELETERENDERBUFFERSPROC Polyfill::deleteRenderBuffers = nullptr;
 	PFNGLGENERATEMIPMAPPROC Polyfill::generateMipMap = nullptr;
+	PFNGLDRAWBUFFERPROC Polyfill::drawBuffer = nullptr;
+	PFNGLREADBUFFERPROC Polyfill::readBuffer = nullptr;
 
 	// Typed DepthRange
 	PFNGLDEPTHRANGEPROC Polyfill::depthRange = nullptr;
@@ -378,6 +380,13 @@ Polyfill::Polyfill() {
 		generateMipMap = (PFNGLGENERATEMIPMAPPROC)glGenerateMipmapOES;
 	} else if (glGenerateMipmapEXT != nullptr) {
 		generateMipMap = (PFNGLGENERATEMIPMAPPROC)glGenerateMipmapEXT;
+	}
+
+	if (glDrawBuffer != nullptr) {
+		drawBuffer = glDrawBuffer;
+	}
+	if (glReadBuffer != nullptr) {
+		readBuffer = glReadBuffer;
 	}
 
 	// =========================================

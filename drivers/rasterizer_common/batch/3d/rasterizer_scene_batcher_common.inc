@@ -143,7 +143,7 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p
 			RS::PrimitiveType primitive = first_surface->primitive;
 
 			bdata.fvf = batch.fvf;
-			_prepare_unit_vertices_for_fvf(batch.fvf);
+			_prepare_unit_vertices_for_fvf(batch.fvf, batch.use_quantized_pos);
 			_render_item_state.curr_batch = &batch;
 			if (unlikely(!get_this()->batch_render_items(material, primitive, batch, p_transparent))) {
 				_demote_item_refs_to_bypass<true, T_SURFACE>(batch.first_item_ref, batch.num_item_refs, p_transparent);
@@ -244,8 +244,15 @@ void RasterizerSceneBatcherCommon<T_API>::record_items(T_SURFACE **p_surfaces, i
 
 		if (surface->last_transform_frame != current_frame) {
 			// Evaluate dynamic motion once per frame so shadow, depth, and color passes agree.
+			// Hold dynamic classification for the cooldown frames after motion stops so
+			// fixed-timestep physics objects do not thrash static BRI cache hashes.
 			const uint32_t cur_xform_hash = _hash_transform_3d(surface->owner->transform);
-			surface->is_dynamic_frame = (surface->prev_frame_transform_hash != 0 && surface->prev_frame_transform_hash != cur_xform_hash);
+			if (surface->prev_frame_transform_hash != 0 && surface->prev_frame_transform_hash != cur_xform_hash) {
+				surface->dynamic_cooldown_frames = SceneBatcher3D::DYNAMIC_COOLDOWN_FRAMES;
+			} else if (surface->dynamic_cooldown_frames > 0) {
+				surface->dynamic_cooldown_frames--;
+			}
+			surface->is_dynamic_frame = (surface->dynamic_cooldown_frames > 0);
 			surface->prev_frame_transform_hash = cur_xform_hash;
 			surface->last_transform_frame = current_frame;
 		}
@@ -582,17 +589,45 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				bool curr_is_multimesh = (curr_joined->flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0;
 
 				if (item_uses_static_loop || item_uses_mpi) {
-					// SMSG and MPI require identical mesh_id, surface_index, and state_hash.
-					// MPI unifies multimeshes and MeshInstance3D runs sharing the same mesh surface.
-					const bool mm_match = item_uses_mpi ? true : (is_multimesh == curr_is_multimesh);
-					if (
-						mm_match &&
-						surface->primitive == _render_item_state.current_primitive &&
-						bdata.sort_items[i].state_hash == curr_joined->state_hash &&
+					const bool same_mesh = (
 						bdata.sort_items[i].mesh_id == curr_joined->mesh_id &&
 						bdata.sort_items[i].surface_index == curr_joined->surface_index
+					);
+					if (
+						item_uses_mpi &&
+						!is_multimesh &&
+						!curr_is_multimesh &&
+						!is_strip &&
+
+						// Do not break for a 2+ items matching 1rst item's mesh
+						(curr_joined->is_heterogeneous_mpi || !same_mesh)
 					) {
-						can_join = true;
+						// Heterogeneous MPI: allow distinct (and subsequent mixed) small moving meshes
+						// sharing identical pipeline state to merge up to the hardware matrix palette capacity.
+						const uint32_t hw_mpi_cap = get_this()->_batch_get_mpi_palette_capacity();
+						if (
+							hw_mpi_cap >= 2 &&
+							curr_joined->num_item_refs < hw_mpi_cap &&
+							(curr_joined->total_verts + incoming_verts) <= max_safe_verts &&
+							(curr_joined->total_indices + incoming_indices) <= max_ibo_indices &&
+							surface->primitive == _render_item_state.current_primitive &&
+							bdata.sort_items[i].state_hash == curr_joined->state_hash
+						) {
+							can_join = true;
+							curr_joined->is_heterogeneous_mpi = true;
+						}
+					} else {
+						// SMSG and homogeneous MPI require identical mesh_id, surface_index, and state_hash.
+						// Homogeneous MPI unifies multimeshes and MeshInstance3D runs sharing the same mesh surface.
+						const bool mm_match = item_uses_mpi ? (!curr_joined->is_heterogeneous_mpi) : (is_multimesh == curr_is_multimesh);
+						if (
+							mm_match &&
+							same_mesh &&
+							surface->primitive == _render_item_state.current_primitive &&
+							bdata.sort_items[i].state_hash == curr_joined->state_hash
+						) {
+							can_join = true;
+						}
 					}
 				} else {
 					// Triangle strips with an odd index count flip winding parity on subsequent strips
@@ -645,6 +680,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				curr_joined->priority = bdata.sort_items[i].priority;
 				curr_joined->use_static_vbo_loop = item_uses_static_loop;
 				curr_joined->use_mpi = item_uses_mpi;
+				curr_joined->is_heterogeneous_mpi = false;
 				curr_joined->is_dynamic = item_is_dynamic;
 				curr_joined->batch_content_hash = (
 					item_uses_static_loop ||
@@ -854,9 +890,14 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 				primitive == RS::PRIMITIVE_TRIANGLE_STRIP ||
 				primitive == RS::PRIMITIVE_LINE_STRIP
 			);
-			const uint32_t max_palette_cap = _compute_mpi_palette_capacity(first_ref.base_verts, first_ref.base_indices, is_strip);
+			uint32_t max_palette_cap = _compute_mpi_palette_capacity(first_ref.base_verts, first_ref.base_indices, is_strip);
+			if (joined.is_heterogeneous_mpi) {
+				max_palette_cap = get_this()->_batch_get_mpi_palette_capacity();
+			}
 			uint32_t palette_cap = 0;
-			if (max_palette_cap >= 2) {
+			if (joined.is_heterogeneous_mpi) {
+				palette_cap = MIN(joined.num_item_refs, max_palette_cap);
+			} else if (max_palette_cap >= 2) {
 				// Bucket template capacity to the smallest power-of-two >= total_instances
 				uint32_t bucket = 2;
 				while (bucket < joined.total_instances && bucket < max_palette_cap) {
@@ -893,6 +934,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 
 				batch->fvf = mpi_fvf;
 				batch->mpi_palette_capacity = palette_cap;
+				batch->is_heterogeneous_mpi = joined.is_heterogeneous_mpi;
 				bdata.fvf = mpi_fvf;
 				_prepare_unit_vertices_for_fvf(mpi_fvf);
 
@@ -904,13 +946,41 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 				);
 				uint64_t mpi_hash = 0;
 				if (cache_mpi_template) {
-					// Transform-invariant hash keyed strictly by
-					// (pass_mode, mesh surface, surface_index, K, fvf, flags).
-					mpi_hash = _fnv1a_64_mix(FNV1A_64_OFFSET_BASIS, 0x4D504935ULL); // "MPI5" domain tag
-					mpi_hash = _fnv1a_64_mix(mpi_hash, static_cast<uint64_t>(p_pass_mode));
-					mpi_hash = _fnv1a_64_mix(mpi_hash, reinterpret_cast<uintptr_t>(first_surface->surface));
-					mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(first_surface->surface_index) << 32) | palette_cap);
-					mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(mpi_fvf) << 32) | effective_flags);
+					if (joined.is_heterogeneous_mpi) {
+						// Transform-invariant hash over the exact sequence of distinct meshes in this group.
+						// Include base_indices, flip_winding, and baked modulate (when FORCE_BAKE_MODULATE is set)
+						// so LOD swaps, mirrored transforms, and canonicalized GLES1 albedos never collide.
+						mpi_hash = _fnv1a_64_mix(FNV1A_64_OFFSET_BASIS, 0x484D5049ULL); // "HMPI" domain tag
+						mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(mpi_fvf) << 32) | effective_flags);
+						for (uint32_t r = 0; r < joined.num_item_refs; r++) {
+							const BItemRef3D &href = bdata.item_refs[joined.first_item_ref + r];
+							const T_SURFACE *hsurf = static_cast<const T_SURFACE *>(href.surface);
+							if (hsurf) {
+								mpi_hash = _fnv1a_64_mix(mpi_hash, reinterpret_cast<uintptr_t>(hsurf->surface));
+								mpi_hash = _fnv1a_64_mix(mpi_hash, static_cast<uint64_t>(hsurf->surface_index));
+								mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(href.base_verts) << 32) | href.base_indices);
+								if constexpr (T_API::FORCE_BAKE_MODULATE) {
+									const uint32_t mod_packed = (
+										static_cast<uint32_t>(href.modulate.r) |
+										(static_cast<uint32_t>(href.modulate.g) << 8) |
+										(static_cast<uint32_t>(href.modulate.b) << 16) |
+										(static_cast<uint32_t>(href.modulate.a) << 24)
+									);
+									mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(mod_packed) << 1) | (href.flip_winding ? 1ULL : 0ULL));
+								} else {
+									mpi_hash = _fnv1a_64_mix(mpi_hash, href.flip_winding ? 1ULL : 0ULL);
+								}
+							}
+						}
+					} else {
+						// Transform-invariant and pass-agnostic hash keyed by
+						// (mesh surface, surface_index, K, fvf, flags) so compatible passes
+						// (e.g. shadow/depth or opaque/transparent) share one persistent VBO template.
+						mpi_hash = _fnv1a_64_mix(FNV1A_64_OFFSET_BASIS, 0x4D504935ULL); // "MPI5" domain tag
+						mpi_hash = _fnv1a_64_mix(mpi_hash, reinterpret_cast<uintptr_t>(first_surface->surface));
+						mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(first_surface->surface_index) << 32) | palette_cap);
+						mpi_hash = _fnv1a_64_mix(mpi_hash, (static_cast<uint64_t>(mpi_fvf) << 32) | effective_flags);
+					}
 					if (unlikely(mpi_hash == 0)) {
 						mpi_hash = 1ULL;
 					}
@@ -918,9 +988,11 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 
 				if (mpi_hash != 0 && get_this()->batch_try_reuse_cached_vbo_slot_3d(*batch, mpi_hash)) {
 					batch->mpi_palette_capacity = palette_cap;
+					batch->is_heterogeneous_mpi = joined.is_heterogeneous_mpi;
 					if (unlikely(!get_this()->batch_render_items(material, primitive, *batch, p_transparent))) {
 						batch->mpi_palette_capacity = 0;
-						if (bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
+						batch->is_heterogeneous_mpi = false;
+						if (!joined.is_heterogeneous_mpi && bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
 							batch->fvf = BatcherEnums::FVF_3D_SAME_MESH_LOOP;
 							batch->num_verts = first_ref.base_verts;
 							batch->num_indices = first_ref.base_indices;
@@ -939,9 +1011,9 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 					continue;
 				}
 
-				const uint32_t internal_stitches = (is_strip && palette_cap > 1) ? ((palette_cap - 1) * 2) : 0;
-				const uint32_t template_verts = first_ref.base_verts * palette_cap;
-				const uint32_t template_indices = (first_ref.base_indices * palette_cap) + internal_stitches;
+				const uint32_t internal_stitches = (!joined.is_heterogeneous_mpi && is_strip && palette_cap > 1) ? ((palette_cap - 1) * 2) : 0;
+				const uint32_t template_verts = joined.is_heterogeneous_mpi ? joined.total_verts : (first_ref.base_verts * palette_cap);
+				const uint32_t template_indices = joined.is_heterogeneous_mpi ? joined.total_indices : ((first_ref.base_indices * palette_cap) + internal_stitches);
 
 				const bool fits_staging = (
 					template_verts <= (uint32_t)bdata.unit_vertices.max_size() &&
@@ -950,7 +1022,21 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 				uint8_t *dst_bvs = fits_staging ? bdata.unit_vertices.request(template_verts) : nullptr;
 				uint16_t *dst_inds = (dst_bvs != nullptr) ? bdata.indices.request(template_indices) : nullptr;
 				if (dst_bvs && dst_inds) {
-					if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
+					if (joined.is_heterogeneous_mpi) {
+						const uint32_t unit_bytes = bdata.unit_vertices.get_unit_size_bytes();
+						uint32_t v_cursor = 0;
+						uint32_t i_cursor = 0;
+						for (uint32_t r = 0; r < joined.num_item_refs; r++) {
+							const BItemRef3D &href = bdata.item_refs[joined.first_item_ref + r];
+							if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
+								get_this()->batch_fill_instance_depth(href, dst_bvs + (v_cursor * unit_bytes), dst_inds + i_cursor, v_cursor, true, r);
+							} else {
+								get_this()->batch_fill_instance_tiered(href, dst_bvs + (v_cursor * unit_bytes), dst_inds + i_cursor, v_cursor, true, r);
+							}
+							v_cursor += href.base_verts;
+							i_cursor += href.base_indices;
+						}
+					} else if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
 						get_this()->batch_fill_mpi_depth_template(first_ref, palette_cap, dst_bvs, dst_inds);
 					} else {
 						get_this()->batch_fill_mpi_template(first_ref, palette_cap, dst_bvs, dst_inds);
@@ -1043,7 +1129,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 			get_this()->batch_try_reuse_cached_vbo_slot_3d(*batch, final_content_hash)
 		) {
 			bdata.fvf = batch->fvf;
-			_prepare_unit_vertices_for_fvf(batch->fvf);
+			_prepare_unit_vertices_for_fvf(batch->fvf, batch->use_quantized_pos);
 			if (unlikely(!get_this()->batch_render_items(material, primitive, *batch, p_transparent))) {
 				batch->num_verts = 0;
 				batch->num_indices = 0;
@@ -1274,6 +1360,9 @@ void RasterizerSceneBatcherCommon<T_API>::flush_render_batches(typename T_API::M
 		_render_item_state.consumed_uniform_vectors = 0;
 		return;
 	}
+
+	// Compact multi-item BRI vertices to cell-local 16-bit GL_SHORT before upload.
+	_compact_quantized_bri_vertices(p_batch);
 
 	// Enforce two-strike admission for BRI batches
 	uint64_t upload_hash = p_content_hash;
@@ -1598,4 +1687,154 @@ void RasterizerSceneBatcherCommon<T_API>::_calculate_draw_call_cost_or_flush(Bat
 		self->bdata.dynamic_upload_accumulator = 0;
 		self->bdata.draw_call_accumulator = 0;
 	}
+}
+
+template <typename T_API>
+_FORCE_INLINE_ uint64_t RasterizerSceneBatcherCommon<T_API>::_compute_spatial_cell_id(const AABB &p_aabb) const {
+	const Vector3 center = p_aabb.position + (p_aabb.size * 0.5f);
+	const int32_t cx = static_cast<int32_t>(Math::floor(center.x * bdata.settings_bri_spatial_cell_inv_size));
+	const int32_t cz = static_cast<int32_t>(Math::floor(center.z * bdata.settings_bri_spatial_cell_inv_size));
+	uint64_t h = FNV1A_64_OFFSET_BASIS;
+	h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cx)));
+	h = _fnv1a_64_mix(h, static_cast<uint64_t>(static_cast<uint32_t>(cz)));
+	return h;
+}
+
+template <typename T_API>
+_FORCE_INLINE_ bool RasterizerSceneBatcherCommon<T_API>::_exceeds_bri_group_cap(const BItemJoined3D &p_joined, uint32_t p_incoming_verts, bool p_is_multimesh) const {
+	if (p_is_multimesh || (p_joined.flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0) {
+		return false;
+	}
+	return (
+		p_joined.num_item_refs >= MAX_BRI_GROUP_ITEMS ||
+		(p_joined.total_verts + p_incoming_verts) > bdata.settings_max_bri_group_verts
+	);
+}
+
+template <typename T_API>
+_FORCE_INLINE_ bool RasterizerSceneBatcherCommon<T_API>::_compact_quantized_bri_vertices(Batch3D &r_batch) {
+	if (
+		bdata.pass_mode == BatcherEnums::PASS_MODE_MATERIAL ||
+		r_batch.num_item_refs <= 1 ||
+		r_batch.mpi_palette_capacity >= 2 ||
+		bdata.total_verts == 0
+	) {
+		return false;
+	}
+
+	const uint32_t src_stride = bdata.unit_vertices.get_unit_size_bytes();
+	if (src_stride <= sizeof(BatchVector3)) {
+		return false;
+	}
+	const uint32_t dst_stride = src_stride - QUANT_POS_BYTE_DELTA;
+	const uint32_t tail_bytes = src_stride - static_cast<uint32_t>(sizeof(BatchVector3));
+
+	const Vector3 half_extents = r_batch.bounding_aabb.size * 0.5f;
+	const Vector3 center = r_batch.bounding_aabb.position + half_extents;
+	const float max_extent = MAX(Math::abs(half_extents.x), MAX(Math::abs(half_extents.y), Math::abs(half_extents.z)));
+	if (!Math::is_finite(max_extent) || max_extent <= 1e-4f || max_extent > 512.0f) {
+		return false;
+	}
+
+	const float scale = max_extent / 32767.0f;
+	const float inv_scale = 32767.0f / max_extent;
+
+	uint8_t *base = const_cast<uint8_t *>(bdata.unit_vertices.get_data());
+	for (uint32_t i = 0; i < bdata.total_verts; i++) {
+		const uint8_t *src = base + (i * src_stride);
+		uint8_t *dst = base + (i * dst_stride);
+
+		const BatchVector3 src_pos = unaligned_read<BatchVector3>(src);
+
+		const float qx = CLAMP((src_pos.x - center.x) * inv_scale, -32767.0f, 32767.0f);
+		const float qy = CLAMP((src_pos.y - center.y) * inv_scale, -32767.0f, 32767.0f);
+		const float qz = CLAMP((src_pos.z - center.z) * inv_scale, -32767.0f, 32767.0f);
+
+		BatchVector3Q q_pos{};
+		q_pos.x = static_cast<int16_t>(qx >= 0.0f ? (qx + 0.5f) : (qx - 0.5f));
+		q_pos.y = static_cast<int16_t>(qy >= 0.0f ? (qy + 0.5f) : (qy - 0.5f));
+		q_pos.z = static_cast<int16_t>(qz >= 0.0f ? (qz + 0.5f) : (qz - 0.5f));
+		q_pos.pad = 0;
+
+		// Copy tail attributes before overwriting when i == 0 so overlapping
+		// source and destination ranges never clobber unread fields.
+		memmove(dst + sizeof(BatchVector3Q), src + sizeof(BatchVector3), tail_bytes);
+		memcpy(dst, &q_pos, sizeof(BatchVector3Q));
+	}
+
+	r_batch.use_quantized_pos = true;
+	r_batch.quant_origin = center;
+	r_batch.quant_scale = scale;
+	bdata.unit_vertices.prepare(dst_stride);
+	return true;
+}
+
+template <typename T_API>
+_FORCE_INLINE_ void RasterizerSceneBatcherCommon<T_API>::_prepare_unit_vertices_for_fvf(BatcherEnums::FVF p_fvf, bool p_quantized) {
+	const uint32_t q_delta = p_quantized ? QUANT_POS_BYTE_DELTA : 0U;
+	switch (p_fvf) {
+		case BatcherEnums::FVF_UNBATCHED:
+		case BatcherEnums::FVF_3D_SAME_MESH_LOOP:
+			break;
+		case BatcherEnums::FVF_3D_DEPTH_MINIMAL:
+		case BatcherEnums::FVF_DEPTH_ONLY:
+			bdata.unit_vertices.prepare(sizeof(BatchVertex3DDepthMinimal) - q_delta);
+			break;
+		case BatcherEnums::FVF_3D_DEPTH_ALPHA_MINIMAL:
+		case BatcherEnums::FVF_DEPTH_ALPHA:
+			bdata.unit_vertices.prepare(sizeof(BatchVertex3DDepthAlphaMinimal) - q_delta);
+			break;
+		case BatcherEnums::FVF_3D_TIER1_BASE:
+			bdata.unit_vertices.prepare(sizeof(BatchVertex3DTier1) - q_delta);
+			break;
+		case BatcherEnums::FVF_3D_TIER2_COLOR:
+			bdata.unit_vertices.prepare(sizeof(BatchVertex3DTier2) - q_delta);
+			break;
+		case BatcherEnums::FVF_3D_TIER3_TANGENT:
+			bdata.unit_vertices.prepare(sizeof(BatchVertex3DTier3) - q_delta);
+			break;
+		case BatcherEnums::FVF_3D_TIER4_PALETTE:
+		case BatcherEnums::FVF_3D_PALETTE_INSTANCED:
+		case BatcherEnums::FVF_INSTANCED:
+		case BatcherEnums::FVF_REGULAR:
+		default:
+			bdata.unit_vertices.prepare(sizeof(BatchVertex3DTier4) - q_delta);
+			break;
+	}
+}
+
+template <typename T_API>
+template <BatcherEnums::PassMode p_pass_mode>
+_FORCE_INLINE_ uint32_t RasterizerSceneBatcherCommon<T_API>::_get_appropiate_batch_vertex_tier(uint32_t p_surf_flags) {
+	uint32_t appropiate_batch_tier = sizeof(BatchVertex3DTier1);
+	if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
+		if (p_surf_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP) {
+			appropiate_batch_tier = sizeof(BatchVertex3DDepthAlphaMinimal);
+		} else {
+			appropiate_batch_tier = sizeof(BatchVertex3DDepthMinimal);
+		}
+	} else if ((p_surf_flags & BatcherEnums::BTF_3D_USES_SKINNING) || get_this()->batch_requires_palette_fvf()) {
+		appropiate_batch_tier = sizeof(BatchVertex3DTier4);
+	} else if (p_surf_flags & BatcherEnums::BTF_3D_USES_TANGENTS) {
+		appropiate_batch_tier = sizeof(BatchVertex3DTier3);
+	} else if ((p_surf_flags & (BatcherEnums::BTF_3D_USES_COLORS | BatcherEnums::BTF_3D_USES_UV2)) || T_API::FORCE_BAKE_MODULATE) {
+		appropiate_batch_tier = sizeof(BatchVertex3DTier2);
+	}
+	return appropiate_batch_tier;
+}
+
+template <typename T_API>
+typename RasterizerSceneBatcherCommon<T_API>::Batch3D *RasterizerSceneBatcherCommon<T_API>::_batch_request_new(bool p_blank) {
+	Batch3D *batch = bdata.batches.request();
+	if (!batch) {
+		bdata.batches.grow();
+		batch = bdata.batches.request();
+		if (unlikely(!batch)) {
+			return nullptr;
+		}
+	}
+	if (p_blank) {
+		*batch = Batch3D();
+	}
+	return batch;
 }

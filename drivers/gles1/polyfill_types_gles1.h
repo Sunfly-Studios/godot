@@ -98,6 +98,8 @@ typedef void(GLES1_APIENTRYP PFNGLLINEWIDTHXPROC)(GLfixed_t width);
 typedef void(GLES1_APIENTRYP PFNGLPOINTSIZEXPROC)(GLfixed_t size);
 typedef void(GLES1_APIENTRYP PFNGLGETFIXEDVPROC)(GLenum pname, GLfixed_t *params);
 typedef void(GLES1_APIENTRYP PFNGLGETTEXENVXVPROC)(GLenum target, GLenum pname, GLfixed_t *params);
+typedef void(GLES1_APIENTRYP PFNGLDRAWBUFFERPROC)(GLenum mode);
+typedef void(GLES1_APIENTRYP PFNGLREADBUFFERPROC)(GLenum mode);
 
 } // namespace GLES1
 

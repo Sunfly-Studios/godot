@@ -180,6 +180,25 @@ void RasterizerSceneGLES2::_batch_util_end_additive_light_gl_state(bool p_was_bl
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_end_additive_light_gl_state: restore blend and depth state");
 }
 
+void RasterizerSceneGLES2::_unbind_positional_light_textures() {
+	if (scene_state.current_positional_shadow_tex != 0 && scene_state.current_positional_shadow_target != 0) {
+		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 3);
+		glBindTexture(scene_state.current_positional_shadow_target, 0);
+		glActiveTexture(GL_TEXTURE0);
+		scene_state.current_positional_shadow_tex = 0;
+		scene_state.current_positional_shadow_target = 0;
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_unbind_positional_light_textures: unbind positional shadow texture");
+	}
+
+	if (scene_state.current_spot_projector_tex != 0) {
+		glActiveTexture(GL_TEXTURE0 + GLES2_CONFIG->max_texture_image_units - 7);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(GL_TEXTURE0);
+		scene_state.current_spot_projector_tex = 0;
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_unbind_positional_light_textures: unbind spot projector texture");
+	}
+}
+
 bool RasterizerSceneGLES2::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_pool, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, VRAMDomain p_domain) {
 	const uint64_t slab_bytes = static_cast<uint64_t>(p_vbo_bytes) + static_cast<uint64_t>(p_ibo_bytes);
 	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
@@ -239,8 +258,59 @@ bool RasterizerSceneGLES2::_batch_util_allocate_vbo_pool(BatchType::VBOPool &r_p
 		return false;
 	}
 
+	r_pool.vbo_capacity_bytes = p_vbo_bytes;
+	r_pool.ibo_capacity_bytes = p_ibo_bytes;
 	utils->vram_gov_record_alloc(p_domain, slab_bytes);
 	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_allocate_vbo_pool: pool allocation");
+	return true;
+}
+
+bool RasterizerSceneGLES2::_batch_util_grow_transient_pool(BatchType::VBOPool &r_pool, uint32_t p_new_vbo_bytes, uint32_t p_new_ibo_bytes) {
+	if (r_pool.gl_vertex_buffer == 0 || r_pool.gl_index_buffer == 0) {
+		return false;
+	}
+
+	const uint32_t target_vbo = MAX(r_pool.vbo_capacity_bytes, p_new_vbo_bytes);
+	const uint32_t target_ibo = MAX(r_pool.ibo_capacity_bytes, p_new_ibo_bytes);
+	const uint64_t old_bytes = static_cast<uint64_t>(r_pool.vbo_capacity_bytes) + static_cast<uint64_t>(r_pool.ibo_capacity_bytes);
+	const uint64_t new_bytes = static_cast<uint64_t>(target_vbo) + static_cast<uint64_t>(target_ibo);
+	if (new_bytes <= old_bytes) {
+		return true;
+	}
+
+	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
+	const uint64_t delta_bytes = new_bytes - old_bytes;
+	if (!utils->vram_gov_can_allocate(VRAM_DOMAIN_SCENE_TRANSIENT, delta_bytes)) {
+		return false;
+	}
+
+	if (target_vbo > r_pool.vbo_capacity_bytes) {
+		scene_state.bind_gl_array_buffer(r_pool.gl_vertex_buffer);
+		glBufferData(GL_ARRAY_BUFFER, target_vbo, nullptr, GL_DYNAMIC_DRAW);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			scene_state.bind_gl_array_buffer(0);
+			utils->vram_gov_report_oom(target_vbo, delta_bytes);
+			return false;
+		}
+		scene_state.bind_gl_array_buffer(0);
+		utils->vram_gov_record_resize(VRAM_DOMAIN_SCENE_TRANSIENT, r_pool.vbo_capacity_bytes, target_vbo);
+		r_pool.vbo_capacity_bytes = target_vbo;
+	}
+
+	if (target_ibo > r_pool.ibo_capacity_bytes) {
+		scene_state.bind_gl_element_array_buffer(r_pool.gl_index_buffer);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, target_ibo, nullptr, GL_DYNAMIC_DRAW);
+		if (unlikely(glGetError() == GL_OUT_OF_MEMORY)) {
+			scene_state.bind_gl_element_array_buffer(0);
+			utils->vram_gov_report_oom(target_ibo, delta_bytes);
+			return false;
+		}
+		scene_state.bind_gl_element_array_buffer(0);
+		utils->vram_gov_record_resize(VRAM_DOMAIN_SCENE_TRANSIENT, r_pool.ibo_capacity_bytes, target_ibo);
+		r_pool.ibo_capacity_bytes = target_ibo;
+	}
+
+	GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_util_grow_transient_pool: grow transient slab");
 	return true;
 }
 
@@ -329,6 +399,66 @@ bool RasterizerSceneGLES2::_batch_dispatch_mpi_chunks(const BatchType::Batch3D &
 	float color_palette_buf[32 * 4] = {};
 	uint32_t chunk_count = 0;
 	const Color white_color(1.0f, 1.0f, 1.0f, 1.0f);
+
+	if (p_batch.is_heterogeneous_mpi) {
+		// Heterogeneous MPI packs all item refs into one draw call using slots 0..num_item_refs-1.
+		// Culled instances during additive positional light passes have their palette rows zeroed
+		// so their triangles collapse to degenerate points without breaking the single draw call.
+		const uint32_t count = MIN(p_batch.num_item_refs, cap);
+		bool any_visible = false;
+		for (uint32_t r = 0; r < count; r++) {
+			const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch.first_item_ref + r];
+			const GeometryInstanceSurface *surf = static_cast<const GeometryInstanceSurface *>(ref.surface);
+			float *d = palette_buf + (r * 12);
+
+			if (
+				!surf ||
+				!surf->owner ||
+				ref.instance_count == 0 ||
+				(p_cull_lights &&
+					p_cull_chunk_ids &&
+					p_cull_chunk_count > 0 &&
+					_is_aabb_culled_by_positional_light_chunk(surf->owner->transformed_aabb, p_cull_lights, p_cull_chunk_ids, p_cull_chunk_count, p_is_spot))
+			) {
+				memset(d, 0, sizeof(float) * 12);
+			} else {
+				any_visible = true;
+				d[0] = ref.transform.basis.rows[0][0];
+				d[1] = ref.transform.basis.rows[0][1];
+				d[2] = ref.transform.basis.rows[0][2];
+				d[3] = ref.transform.origin.x;
+				d[4] = ref.transform.basis.rows[1][0];
+				d[5] = ref.transform.basis.rows[1][1];
+				d[6] = ref.transform.basis.rows[1][2];
+				d[7] = ref.transform.origin.y;
+				d[8] = ref.transform.basis.rows[2][0];
+				d[9] = ref.transform.basis.rows[2][1];
+				d[10] = ref.transform.basis.rows[2][2];
+				d[11] = ref.transform.origin.z;
+			}
+
+			if (p_color_palette_loc != -1) {
+				float *c = color_palette_buf + (r * 4);
+				c[0] = 1.0f;
+				c[1] = 1.0f;
+				c[2] = 1.0f;
+				c[3] = 1.0f;
+			}
+		}
+
+		if (!any_visible) {
+			return true;
+		}
+
+		glUniform4fv(p_palette_loc, static_cast<GLsizei>(count * 3), palette_buf);
+		GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_dispatch_mpi_chunks: glUniform4fv heterogeneous palette");
+		if (p_color_palette_loc != -1) {
+			glUniform4fv(p_color_palette_loc, static_cast<GLsizei>(count), color_palette_buf);
+			GL_CHECK_ERROR("GLES2::RasterizerSceneGLES2::_batch_dispatch_mpi_chunks: glUniform4fv heterogeneous color palette");
+		}
+		_batch_util_batch_draw_bound_buffers(p_primitive, 0, p_batch.num_indices, p_bound_state);
+		return true;
+	}
 
 	for (uint32_t r = 0; r < p_batch.num_item_refs; r++) {
 		const BatchType::BItemRef3D &ref = bdata.item_refs[p_batch.first_item_ref + r];
@@ -621,7 +751,17 @@ bool RasterizerSceneGLES2::_batch_util_batch_bind_generic_buffers(bool p_has_col
 	}
 
 	uint32_t desired_mask = (1U << RS::ARRAY_VERTEX);
-	glVertexAttribPointer(RS::ARRAY_VERTEX, 3, GL_FLOAT, GL_FALSE, stride, (const void *)pos_ofs);
+	const bool is_quantized = _render_item_state.curr_batch && _render_item_state.curr_batch->use_quantized_pos;
+	if (is_quantized) {
+		// Quantised positions occupy must be offset by the delta
+		norm_ofs -= BatchType::QUANT_POS_BYTE_DELTA;
+		uv_ofs -= BatchType::QUANT_POS_BYTE_DELTA;
+		uv2_ofs -= BatchType::QUANT_POS_BYTE_DELTA;
+		col_ofs -= BatchType::QUANT_POS_BYTE_DELTA;
+		tan_ofs -= BatchType::QUANT_POS_BYTE_DELTA;
+		m_idx_ofs -= BatchType::QUANT_POS_BYTE_DELTA;
+	}
+	glVertexAttribPointer(RS::ARRAY_VERTEX, 3, is_quantized ? GL_SHORT : GL_FLOAT, GL_FALSE, stride, (const void *)pos_ofs);
 
 	if (is_depth_alpha) {
 		desired_mask |= (1U << RS::ARRAY_TEX_UV);
