@@ -369,6 +369,10 @@ void RasterizerSceneGLES2::geometry_instance_free(RenderGeometryInstance *p_geom
 	GeometryInstanceGLES2 *ginstance = static_cast<GeometryInstanceGLES2 *>(p_geometry_instance);
 	ERR_FAIL_NULL(ginstance);
 	ginstance->_clear_surface_caches();
+	if (ginstance->lightmap_sh != nullptr) {
+		memdelete(ginstance->lightmap_sh);
+		ginstance->lightmap_sh = nullptr;
+	}
 	memdelete(ginstance->data);
 	geometry_instance_alloc.free(ginstance);
 }
@@ -377,10 +381,14 @@ void RasterizerSceneGLES2::GeometryInstanceGLES2::_mark_dirty() {
 	if (dirty_list_element.in_list()) {
 		return;
 	}
+	RasterizerSceneGLES2 *scene = RasterizerSceneGLES2::get_singleton();
+	if (!scene) {
+		return;
+	}
 
 	_clear_surface_caches();
 
-	RasterizerSceneGLES2::get_singleton()->geometry_instance_dirty_list.add(&dirty_list_element);
+	scene->geometry_instance_dirty_list.add(&dirty_list_element);
 }
 
 void RasterizerSceneGLES2::GeometryInstanceGLES2::set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) {
@@ -5215,8 +5223,6 @@ RasterizerSceneGLES2::RasterizerSceneGLES2() {
 }
 
 RasterizerSceneGLES2::~RasterizerSceneGLES2() {
-	singleton = nullptr;
-
 	// 3D batcher clean up
 
 	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
@@ -5301,6 +5307,13 @@ RasterizerSceneGLES2::~RasterizerSceneGLES2() {
 	if (GLES2_CONFIG->support_vao && sky_globals.screen_triangle_array != 0) {
 		glDeleteVertexArrays(1, &sky_globals.screen_triangle_array);
 	}
+
+	// Geometry instances
+	while (geometry_instance_dirty_list.first()) {
+		geometry_instance_free(geometry_instance_dirty_list.first()->self());
+	}
+
+	singleton = nullptr;
 }
 
 #endif // GLES2_ENABLED

@@ -713,6 +713,10 @@ void RasterizerSceneGLES1::geometry_instance_free(RenderGeometryInstance *p_geom
 	GeometryInstanceGLES1 *ginstance = static_cast<GeometryInstanceGLES1 *>(p_geometry_instance);
 	ERR_FAIL_NULL(ginstance);
 	ginstance->_clear_surface_caches();
+	if (ginstance->lightmap_sh != nullptr) {
+		memdelete(ginstance->lightmap_sh);
+		ginstance->lightmap_sh = nullptr;
+	}
 	memdelete(ginstance->data);
 	geometry_instance_alloc.free(ginstance);
 }
@@ -722,9 +726,14 @@ void RasterizerSceneGLES1::GeometryInstanceGLES1::_mark_dirty() {
 		return;
 	}
 
+	RasterizerSceneGLES1 *scene = RasterizerSceneGLES1::get_singleton();
+	if (!scene) {
+		return;
+	}
+
 	_clear_surface_caches();
 
-	RasterizerSceneGLES1::get_singleton()->geometry_instance_dirty_list.add(&dirty_list_element);
+	scene->geometry_instance_dirty_list.add(&dirty_list_element);
 }
 
 void RasterizerSceneGLES1::GeometryInstanceGLES1::set_use_lightmap(RID p_lightmap_instance, const Rect2 &p_lightmap_uv_scale, int p_lightmap_slice_index) {
@@ -7468,8 +7477,6 @@ RasterizerSceneGLES1::RasterizerSceneGLES1() {
 }
 
 RasterizerSceneGLES1::~RasterizerSceneGLES1() {
-	singleton = nullptr;
-
 	// 3D batcher VBO pools
 	if (GLES1_CONFIG->support_vbo) {
 		GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
@@ -7663,6 +7670,13 @@ RasterizerSceneGLES1::~RasterizerSceneGLES1() {
 		scene_state.z_bound_texture = 0;
 	}
 	_free_projective_light_luts();
+
+	// Geometry instances
+	while (geometry_instance_dirty_list.first()) {
+		geometry_instance_free(geometry_instance_dirty_list.first()->self());
+	}
+
+	singleton = nullptr;
 }
 
 #endif // GLES1_ENABLED
