@@ -130,6 +130,26 @@ namespace GLES1 {
 #define GL_NONE 0
 #endif
 
+#ifndef GL_CLAMP_TO_BORDER
+#define GL_CLAMP_TO_BORDER 0x812D
+#endif
+
+#ifndef GL_TEXTURE_BORDER_COLOR
+#define GL_TEXTURE_BORDER_COLOR 0x1004
+#endif
+
+#ifndef GL_SRC0_RGB
+#define GL_SRC0_RGB 0x8580
+#endif
+
+#ifndef GL_SRC1_RGB
+#define GL_SRC1_RGB 0x8581
+#endif
+
+#ifndef GL_SRC0_ALPHA
+#define GL_SRC0_ALPHA 0x8588
+#endif
+
 // =========================================
 // FBO Macros
 // =========================================

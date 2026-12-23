@@ -483,12 +483,12 @@ void RasterizerSceneGLES1::_gl_bind_lightmap(const GeometryInstanceSurface *p_su
 	if (GLES1_CONFIG->support_texture_env_combine) {
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_COMBINE);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE0_RGB, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_PREVIOUS);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_RGB, GL_SRC_COLOR);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE1_RGB, GL_TEXTURE);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_TEXTURE);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND1_RGB, GL_SRC_COLOR);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_ALPHA, GL_REPLACE);
-		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SOURCE0_ALPHA, GL_PREVIOUS);
+		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
 	} else {
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
