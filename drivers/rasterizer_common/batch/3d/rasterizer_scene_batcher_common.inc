@@ -1597,6 +1597,12 @@ bool RasterizerSceneBatcherCommon<T_API>::_should_use_static_vbo_loop(uint32_t p
 		return true;
 	}
 
+	// Route high-instance MultiMeshes directly to SMSG when MPI is unavailable.
+	const uint64_t expanded_verts = static_cast<uint64_t>(p_base_verts) * static_cast<uint64_t>(p_instances);
+	if (expanded_verts > static_cast<uint64_t>(bdata.settings_max_bri_group_verts)) {
+		return true;
+	}
+
 	// Triangle strips with odd per-instance index counts flip
 	// winding parity across stitched instances.
 	if (p_is_strip && p_instances > 1 && (p_base_indices & 1U) != 0U) {
