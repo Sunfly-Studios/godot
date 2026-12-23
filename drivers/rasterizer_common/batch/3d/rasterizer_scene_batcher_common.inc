@@ -1142,6 +1142,30 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 			continue;
 		}
 
+		// Pre-flight transient ring capacity check: if this batch will upload to the
+		// transient ring and the ring is already exhausted for this pass, demote
+		// immediately.
+		const bool will_use_transient = (
+			final_content_hash == 0 ||
+			bdata.prev_frame_cache_candidates.find(final_content_hash) == nullptr
+		);
+		if (will_use_transient) {
+			const uint32_t est_vbo_bytes = joined.total_verts * _get_appropiate_batch_vertex_tier<p_pass_mode>(effective_flags);
+			const uint32_t est_ibo_bytes = joined.total_indices * static_cast<uint32_t>(sizeof(uint16_t));
+			const uint32_t max_ibo_bytes = bdata.hardware_limits.max_indices_per_buffer * static_cast<uint32_t>(sizeof(uint16_t));
+			if (unlikely(bdata.is_transient_ring_exhausted_for_pass(est_vbo_bytes, est_ibo_bytes, bdata.hardware_limits.max_vbo_bytes, max_ibo_bytes))) {
+				if (final_content_hash != 0) {
+					// Keep two-strike admission history warm so static batches can still
+					// promote into the persistent pool on the next frame.
+					bdata.curr_frame_cache_candidates.insert(final_content_hash, 1);
+				}
+				bdata.reset_flush();
+				_render_item_state.consumed_uniform_vectors = 0;
+				_demote_batch_to_static_or_bypass<T_SURFACE>(*batch, material, primitive, p_transparent);
+				continue;
+			}
+		}
+
 		bool prefill_ok = true;
 		for (uint32_t i = 0; i < joined.num_item_refs; i++) {
 			const BItemRef3D &ref = bdata.item_refs[joined.first_item_ref + i];

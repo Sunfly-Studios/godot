@@ -77,6 +77,7 @@ struct BatchVBOCache3D {
 	void evict_stale_slots_in_pool(uint32_t p_pool_index, uint64_t p_current_frame);
 	bool try_alloc_from_pool_freelist(uint32_t p_pool_index, uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, uint32_t &r_vbo_ofs, uint32_t &r_ibo_ofs, uint32_t &r_slot_idx);
 	uint32_t find_reusable_slot_index(uint32_t p_pool_index) const;
+	bool is_transient_ring_exhausted_for_pass(uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, uint32_t p_max_vbo_bytes, uint32_t p_max_ibo_bytes) const;
 	void reset_transient_pass_counters();
 	void invalidate_vbo_cache_pools();
 };

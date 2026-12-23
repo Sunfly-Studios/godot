@@ -235,6 +235,18 @@ inline uint32_t BatchVBOCache3D::find_reusable_slot_index(uint32_t p_pool_index)
 	return slots.size();
 }
 
+inline bool BatchVBOCache3D::is_transient_ring_exhausted_for_pass(uint32_t p_vbo_bytes, uint32_t p_ibo_bytes, uint32_t p_max_vbo_bytes, uint32_t p_max_ibo_bytes) const {
+	// If the ring has already advanced across all other slabs in this pass,
+	// any upload that does not fit in the current slab would wrap and clobber
+	// geometry queued earlier in the same pass.
+	if (transient_ring_advances_in_pass < (TRANSIENT_RING_SIZE - 1U)) {
+		return false;
+	}
+	const bool vbo_overflow = (p_vbo_bytes > p_max_vbo_bytes) || ((transient_vbo_byte_offset + p_vbo_bytes) > p_max_vbo_bytes);
+	const bool ibo_overflow = (p_ibo_bytes > p_max_ibo_bytes) || ((transient_ibo_byte_offset + p_ibo_bytes) > p_max_ibo_bytes);
+	return vbo_overflow || ibo_overflow;
+}
+
 inline void BatchVBOCache3D::reset_transient_pass_counters() {
 	transient_ring_advances_in_pass = 0;
 	transient_pass_vbo_bytes = 0;
