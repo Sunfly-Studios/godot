@@ -1926,10 +1926,10 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	int tsize = 0;
 
 #ifdef GL_API_ENABLED
-	if (GLES2_CONFIG->is_desktop_gl) {
+	if (GLES2_CONFIG->support_unpack_pack_swap_bytes) {
 		glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
-		GL_CHECK_ERROR("GLES2::TextureStorage::_texture_set_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
 	}
+	GL_CHECK_ERROR("GLES2::TextureStorage::_texture_set_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
 #endif
 
 	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();

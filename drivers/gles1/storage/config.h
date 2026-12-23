@@ -57,6 +57,7 @@ private:
 	bool _probe_alpha_func();
 	bool _probe_matrix_palette(int &r_max_vertex_units, int &r_max_palette_matrices);
 	bool _probe_depth_texture();
+	bool _probe_unpack_pack_swap_bytes();
 	void _probe_s3tc_endianness();
 
 public:
@@ -131,6 +132,7 @@ public:
 	bool support_depth_texture = false; // GL_OES_depth_texture
 	bool support_shadow = false; // GL_ARB_shadow
 	bool support_disjoint_timer_query = false; // GL_EXT_disjoint_timer_query / GL_ARB_timer_query
+	bool support_unpack_pack_swap_bytes = false; // GL_UNPACK_SWAP_BYTES / GL_PACK_SWAP_BYTES
 
 	// 3D
 	bool support_vertex_half_float = false; // GL_OES_vertex_half_float

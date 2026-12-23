@@ -3778,7 +3778,7 @@ void MeshStorage::skeleton_allocate_data(RID p_skeleton, int p_bones, bool p_2d_
 			glBindTexture(GL_TEXTURE_2D, skeleton->transforms_texture);
 
 #ifdef GL_API_ENABLED
-			if (GLES2_CONFIG->is_desktop_gl) {
+			if (GLES2_CONFIG->support_unpack_pack_swap_bytes) {
 				glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
 				GL_CHECK_ERROR("GLES2::MeshStorage::skeleton_allocate_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
 			}
@@ -3936,10 +3936,10 @@ void MeshStorage::_update_dirty_skeletons() {
 		if (skeleton->size && skeleton->transforms_texture != 0) {
 			glBindTexture(GL_TEXTURE_2D, skeleton->transforms_texture);
 #ifdef GL_API_ENABLED
-			if (GLES2_CONFIG->is_desktop_gl) {
+			if (GLES2_CONFIG->support_unpack_pack_swap_bytes) {
 				glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
-				GL_CHECK_ERROR("GLES2::MeshStorage::_update_dirty_skeletons: glPixelStorei GL_UNPACK_SWAP_BYTES");
 			}
+			GL_CHECK_ERROR("GLES2::MeshStorage::_update_dirty_skeletons: glPixelStorei GL_UNPACK_SWAP_BYTES");
 #endif
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 256, skeleton->height, 0, GL_RGBA, GL_FLOAT, skeleton->data.ptr());
 			GL_CHECK_ERROR("GLES2::MeshStorage::_update_dirty_skeletons: glTexImage2D");

@@ -7066,8 +7066,10 @@ void RasterizerSceneGLES1::_render_uv2(const PagedArray<RenderGeometryInstance *
 
 					if (dst_ptr && cpu_tex) {
 						glPixelStorei(GL_PACK_ALIGNMENT, 1);
-#if !defined(ANDROID_ENABLED) && !defined(IOS_ENABLED)
-						glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+#ifdef GL_API_ENABLED
+						if (GLES1_CONFIG->support_unpack_pack_swap_bytes) {
+							glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+						}
 #endif
 						LocalVector<uint8_t> tile_pixels;
 						tile_pixels.resize(cur_w * cur_h * 4);

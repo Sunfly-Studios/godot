@@ -1116,8 +1116,10 @@ Ref<Image> TextureStorage::texture_2d_get(RID p_texture) const {
 
 	// Read the pixels back
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-#if !defined(ANDROID_ENABLED) && !defined(IOS_ENABLED)
-	glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+#ifdef GL_API_ENABLED
+	if (GLES1_CONFIG->support_unpack_pack_swap_bytes) {
+		glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+	}
 #endif
 	glReadPixels(0, 0, tex->alloc_width, tex->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
 	glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -1242,8 +1244,10 @@ Ref<Image> TextureStorage::texture_2d_layer_get(RID p_texture, int p_layer) cons
 	}
 
 	glPixelStorei(GL_PACK_ALIGNMENT, 1);
-#if !defined(ANDROID_ENABLED) && !defined(IOS_ENABLED)
-	glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+#ifdef GL_API_ENABLED
+	if (GLES1_CONFIG->support_unpack_pack_swap_bytes) {
+		glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+	}
 #endif
 	glReadPixels(0, 0, texture->alloc_width, texture->alloc_height, GL_RGBA, GL_UNSIGNED_BYTE, &w[0]);
 	glPixelStorei(GL_PACK_ALIGNMENT, 4);
@@ -1630,8 +1634,10 @@ void TextureStorage::_texture_set_data(RID p_texture, const Ref<Image> &p_image,
 	int h = img->get_height();
 	int tsize = 0;
 
-#if !defined(ANDROID_ENABLED) && !defined(IOS_ENABLED)
-	glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+#ifdef GL_API_ENABLED
+	if (GLES1_CONFIG->support_unpack_pack_swap_bytes) {
+		glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+	}
 	GL_CHECK_ERROR("GLES1::TextureStorage::_texture_set_data: glPixelStorei GL_UNPACK_SWAP_BYTES");
 #endif
 

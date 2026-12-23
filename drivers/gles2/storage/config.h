@@ -54,6 +54,7 @@ private:
 	bool _probe_npot();
 	bool _probe_float_texture();
 	bool _probe_s3tc_endianness();
+	bool _probe_unpack_pack_swap_bytes();
 
 public:
 	// Profile & core API capabilities
@@ -139,6 +140,7 @@ public:
 	bool support_transform_feedback = false; // GL_EXT_transform_feedback
 	bool support_mapbuffer = false; // GL_OES_mapbuffer
 	bool support_disjoint_timer_query = false; // GL_EXT_disjoint_timer_query / GL_ARB_timer_query
+	bool support_unpack_pack_swap_bytes = false; // GL_UNPACK_SWAP_BYTES
 
 	// Compatibility / Workarounds
 	bool adreno_3xx_compatibility = false;

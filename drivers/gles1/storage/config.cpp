@@ -170,6 +170,30 @@ bool Config::_probe_npot() {
 	return ok;
 }
 
+bool Config::_probe_unpack_pack_swap_bytes() {
+	_flush_gl_errors();
+
+#ifdef GL_API_ENABLED
+	// Test both
+	bool ok = false;
+	glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+	ok = (glGetError() == GL_NO_ERROR);
+	
+	_flush_gl_errors();
+
+	glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+
+	ok = (glGetError() == GL_NO_ERROR);
+
+	_flush_gl_errors();
+
+	return ok;
+#else
+	// ES does not support either of the above
+	return false;
+#endif
+}
+
 bool Config::_probe_matrix_palette(int &r_max_vertex_units, int &r_max_palette_matrices) {
 	_flush_gl_errors();
 
@@ -414,7 +438,10 @@ void Config::_probe_s3tc_endianness() {
 		glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
 		if (is_desktop_gl) {
 			glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
-			glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+
+			if (support_unpack_pack_swap_bytes) {
+				glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+			}
 		}
 
 		// Verify glReadPixels channel ordering with an asymmetric clear color.
@@ -864,6 +891,7 @@ Config::Config() {
 	// Direct state probes
 	support_cubemap = _probe_cubemap();
 	support_depth_texture = _probe_depth_texture();
+	support_unpack_pack_swap_bytes = _probe_unpack_pack_swap_bytes();
 	support_shadow = support_depth_texture && _probe_texture_parameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
 	if (is_desktop_gl) {
 		support_npot_repeat_mipmap = (parsed_major >= 2 || extensions.has("GL_ARB_texture_non_power_of_two")) && _probe_npot();

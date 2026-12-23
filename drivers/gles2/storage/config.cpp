@@ -105,6 +105,30 @@ bool Config::_probe_depth_texture_support() {
 	return supported;
 }
 
+bool Config::_probe_unpack_pack_swap_bytes() {
+	_flush_gl_errors();
+
+#ifdef GL_API_ENABLED
+	// Test both
+	bool ok = false;
+	glPixelStorei(GL_UNPACK_SWAP_BYTES, GL_FALSE);
+	ok = (glGetError() == GL_NO_ERROR);
+	
+	_flush_gl_errors();
+
+	glPixelStorei(GL_PACK_SWAP_BYTES, GL_FALSE);
+
+	ok = (glGetError() == GL_NO_ERROR);
+
+	_flush_gl_errors();
+
+	return ok;
+#else
+	// ES does not support either of the above
+	return false;
+#endif
+}
+
 bool Config::_probe_disjoint_timer_query_support() {
 	_flush_gl_errors();
 
@@ -473,6 +497,7 @@ Config::Config() {
 		extensions.has("GL_ARB_timer_query") ||
 		extensions.has("GL_EXT_timer_query")
 	) && _probe_disjoint_timer_query_support();
+	support_unpack_pack_swap_bytes = _probe_unpack_pack_swap_bytes();
 
 	if (is_desktop_gl) {
 		float_texture_supported = (parsed_major >= 3 || extensions.has("GL_ARB_texture_float") || extensions.has("GL_ATI_texture_float")) && _probe_float_texture();
