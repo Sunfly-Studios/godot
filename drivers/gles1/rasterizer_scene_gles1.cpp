@@ -6789,6 +6789,15 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	}
 #endif
 
+	// Render 3D batcher lane debug overlay on top of the 3D scene when enabled.
+	if (!is_reflection_probe && unlikely(batcher_debugger.is_enabled())) {
+		batcher_debugger_gles1.render(batcher_debugger, render_data.cam_projection, render_data.inv_cam_transform, flip_y, RSG::rasterizer->get_frame_number());
+		
+		// Reset so "nothing actually happened" to the rest of the pipeline
+		// from here
+		scene_state.reset_gl_state();
+	}
+
 	// Rescue the 3D scene from the internal buffer if it was used.
 	if (!is_reflection_probe) {
 		_render_post_processing(&render_data);

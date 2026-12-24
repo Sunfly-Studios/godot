@@ -333,6 +333,12 @@ EditorPropertyNameProcessor::EditorPropertyNameProcessor() {
 	capitalize_string_remaps["xy"] = "XY";
 	capitalize_string_remaps["xz"] = "XZ";
 	capitalize_string_remaps["yz"] = "YZ";
+	// 3D Batch Lanes
+	capitalize_string_remaps["bri"] = "BRI";
+	capitalize_string_remaps["smdd"] = "SMDD";
+	capitalize_string_remaps["rsii"] = "RSII";
+	capitalize_string_remaps["smsg"] = "SMSG";
+	capitalize_string_remaps["mpi"] = "MPI";
 
 	// Articles, conjunctions, prepositions.
 	// The following initialization is parsed in `editor/translations/scripts/common.py` with a regex.

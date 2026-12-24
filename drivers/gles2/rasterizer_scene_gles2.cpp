@@ -4586,6 +4586,13 @@ void RasterizerSceneGLES2::render_scene(const Ref<RenderSceneBuffers> &p_render_
 	_render_list_template<PASS_MODE_COLOR_TRANSPARENT>(&render_list_params_alpha, &render_data, 0, render_list[RENDER_LIST_ALPHA].elements.size(), true);
 	_render_directional_light_replay_pass<PASS_MODE_COLOR_TRANSPARENT>(&render_list_params_alpha, &render_data, 0, render_list[RENDER_LIST_ALPHA].elements.size(), true);
 
+	// Render 3D batcher lane debug overlay on top of the 3D scene when enabled.
+	if (!is_reflection_probe && unlikely(batcher_debugger.is_enabled())) {
+		batcher_debugger_gles2.render(batcher_debugger, render_data.cam_projection, render_data.inv_cam_transform, flip_y, RSG::rasterizer->get_frame_number());
+		scene_state.reset_gl_vertex_buffer_state();
+		scene_state.reset_gl_state();
+	}
+
 	// Rescue the 3D scene from the internal buffer if it was used.
 	if (!is_reflection_probe) {
 		_render_post_processing(&render_data);
@@ -4700,6 +4707,7 @@ void RasterizerSceneGLES2::_render_list_template(RenderListParameters *p_params,
 	if (unlikely(p_params->force_wireframe)) {
 		bdata.pass_mode = p_pass_mode;
 		_render_item_state.reset();
+		batch_debugger_record_immediate_pass<p_pass_mode>(surfaces, count, p_replay);
 		scene_render_items_implementation(surfaces, count, p_render_data->cam_transform, p_alpha_pass);
 	} else {
 		batch_scene_render_items<p_pass_mode>(surfaces, count, p_render_data->cam_transform, p_alpha_pass, p_replay);
@@ -5351,13 +5359,14 @@ RasterizerSceneGLES2::RasterizerSceneGLES2() {
 }
 
 RasterizerSceneGLES2::~RasterizerSceneGLES2() {
-	// 3D batcher clean up
-
 	GLES2::Utilities *utils = GLES2::Utilities::get_singleton();
 	const uint64_t slab_bytes = (
 		static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) +
 		static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t))
 	);
+
+	// 3D batcher clean up
+	batcher_debugger_gles2.cleanup();
 
 	// Transient rings
 	for (uint32_t i = 0; i < BatchType::BatchData3D::TRANSIENT_RING_SIZE; i++) {

@@ -93,6 +93,7 @@ void RasterizerSceneGLES1::_render_list_template(RenderListParameters *p_params,
 	if (unlikely(p_params->force_wireframe && p_pass_mode != PASS_MODE_MATERIAL)) {
 		bdata.pass_mode = p_pass_mode;
 		_render_item_state.reset();
+		batch_debugger_record_immediate_pass<p_pass_mode>(surfaces, count, p_replay);
 		scene_render_items_implementation(surfaces, count, p_render_data->cam_transform, p_alpha_pass);
 	} else {
 		batch_scene_render_items<p_pass_mode>(surfaces, count, p_render_data->cam_transform, p_alpha_pass, p_replay);

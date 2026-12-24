@@ -3780,6 +3780,17 @@ void RenderingServer::init() {
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_frame_vertices", PROPERTY_HINT_RANGE, "0,10000000,1000"), 0);
 	GLOBAL_DEF_RST(PropertyInfo(Variant::INT, "rendering/limits/opengl/max_frame_primitives", PROPERTY_HINT_RANGE, "0,5000000,1000"), 0);
 
+	// 3D batcher visual debugger
+
+	GLOBAL_DEF("rendering/batching/debug/enable_3d_batcher_debugger", false);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/batching/debug/lane_switch_interval_seconds", PROPERTY_HINT_RANGE, "0.5,4.0,0.01,suffix:s"), 1.48f);
+	GLOBAL_DEF("rendering/batching/debug/color_bri", Color(0.2f, 0.5f, 1.0f, 1.0f)); // Blue
+	GLOBAL_DEF("rendering/batching/debug/color_smdd", Color(0.2f, 0.75f, 0.8f, 1.0f)); // Cyan
+	GLOBAL_DEF("rendering/batching/debug/color_rsii", Color(0.2f, 0.9f, 0.3f, 1.0f)); // Green
+	GLOBAL_DEF("rendering/batching/debug/color_smsg", Color(0.7f, 0.25f, 1.0f, 1.0f)); // Purple
+	GLOBAL_DEF("rendering/batching/debug/color_mpi_homogeneous", Color(1.0f, 0.4f, 0.75f, 1.0f)); // Pink
+	GLOBAL_DEF("rendering/batching/debug/color_mpi_heterogeneous", Color(1.0f, 1.0f, 1.0f, 1.0f)); // White
+
 	// GLES1 (gl_classic) specifics
 
 	// This boost the lights by 3x by default

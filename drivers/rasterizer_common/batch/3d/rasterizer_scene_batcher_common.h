@@ -170,6 +170,7 @@
 #include "core/templates/sparse_set.h"
 #include "drivers/rasterizer_common/batch/rasterizer_batcher_enum.h"
 #include "rasterizer_scene_batcher_data.h"
+#include "rasterizer_scene_batcher_debugger.h"
 #include "rasterizer_scene_batcher_math.h"
 #include "rasterizer_scene_batcher_types.h"
 #include "drivers/rasterizer_common/rasterizer_array.h"
@@ -242,6 +243,9 @@ public:
 	using BatchData3D = SceneBatcher3D::BatchData3D;
 	BatchData3D bdata;
 
+	// Visual debugger state collector
+	SceneBatcher3D::RasterizerSceneBatcherDebugger batcher_debugger;
+
 	struct RenderItemState3D {
 		void reset() {
 			current_state_hash = 0;
@@ -279,6 +283,9 @@ protected:
 
 	template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
 	void batch_scene_render_items(T_SURFACE **p_surfaces, int p_count, const Transform3D &p_camera_transform, bool p_transparent, bool p_replay = false);
+
+	template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
+	void batch_debugger_record_immediate_pass(T_SURFACE **p_surfaces, int p_count, bool p_replay);
 
 	template <class T_SURFACE>
 	void record_items(T_SURFACE **p_surfaces, int p_count, const Transform3D &p_camera_transform, bool p_transparent);

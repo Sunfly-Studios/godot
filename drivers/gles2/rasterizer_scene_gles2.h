@@ -52,6 +52,7 @@
 #include "storage/mesh_storage.h"
 #include "storage/render_scene_buffers_gles2.h"
 #include "storage/utilities.h"
+#include "rasterizer_scene_batcher_debugger_gles2.h"
 
 struct RenderDataGLES2 {
 	Ref<RenderSceneBuffersGLES2> render_buffers;
@@ -203,6 +204,9 @@ private:
 	// Cached material data pointers for Lighting and Overdraw debug draw overrides.
 	GLES2::SceneMaterialData *default_material_data_ptr = nullptr;
 	GLES2::SceneMaterialData *overdraw_material_data_ptr = nullptr;
+
+	// Standalone visual debugger overlay renderer for the 3D scene batcher.
+	RasterizerSceneBatcherDebuggerGLES2 batcher_debugger_gles2;
 
 	/* LIGHT INSTANCE */
 
@@ -1052,27 +1056,6 @@ private:
 		RS::CullMode cull_mode = RS::CULL_MODE_BACK;
 	};
 
-	template <AdditiveLightType p_light_type>
-	_FORCE_INLINE_ void _batch_util_upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
-
-	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
-	_FORCE_INLINE_ void _batch_util_dispatch_positional_light_chunks(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_pass_spec, GLint p_palette_loc, GLint p_color_palette_loc);
-
-	template <BatchLaneGLES2 p_lane>
-	_FORCE_INLINE_ void _batch_util_draw_surface_ranges(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI);
-
-	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI>
-	_FORCE_INLINE_ void _batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc = -1, GLint p_color_palette_loc = -1, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0);
-
-	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
-	_FORCE_INLINE_ void _batch_util_render_lane_additive_light_type(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_additive_base_spec);
-
-	template <BatchLaneGLES2 p_lane>
-	_FORCE_INLINE_ void _batch_util_execute_lane_additive_passes(const LaneDrawContextGLES2 &p_ctx, uint64_t p_spec_constants);
-
-	template <BatchLaneGLES2 p_lane>
-	_FORCE_INLINE_ void _batch_util_execute_lane_passes(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_base_variant, uint64_t p_spec_constants);
-
 	void scene_render_items_implementation(GeometryInstanceSurface **p_surfaces, int p_count, const Transform3D &p_camera_transform, bool p_transparent);
 	void _render_static_mesh_group_additive_light_passes(BatchType::Batch3D &p_batch, GLES2::SceneMaterialData *p_material_data, GLES2::SceneShaderData *p_shader, uint64_t p_spec_constants, bool p_promote_to_instancing, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type);
 
@@ -1137,7 +1120,7 @@ private:
 	// Lane 3: RSII
 	void render_single_item_immediate(const GeometryInstanceSurface *p_surface);
 
-	/* BATCH GENERIC UTILS */
+	/* BATCH UTIL API */
 
 	bool _batch_util_batch_bind_generic_buffers(bool p_has_color, BatchBoundGeometryStateGLES2 &r_state);
 	void _batch_util_batch_draw_bound_buffers(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, const BatchBoundGeometryStateGLES2 &p_state);
@@ -1145,6 +1128,27 @@ private:
 	void _batch_util_draw_item_ref_instances(const BatchType::BItemRef3D &p_ref, RID p_shader_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, bool p_promote_to_instancing, bool p_use_index_buffer, GLenum p_primitive_gl, int p_drawn_count, GLenum p_index_type, uint32_t p_index_offset = 0);
 	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool p_use_wireframe, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type);
 	void _batch_util_draw_surface_instances_draw_call(bool &r_use_index_buffer, const void *p_index_client_ptr, GLenum p_primitive_gl, int p_drawn_count, GLenum &r_index_type);
+
+	template <AdditiveLightType p_light_type>
+	_FORCE_INLINE_ void _batch_util_upload_additive_light_chunk_uniforms(const uint32_t *p_light_ids, uint32_t p_count, RID p_version, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants);
+
+	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
+	_FORCE_INLINE_ void _batch_util_dispatch_positional_light_chunks(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_pass_spec, GLint p_palette_loc, GLint p_color_palette_loc);
+
+	template <BatchLaneGLES2 p_lane>
+	_FORCE_INLINE_ void _batch_util_draw_surface_ranges(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI);
+
+	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type = ADDITIVE_LIGHT_OMNI>
+	_FORCE_INLINE_ void _batch_util_dispatch_lane_draw(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_variant, uint64_t p_spec_constants, GLint p_palette_loc = -1, GLint p_color_palette_loc = -1, const uint32_t *p_cull_chunk_ids = nullptr, uint32_t p_cull_chunk_count = 0);
+
+	template <BatchLaneGLES2 p_lane, AdditiveLightType p_light_type>
+	_FORCE_INLINE_ void _batch_util_render_lane_additive_light_type(const LocalVector<uint32_t> &p_unique_lights, const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_additive_variant, uint64_t p_additive_base_spec);
+
+	template <BatchLaneGLES2 p_lane>
+	_FORCE_INLINE_ void _batch_util_execute_lane_additive_passes(const LaneDrawContextGLES2 &p_ctx, uint64_t p_spec_constants);
+
+	template <BatchLaneGLES2 p_lane>
+	_FORCE_INLINE_ void _batch_util_execute_lane_passes(const LaneDrawContextGLES2 &p_ctx, SceneShaderGLES2::ShaderVariant p_base_variant, uint64_t p_spec_constants);
 
 	/* BINDING */
 

@@ -103,6 +103,16 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_end() {
 
 template <typename T_API>
 template <typename BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
+void RasterizerSceneBatcherCommon<T_API>::batch_debugger_record_immediate_pass(T_SURFACE **p_surfaces, int p_count, bool p_replay) {
+	if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_COLOR || p_pass_mode == BatcherEnums::PASS_MODE_COLOR_TRANSPARENT) {
+		if (!p_replay) {
+			batcher_debugger.record_immediate_pass<p_pass_mode, T_SURFACE>(p_surfaces, p_count, RSG::rasterizer->get_frame_number());
+		}
+	}
+}
+
+template <typename T_API>
+template <typename BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
 void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p_surfaces, int p_count, const Transform3D &p_camera_transform, bool p_transparent, bool p_replay) {
 	if (p_count <= 0 || !p_surfaces) {
 		return;
@@ -113,8 +123,18 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p
 	if (!bdata.is_initialized || !bdata.settings_use_batching) {
 		bdata.pass_mode = p_pass_mode;
 		_render_item_state.reset();
+		batch_debugger_record_immediate_pass<p_pass_mode>(p_surfaces, p_count, p_replay);
 		get_this()->scene_render_items_implementation(p_surfaces, p_count, p_camera_transform, p_transparent);
 		return;
+	}
+
+	const bool is_debug_capture_pass = (
+		!p_replay &&
+		(p_pass_mode == BatcherEnums::PASS_MODE_COLOR || p_pass_mode == BatcherEnums::PASS_MODE_COLOR_TRANSPARENT)
+	);
+	const uint64_t debug_frame_number = is_debug_capture_pass ? RSG::rasterizer->get_frame_number() : 0ULL;
+	if (is_debug_capture_pass) {
+		batcher_debugger.refresh_settings(debug_frame_number);
 	}
 
 	// Only replay if the base pass completed cleanly without client-buffer wraparound
@@ -171,6 +191,10 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p
 	// Draw the unbatchable meshes directly, bypassing the batcher overhead
 	render_bypassed_items<T_SURFACE>(p_transparent);
 	bdata.replay_valid = !bdata.client_buffer_wrapped;
+
+	if (unlikely(is_debug_capture_pass && batcher_debugger.is_enabled())) {
+		batcher_debugger.capture_pass<T_SURFACE>(bdata, p_transparent, debug_frame_number);
+	}
 }
 
 template <typename T_API>
@@ -1554,6 +1578,21 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batc
 			_render_item_state.curr_batch = &static_batch;
 			typename T_API::MaterialData *surf_mat = get_this()->batch_get_material_data(surf);
 			if (likely(get_this()->batch_render_items(surf_mat, surf->primitive, static_batch, p_transparent))) {
+				if (
+					unlikely(batcher_debugger.is_enabled()) &&
+					(bdata.pass_mode == BatcherEnums::PASS_MODE_COLOR || bdata.pass_mode == BatcherEnums::PASS_MODE_COLOR_TRANSPARENT)
+				) {
+					SceneBatcher3D::DebugLane3D demoted_lane = SceneBatcher3D::LANE_SMSG;
+					if (static_batch.fvf == BatcherEnums::FVF_UNBATCHED) {
+						demoted_lane = SceneBatcher3D::LANE_SMDD;
+					}
+					batcher_debugger.record_surface<T_SURFACE>(
+						surf,
+						demoted_lane,
+						RSG::rasterizer->get_frame_number(),
+						OS::get_singleton()->get_ticks_usec()
+					);
+				}
 				continue;
 			}
 		}

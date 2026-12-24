@@ -53,6 +53,7 @@
 #include "storage/utilities.h"
 #include "storage/mesh_storage.h"
 #include "functions/function_router_gles1.h"
+#include "rasterizer_scene_batcher_debugger_gles1.h"
 #include "rasterizer_scene_scopes_gles1.h"
 
 struct RenderDataGLES1 {
@@ -224,6 +225,9 @@ private:
 	// Cached material data pointers for Lighting and Overdraw debug draw overrides.
 	GLES1::SceneMaterialData *default_material_data_ptr = nullptr;
 	GLES1::SceneMaterialData *overdraw_material_data_ptr = nullptr;
+
+	// Standalone visual debugger overlay renderer for the 3D scene batcher.
+	RasterizerSceneBatcherDebuggerGLES1 batcher_debugger_gles1;
 
 	/* LIGHT INSTANCE */
 
@@ -1269,7 +1273,7 @@ private:
 	// Lane 3: RSII
 	void render_single_item_immediate(const GeometryInstanceSurface *p_surface);
 
-	/* GENERIC BATCH UTILS */
+	/* BATCH UTIL API */
 	void _batch_util_bind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, bool p_allow_deformed_instance, uint32_t p_vertex_offset, bool p_use_wireframe, bool &r_has_indices, bool &r_use_index_buffer, int &r_drawn_count, GLenum &r_index_type, const uint8_t *&r_index_client_ptr);
 	bool _batch_util_draw_surface_ranges(const GeometryInstanceSurface *p_surface, uint64_t p_input_mask, RS::PrimitiveType p_primitive, bool p_allow_deformed_instance, uint32_t p_offset, uint32_t p_count, const GLES1::SceneMaterialData *p_material_data, const BatchType::Batch3D *p_batch, int p_instances, const MultiMeshInstanceData *p_mm, const Transform3D *p_view_matrix);
 	void _batch_util_unbind_surface_static_arrays_and_ibo(const GeometryInstanceSurface *p_surface, bool p_use_index_buffer, RS::CullMode p_prev_cull_mode, bool p_prev_depth_draw, bool p_prev_depth_test);
