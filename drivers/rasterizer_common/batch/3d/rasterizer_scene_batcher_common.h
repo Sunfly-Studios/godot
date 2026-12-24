@@ -29,13 +29,13 @@
 /**************************************************************************/
 
 /*
- * 3D SCENE BATCHER EXECUTION ARCHITECTURE:
- * The batcher is divided into 5 paths or "lanes", where each lane represents a
+ * 3D BATCHER ARCHITECTURE:
+ * The batcher has 5 Batch Lanes (BLs), where each "Lane" represents a
  * distinct execution and memory strategy designed around a specific workload:
  *
  * [ Incoming Surface ]
  *          |
- *          +--> Deformed (Skeleton / BlendShapes), Particles, Extreme Bounds, unsupported static fallback, or straight up disabled?
+ *          +--> Deformed (Skeleton / BlendShapes), Particles, Extreme Bounds, init failure, or straight up disabled?
  *          |             |
  *          |             +--> (Yes) --> [ LANE 3: RSII (Render Single Item Immediate) ]
  *          |                            Bypasses the batcher entirely and renders immediately after batched passes.
@@ -61,12 +61,12 @@
  *          |                   meshes sharing pipeline state to merge in both static BRI cells and multi-mesh
  *          |                   matrix palette batches.
  *          v
- * [ Stage 2: Dispatch ]  --> Routes each logical group into one of the 4 batched lanes:
+ * [ Stage 2: Dispatch ]  --> Routes each logical group into one of the 4 BLs:
  *          |
  *          +--> [ LANE 1: BRI (Batch Render Items - World-Space Static Merge) ]
  *          |    Strategy: CPU-baked world-space geometry packed into a persistent VBO pool, with multi-item
  *          |              groups compacted in-place into cell-local 16-bit quantised positions reconstructed
- *          |              by a uniform dequantization matrix on the GPU.
+ *          |              by a uniform dequantisation matrix on the GPU.
  *          |    Target:   Multiple static small/medium meshes sharing material and shader state.
  *          |    Why:      When objects stay still, both the CPU world-space vertex cache and the GPU VBO slot
  *          |              cache hit every frame. Merging many distinct meshes into a single draw call with zero
@@ -106,7 +106,7 @@
  * MULTI-PASS REPLAY:
  * During secondary passes (GLES1 additive light chunks and shadow projections, GLES2 multi-directional
  * light replays, or UV2 lightmap baking), the batcher skips recording, sorting, and VBO packing entirely,
- * replaying the established batch list (Lanes 1, 2, 4, and 5) and bypassed items (Lane 3) directly
+ * replaying the established batch list (BLs 1, 2, 4, and 5) and bypassed items (BL 3) directly
  * against the new pass state.
  *
  * 64-BIT STATE HASHING:
