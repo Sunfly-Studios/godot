@@ -33,12 +33,13 @@
 
 #ifdef GLES1_ENABLED
 
+#include "drivers/gles_common/common_defines.h"
 #include "drivers/gles_common/error_macros.h"
 #include "drivers/rasterizer_common/rasterizer_vram_governor_common.h"
 #include "servers/rendering/storage/utilities.h"
 
 #include "drivers/gles1/polyfill_gles1.h"
-#include "platform_gl.h"
+#include "config.h"
 
 namespace GLES1 {
 
@@ -103,7 +104,9 @@ public:
 			}
 		}
 
-		glBufferData(p_target, p_size, p_data, p_usage);
+		if (GLES1_CONFIG->support_vbo) {
+			glBufferData(p_target, p_size, p_data, p_usage);
+		}
 		const GLenum err = glGetError();
 		if (unlikely(err == GL_OUT_OF_MEMORY)) {
 			vram_gov_report_oom(p_size, p_size);
@@ -163,7 +166,9 @@ public:
 			}
 		}
 
-		glBufferData(p_target, p_size, p_data, p_usage);
+		if (GLES1_CONFIG->support_vbo) {
+			glBufferData(p_target, p_size, p_data, p_usage);
+		}
 		const GLenum err = glGetError();
 		if (unlikely(err == GL_OUT_OF_MEMORY)) {
 			vram_gov_report_oom(p_size, p_size);
@@ -211,7 +216,9 @@ public:
 		}
 		ERR_FAIL_COND(!buffer_allocs_cache.has(p_id));
 
-		glDeleteBuffers(1, &p_id);
+		if (GLES1_CONFIG->support_vbo) {
+			glDeleteBuffers(1, &p_id);
+		}
 		GL_CHECK_ERROR("GLES1::Utilities::buffer_free_data");
 		const uint32_t freed_size = buffer_allocs_cache[p_id].size;
 		const VRAMDomain freed_domain = buffer_allocs_cache[p_id].domain;
@@ -232,7 +239,9 @@ public:
 	}
 
 	_FORCE_INLINE_ void buffer_update_data(GLenum p_target, GLuint p_id, uint32_t p_offset, uint32_t p_size, const void *p_data) {
-		glBufferSubData(p_target, p_offset, p_size, p_data);
+		if (GLES1_CONFIG->support_vbo) {
+			glBufferSubData(p_target, p_offset, p_size, p_data);
+		}
 		GL_CHECK_ERROR("GLES1::Utilities::buffer_update_data");
 
 		ERR_FAIL_COND(!buffer_allocs_cache.has(p_id));
@@ -269,8 +278,10 @@ public:
 		}
 		ERR_FAIL_COND(!render_buffer_allocs_cache.has(p_id));
 
-		glDeleteRenderbuffersOES(1, &p_id);
-		GL_CHECK_ERROR("GLES1::Utilities::render_buffer_free_data");
+		if (GLES1_CONFIG->support_fbo) {
+			glDeleteRenderbuffersOES(1, &p_id);
+			GL_CHECK_ERROR("GLES1::Utilities::render_buffer_free_data: glDeleteRenderbuffersOES");
+		}
 		const uint32_t freed_size = render_buffer_allocs_cache[p_id].size;
 		const VRAMDomain freed_domain = render_buffer_allocs_cache[p_id].domain;
 		render_buffer_mem_cache -= freed_size;

@@ -163,7 +163,7 @@ Vector<uint8_t> Utilities::buffer_get_data(GLenum p_target, GLuint p_buffer, uin
 }
 
 bool Utilities::buffer_bind_and_validate(GLenum p_target, GLuint p_buffer) {
-	if (unlikely(p_buffer == 0)) {
+	if (unlikely(p_buffer == 0 || !GLES1_CONFIG->support_vbo)) {
 		return false;
 	}
 
@@ -175,7 +175,7 @@ bool Utilities::buffer_bind_and_validate(GLenum p_target, GLuint p_buffer) {
 #endif
 
 	glBindBuffer(p_target, p_buffer);
-	GL_CHECK_ERROR("GLES1::Utilities::buffer_bind_and_validate");
+	GL_CHECK_ERROR("GLES1::Utilities::buffer_bind_and_validate: glBindBuffer");
 	return true;
 }
 
@@ -486,14 +486,32 @@ bool Utilities::has_os_feature(const String &p_feature) const {
 		return false;
 	}
 
-	if (p_feature == "s3tc") {
+	// TextureStorage decompresses these formats
+	// on the CPU when hardware support is absent.
+	//
+	// However, we still first ask for hardware-support
+	// for them so that we don't do CPU work unless
+	// absolutely required
+	if (p_feature == "s3tc" && config->s3tc_supported) {
 		return config->s3tc_supported;
 	}
-	if (p_feature == "bptc") {
+	if (p_feature == "bptc" && config->bptc_supported) {
 		return config->bptc_supported;
 	}
-	if (p_feature == "rgtc") {
+	if (p_feature == "rgtc" && config->rgtc_supported) {
 		return config->rgtc_supported;
+	}
+
+	if (
+		p_feature == "s3tc" ||
+		p_feature == "bptc" ||
+		p_feature == "rgtc" ||
+		p_feature == "etc" ||
+		p_feature == "etc2" ||
+		p_feature == "astc"
+	) {
+		// Use CPU decompression
+		return true;
 	}
 
 	return false;

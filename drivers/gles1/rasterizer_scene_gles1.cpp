@@ -1540,6 +1540,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	scene_state.enable_gl_depth_test(true);
 	scene_state.enable_gl_depth_draw(false);
 	glDepthFunc(GL_GEQUAL);
+	GLES1::Router::depth_range(0.0f, 0.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: glDepthFunc");
 
 	scene_state.enable_gl_blend(false);
@@ -1680,7 +1681,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 
 	} else if (sky && material_data->panorama_state) {
 		// Fallback when FBOs or cubemaps are unavailable.
-		const float z_scale = p_projection.get_z_far() * 0.95f;
+		const float z_scale = CLAMP(100.0f, p_projection.get_z_near() * 2.0f, p_projection.get_z_far() * 0.5f);
 		_draw_panorama_sky_dome(material_data->panorama_state, camera, sky_transform.inverse(), z_scale, p_sky_energy_multiplier);
 	} else {
 		// Draw the pre-calculated CPU sky dome (16x16 grid sphere) for the fallback sky
@@ -1688,16 +1689,18 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 		_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_COLOR);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: Client State hardened (Dome)");
 
-		GLMatrixScope proj_scope_dome(GL_PROJECTION);
+		glMatrixMode(GL_PROJECTION);
 		GLES1::Router::load_matrix(_gl_load_projection(camera));
 
-		GLMatrixScope mod_scope_dome(GL_MODELVIEW);
+		glMatrixMode(GL_MODELVIEW);
 		Transform3D sky_matrix;
 
 		sky_matrix.basis = sky_transform.inverse();
 
-		// Scale the sphere to fit inside the camera's far clipping plane
-		float z_scale = p_projection.get_z_far() * 0.95f;
+		// Keep the dome large enough to preserve perspective interpolation precision
+		// on ES-CL (28.4 w) while staying well inside z_far and 16.16 fixed-point range.
+		// depth_range(0.0f, 0.0f) pins all sky fragments to the Reverse-Z far plane.
+		float z_scale = CLAMP(100.0f, p_projection.get_z_near() * 2.0f, p_projection.get_z_far() * 0.5f);
 		sky_matrix.basis.scale(Vector3(z_scale, z_scale, z_scale));
 		GLES1::Router::load_matrix(_gl_load_transform(sky_matrix));
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: Sky matrix setup (Dome)");
@@ -1757,6 +1760,7 @@ void RasterizerSceneGLES1::_draw_sky(RID p_env, const Projection &p_projection, 
 	}
 
 	// Restore state
+	GLES1::Router::depth_range(0.0f, 1.0f);
 	glDepthFunc(GL_GEQUAL);
 	GLES1::Router::color4(1.0f, 1.0f, 1.0f, 1.0f);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_draw_sky: state restore");
@@ -2019,7 +2023,7 @@ void RasterizerSceneGLES1::_draw_panorama_sky_dome(const GLES1::PanoramaSkyMater
 	const RS::CullMode prev_cull = scene_state.cull_mode;
 	scene_state.set_gl_cull_mode(RS::CULL_MODE_DISABLED);
 
-	GLMatrixScope proj_scope_pano(GL_PROJECTION);
+	glMatrixMode(GL_PROJECTION);
 	GLES1::Router::load_matrix(_gl_load_projection(p_projection));
 
 	GLMatrixScope mod_scope_pano(GL_MODELVIEW);
@@ -2475,13 +2479,21 @@ void RasterizerSceneGLES1::_update_sky_radiance(RID p_env, const Projection &p_p
 						face_proj.set_perspective(90.0f, 1.0f, 0.01f, 10.0f);
 						Transform3D face_view(Basis::looking_at(FACE_NORMALS[i], FACE_UP[i]).transposed(), Vector3());
 
-						GLMatrixScope sun_proj_scope(GL_PROJECTION);
+						// Reload identity after drawing suns for subsequent faces.
+						glMatrixMode(GL_PROJECTION);
 						GLES1::Router::load_matrix(_gl_load_projection(face_proj));
 
-						GLMatrixScope sun_mod_scope(GL_MODELVIEW);
-						GLES1::Router::load_matrix(_gl_load_transform(face_view));
+						{
+							GLMatrixScope sun_mod_scope(GL_MODELVIEW);
+							GLES1::Router::load_matrix(_gl_load_transform(face_view));
 
-						_draw_sky_suns(sky, 1.0f, 1.0f);
+							_draw_sky_suns(sky, 1.0f, 1.0f);
+						}
+
+						glMatrixMode(GL_PROJECTION);
+						glLoadIdentity();
+						glMatrixMode(GL_MODELVIEW);
+						GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_update_sky_radiance: restore identity projection after suns");
 						_gl_set_client_states(GL_CLIENT_STATE_VERTEX | GL_CLIENT_STATE_COLOR | GL_CLIENT_STATE_TEXCOORD);
 					}
 				}
@@ -3985,6 +3997,7 @@ bool RasterizerSceneGLES1::_batch_upload_buffers_3d(BatchType::Batch3D &r_batch,
 }
 
 _FORCE_INLINE_ bool RasterizerSceneGLES1::_batch_buffer_orphan_and_upload_3d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const {
+	ERR_FAIL_COND_V(!GLES1_CONFIG->support_vbo, false);
 	ERR_FAIL_COND_V((p_offset_bytes + p_data_size_bytes) > p_buffer_size_bytes, false);
 	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();
 
@@ -6526,7 +6539,7 @@ void RasterizerSceneGLES1::render_scene(const Ref<RenderSceneBuffers> &p_render_
 		flip_y = false;
 	}
 
-	if (GLES1_CONFIG->is_desktop_gl && GLES1_CONFIG->gl_minor_version < 5 && rt && rt->direct_to_screen) {
+	if (rt && rt->direct_to_screen) {
 		// For OpenGL < 1.5, we must not flip as these expect
 		// normal Y-up coordinates.
 		flip_y = false;

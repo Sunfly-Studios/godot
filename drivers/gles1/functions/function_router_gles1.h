@@ -81,9 +81,11 @@ public:
 
 private:
 	static DispatchTable dispatch;
+	static float pos_scale_2d;
 
 public:
 	static void initialize();
+	_FORCE_INLINE_ static float get_2d_pos_scale() { return pos_scale_2d; }
 
 	// ===========================================
 	// Non-templated dispatch table entry points

@@ -56,6 +56,7 @@ struct GLMatrixScope {
 		mode = p_mode;
 		glMatrixMode(mode);
 		glPushMatrix();
+		GL_CHECK_ERROR("GLES1::GLMatrixScope::GLMatrixScope: glPushMatrix");
 	}
 	_FORCE_INLINE_ ~GLMatrixScope() {
 		if (!active) {
@@ -63,6 +64,7 @@ struct GLMatrixScope {
 		}
 		glMatrixMode(mode);
 		glPopMatrix();
+		GL_CHECK_ERROR("GLES1::GLMatrixScope::~GLMatrixScope: glPopMatrix");
 	}
 };
 

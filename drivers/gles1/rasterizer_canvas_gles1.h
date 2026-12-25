@@ -73,12 +73,14 @@ class RasterizerCanvasGLES1 : public RendererCanvasRender, public RasterizerCanv
 	};
 
 	// Fixed type convertions
+
+	static constexpr float CL_2D_POS_SCALE = 1.0f / 256.0f;
 	_FORCE_INLINE_ void _convert_2d_batch_verts_to_fixed(uint8_t *p_base, uint32_t p_vert_count, int p_stride) {
 		for (uint32_t i = 0; i < p_vert_count; i++) {
 			uint8_t *v = p_base + (i * p_stride);
 			uint8_t *pos_p = v + offsetof(BatchVertex, pos);
-			unaligned_write<GLES1::GLfixed_t>(pos_p + 0, _gl_float_to_fixed16(unaligned_read<float>(pos_p + 0)));
-			unaligned_write<GLES1::GLfixed_t>(pos_p + 4, _gl_float_to_fixed16(unaligned_read<float>(pos_p + 4)));
+			unaligned_write<GLES1::GLfixed_t>(pos_p + 0, _gl_float_to_fixed16(unaligned_read<float>(pos_p + 0) * CL_2D_POS_SCALE));
+			unaligned_write<GLES1::GLfixed_t>(pos_p + 4, _gl_float_to_fixed16(unaligned_read<float>(pos_p + 4) * CL_2D_POS_SCALE));
 
 			uint8_t *uv_p = v + offsetof(BatchVertex, uv);
 			unaligned_write<GLES1::GLfixed_t>(uv_p + 0, _gl_float_to_fixed16(unaligned_read<float>(uv_p + 0)));
@@ -86,16 +88,16 @@ class RasterizerCanvasGLES1 : public RendererCanvasRender, public RasterizerCanv
 		}
 	}
 
-	_FORCE_INLINE_ void _convert_floats_to_fixed(const float *p_src, GLES1::GLfixed_t *p_dst, uint32_t p_count) {
+	_FORCE_INLINE_ void _convert_floats_to_fixed(const float *p_src, GLES1::GLfixed_t *p_dst, uint32_t p_count, float p_scale = 1.0f) {
 		for (uint32_t i = 0; i < p_count; i++) {
-			p_dst[i] = _gl_float_to_fixed16(p_src[i]);
+			p_dst[i] = _gl_float_to_fixed16(p_src[i] * p_scale);
 		}
 	}
 
-	_FORCE_INLINE_ void _convert_vec2_to_fixed(const Vector2 *p_src, GLES1::GLfixed_t *p_dst, uint32_t p_count) {
+	_FORCE_INLINE_ void _convert_vec2_to_fixed(const Vector2 *p_src, GLES1::GLfixed_t *p_dst, uint32_t p_count, float p_scale = 1.0f) {
 		for (uint32_t i = 0; i < p_count; i++) {
-			p_dst[i * 2 + 0] = _gl_float_to_fixed16(static_cast<float>(p_src[i].x));
-			p_dst[i * 2 + 1] = _gl_float_to_fixed16(static_cast<float>(p_src[i].y));
+			p_dst[i * 2 + 0] = _gl_float_to_fixed16(static_cast<float>(p_src[i].x) * p_scale);
+			p_dst[i * 2 + 1] = _gl_float_to_fixed16(static_cast<float>(p_src[i].y) * p_scale);
 		}
 	}
 
@@ -413,12 +415,15 @@ public:
 
 	_FORCE_INLINE_ bool check_orphan_success(bool success) {
 		if (unlikely(!success)) {
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
-			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			if (GLES1_CONFIG->support_vbo) {
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+				glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+			}
 			glDisableClientState(GL_VERTEX_ARRAY);
 			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
 			glDisableClientState(GL_COLOR_ARRAY);
 			glDisable(GL_TEXTURE_2D);
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::check_orphan_success: cleanup");
 			ERR_PRINT("GLES1: Failed to upload buffer orphan. Out of memory. Dropping geometry.");
 			return false;
 		}

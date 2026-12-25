@@ -1295,8 +1295,10 @@ void RasterizerCanvasGLES1::canvas_begin(RID p_to_render_target, bool p_to_backb
 	float rt_w = MAX(1.0f, render_target_size.width);
 	float rt_h = MAX(1.0f, render_target_size.height);
 
-	Transform3D translate(Basis(), Vector3(-(rt_w / 2.0f), -(rt_h / 2.0f), 0.0f));
-	Transform3D scale(Basis().scaled(Vector3(2.0f / rt_w, y_scale / rt_h, 1.0f)), Vector3());
+	const float cl_proj_scale = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? 256.0f : 1.0f;
+	const float cl_pos_scale = 1.0f / cl_proj_scale;
+	Transform3D translate(Basis(), Vector3(-(rt_w / 2.0f) * cl_pos_scale, -(rt_h / 2.0f) * cl_pos_scale, 0.0f));
+	Transform3D scale(Basis().scaled(Vector3((2.0f * cl_proj_scale) / rt_w, (y_scale * cl_proj_scale) / rt_h, 1.0f)), Vector3());
 	canvas_transform = scale * translate;
 
 	state.uniforms.projection_matrix = canvas_transform;
@@ -1588,6 +1590,10 @@ void RasterizerCanvasGLES1::canvas_begin_render_pass_state(Light *p_light) {
 					} else {
 						GLfloat mv_mat[16] = {};
 						CanvasBatcher2D::_update_transform_2d_to_mat4(cl->shadow.light_to_world, mv_mat);
+						if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+							mv_mat[12] *= CL_2D_POS_SCALE;
+							mv_mat[13] *= CL_2D_POS_SCALE;
+						}
 						GLES1::Router::load_matrix(mv_mat);
 					}
 
@@ -1603,7 +1609,7 @@ void RasterizerCanvasGLES1::canvas_begin_render_pass_state(Light *p_light) {
 					if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
 						LocalVector<GLES1::GLfixed_t> vols_x;
 						vols_x.resize(vols.size());
-						_convert_floats_to_fixed(vols.ptr(), vols_x.ptr(), vols.size());
+						_convert_floats_to_fixed(vols.ptr(), vols_x.ptr(), vols.size(), CL_2D_POS_SCALE);
 						glVertexPointer(2, GL_FIXED, 0, vols_x.ptr());
 						glDrawArrays(GL_TRIANGLES, 0, vert_count);
 					} else {
@@ -1744,8 +1750,9 @@ void RasterizerCanvasGLES1::enable_scissor(int p_x, int p_y, int p_width, int p_
 	if (matrix_y_scale < 0.0f) {
 		// Negative Y scale means top-down rendering (Screen/XR/FBO Fallback).
 		// We derive the viewport height from the projection matrix Y scale
-		// (matrix_y_scale = -2.0 / window_h  =>  window_h = -2.0 / matrix_y_scale)
-		int window_h = Math::round(-2.0f / matrix_y_scale);
+		// (matrix_y_scale = -2.0 * cl_proj_scale / window_h  =>  window_h = -2.0 * cl_proj_scale / matrix_y_scale)
+		const float cl_proj_scale = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? 256.0f : 1.0f;
+		int window_h = Math::round((-2.0f * cl_proj_scale) / matrix_y_scale);
 		int flipped_y = window_h - (p_y + p_height);
 		glScissor(p_x, flipped_y, p_width, p_height);
 	} else {
@@ -2520,7 +2527,13 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 							float buffer[16 * 2 + 16 * 2] = {};
 							CanvasBatcher2D::_build_ninepatch_vertex_buffer(np, state.texpixel_size, state.texture_size, bdata.settings_ninepatch_mode, buffer);
 							if (RasterizerGLES1::is_cl()) {
-								_convert_floats_to_fixed(buffer, reinterpret_cast<GLES1::GLfixed_t *>(buffer), 64);
+								GLES1::GLfixed_t *fixed_buf = reinterpret_cast<GLES1::GLfixed_t *>(buffer);
+								for (int ii = 0; ii < 16; ii++) {
+									fixed_buf[ii * 4 + 0] = _gl_float_to_fixed16(buffer[ii * 4 + 0] * CL_2D_POS_SCALE);
+									fixed_buf[ii * 4 + 1] = _gl_float_to_fixed16(buffer[ii * 4 + 1] * CL_2D_POS_SCALE);
+									fixed_buf[ii * 4 + 2] = _gl_float_to_fixed16(buffer[ii * 4 + 2]);
+									fixed_buf[ii * 4 + 3] = _gl_float_to_fixed16(buffer[ii * 4 + 3]);
+								}
 							}
 
 							bool use_ninepatch_vbo = (data.ninepatch_vertices != 0 && data.ninepatch_elements != 0);
@@ -2789,16 +2802,14 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 									bool use_attr_vbo = s->attribute_buffer != 0;
 									bool use_index_vbo = s->index_buffer != 0;
 
-									if (s->index_count > 0) {
-										if (use_index_vbo) {
+									if (GLES1_CONFIG->support_vbo) {
+										if (s->index_count > 0 && use_index_vbo) {
 											glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->index_buffer);
 										} else {
 											glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 										}
-									} else {
-										glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+										GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MESH bind IBO");
 									}
-									GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MESH bind VBO/IBO");
 
 									bool surface_has_colors = false;
 
@@ -2818,13 +2829,15 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 														GLES1::MeshInstance *mi = GLES1::MeshStorage::get_singleton()->get_mesh_instance(mesh_cmd->mesh_instance);
 														if (mi && mi->surfaces.size() > j) {
 															const GLenum mesh_coord_type = (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) ? GL_FIXED : GL_FLOAT;
-															if (mi->surfaces[j].vertex_buffer != 0) {
+															if (GLES1_CONFIG->support_vbo && mi->surfaces[j].vertex_buffer != 0) {
 																glBindBuffer(GL_ARRAY_BUFFER, mi->surfaces[j].vertex_buffer);
 																glEnableClientState(GL_VERTEX_ARRAY);
 																glVertexPointer(mi->surfaces[j].vertex_size_cache, mesh_coord_type, mi->surfaces[j].vertex_stride_cache, nullptr);
 																instance_bound = true;
 															} else if (!mi->surfaces[j].vertex_buffer_fallback.is_empty()) {
-																glBindBuffer(GL_ARRAY_BUFFER, 0);
+																if (GLES1_CONFIG->support_vbo) {
+																	glBindBuffer(GL_ARRAY_BUFFER, 0);
+																}
 																glEnableClientState(GL_VERTEX_ARRAY);
 																glVertexPointer(mi->surfaces[j].vertex_size_cache, mesh_coord_type, mi->surfaces[j].vertex_stride_cache, mi->surfaces[j].vertex_buffer_fallback.ptr());
 																instance_bound = true;
@@ -2833,13 +2846,15 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 													}
 
 													if (!instance_bound) {
-														if (use_vertex_vbo) {
+														if (GLES1_CONFIG->support_vbo && use_vertex_vbo) {
 															// Positions live in the vertex buffer
 															glBindBuffer(GL_ARRAY_BUFFER, s->vertex_buffer);
 															glEnableClientState(GL_VERTEX_ARRAY);
 															glVertexPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, (const void *)(uintptr_t)v->attribs[k].offset);
 														} else {
-															glBindBuffer(GL_ARRAY_BUFFER, 0);
+															if (GLES1_CONFIG->support_vbo) {
+																glBindBuffer(GL_ARRAY_BUFFER, 0);
+															}
 															glEnableClientState(GL_VERTEX_ARRAY);
 															ERR_FAIL_COND_V(s->vertex_buffer_fallback.is_empty(), false);
 															glVertexPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, s->vertex_buffer_fallback.ptr() + v->attribs[k].offset);
@@ -2847,25 +2862,29 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 													}
 												} else if (k == RS::ARRAY_COLOR) {
 													surface_has_colors = true;
-													if (use_attr_vbo) {
+													if (GLES1_CONFIG->support_vbo && use_attr_vbo) {
 														// Colors live in the attribute buffer
 														glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
 														glEnableClientState(GL_COLOR_ARRAY);
 														glColorPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, (const void *)(uintptr_t)v->attribs[k].offset);
 													} else {
-														glBindBuffer(GL_ARRAY_BUFFER, 0);
+														if (GLES1_CONFIG->support_vbo) {
+															glBindBuffer(GL_ARRAY_BUFFER, 0);
+														}
 														glEnableClientState(GL_COLOR_ARRAY);
 														ERR_FAIL_COND_V(s->attribute_buffer_fallback.is_empty(), false);
 														glColorPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, s->attribute_buffer_fallback.ptr() + v->attribs[k].offset);
 													}
 												} else if (k == RS::ARRAY_TEX_UV) {
-													if (use_attr_vbo) {
+													if (GLES1_CONFIG->support_vbo && use_attr_vbo) {
 														// UVs live in the attribute buffer
 														glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
 														glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 														glTexCoordPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, (const void *)(uintptr_t)v->attribs[k].offset);
 													} else {
-														glBindBuffer(GL_ARRAY_BUFFER, 0);
+														if (GLES1_CONFIG->support_vbo) {
+															glBindBuffer(GL_ARRAY_BUFFER, 0);
+														}
 														glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 														ERR_FAIL_COND_V(s->attribute_buffer_fallback.is_empty(), false);
 														glTexCoordPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, s->attribute_buffer_fallback.ptr() + v->attribs[k].offset);
@@ -3065,16 +3084,14 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 								bool use_attr_vbo = s->attribute_buffer != 0;
 								bool use_index_vbo = s->index_buffer != 0;
 
-								if (s->index_count > 0) {
-									if (use_index_vbo) {
+								if (GLES1_CONFIG->support_vbo) {
+									if (s->index_count > 0 && use_index_vbo) {
 										glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, s->index_buffer);
 									} else {
 										glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 									}
-								} else {
-									glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+									GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH bind IBO");
 								}
-								GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::render_batches: TYPE_MULTIMESH bind VBO/IBO");
 
 								bool surface_has_colors = false;
 
@@ -3089,12 +3106,14 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 									for (int k = 0; k < maximum_attributes; k++) {
 										if (v->attribs[k].enabled) {
 											if (k == RS::ARRAY_VERTEX) {
-												if (use_vertex_vbo) {
+												if (GLES1_CONFIG->support_vbo && use_vertex_vbo) {
 													glBindBuffer(GL_ARRAY_BUFFER, s->vertex_buffer);
 													glEnableClientState(GL_VERTEX_ARRAY);
 													glVertexPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, (const void *)(uintptr_t)v->attribs[k].offset);
 												} else {
-													glBindBuffer(GL_ARRAY_BUFFER, 0);
+													if (GLES1_CONFIG->support_vbo) {
+														glBindBuffer(GL_ARRAY_BUFFER, 0);
+													}
 													glEnableClientState(GL_VERTEX_ARRAY);
 													ERR_FAIL_COND_V(s->vertex_buffer_fallback.is_empty(), false);
 													glVertexPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, s->vertex_buffer_fallback.ptr() + v->attribs[k].offset);
@@ -3107,24 +3126,28 @@ bool RasterizerCanvasGLES1::render_batches(Item::Command *const *p_commands, Ite
 													glDisableClientState(GL_COLOR_ARRAY);
 												} else {
 													surface_has_colors = true;
-													if (use_attr_vbo) {
+													if (GLES1_CONFIG->support_vbo && use_attr_vbo) {
 														glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
 														glEnableClientState(GL_COLOR_ARRAY);
 														glColorPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, (const void *)(uintptr_t)v->attribs[k].offset);
 													} else {
-														glBindBuffer(GL_ARRAY_BUFFER, 0);
+														if (GLES1_CONFIG->support_vbo) {
+															glBindBuffer(GL_ARRAY_BUFFER, 0);
+														}
 														glEnableClientState(GL_COLOR_ARRAY);
 														ERR_FAIL_COND_V(s->attribute_buffer_fallback.is_empty(), false);
 														glColorPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, s->attribute_buffer_fallback.ptr() + v->attribs[k].offset);
 													}
 												}
 											} else if (k == RS::ARRAY_TEX_UV) {
-												if (use_attr_vbo) {
+												if (GLES1_CONFIG->support_vbo && use_attr_vbo) {
 													glBindBuffer(GL_ARRAY_BUFFER, s->attribute_buffer);
 													glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 													glTexCoordPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, (const void *)(uintptr_t)v->attribs[k].offset);
 												} else {
-													glBindBuffer(GL_ARRAY_BUFFER, 0);
+													if (GLES1_CONFIG->support_vbo) {
+														glBindBuffer(GL_ARRAY_BUFFER, 0);
+													}
 													glEnableClientState(GL_TEXTURE_COORD_ARRAY);
 													ERR_FAIL_COND_V(s->attribute_buffer_fallback.is_empty(), false);
 													glTexCoordPointer(v->attribs[k].size, v->attribs[k].type, v->attribs[k].stride, s->attribute_buffer_fallback.ptr() + v->attribs[k].offset);

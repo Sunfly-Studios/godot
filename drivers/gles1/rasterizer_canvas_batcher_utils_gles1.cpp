@@ -64,7 +64,7 @@ void RasterizerCanvasGLES1::_draw_gui_primitive(int p_points, const Vector2 *p_v
 
 	if (RasterizerGLES1::is_cl()) {
 		GLES1::GLfixed_t *vtx_x = SAFE_ALLOCA_ARRAY(GLES1::GLfixed_t, p_points * 2);
-		_convert_vec2_to_fixed(p_vertices, vtx_x, p_points);
+		_convert_vec2_to_fixed(p_vertices, vtx_x, p_points, CL_2D_POS_SCALE);
 		vtx_src_ptr = vtx_x;
 
 		if (p_uvs) {
@@ -371,7 +371,7 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 
 	if (RasterizerGLES1::is_cl()) {
 		pts_x.resize(points_count * 2);
-		_convert_vec2_to_fixed(pd.points.ptr(), pts_x.ptr(), points_count);
+		_convert_vec2_to_fixed(pd.points.ptr(), pts_x.ptr(), points_count, CL_2D_POS_SCALE);
 		pts_src_ptr = pts_x.ptr();
 
 		if (uvs_size > 0) {
@@ -585,7 +585,15 @@ void RasterizerCanvasGLES1::_legacy_draw_polygon(Item::CommandPolygon *p_poly, G
 		// GLES1 strictly requires 16-bit indices.
 		if (unlikely(pd.points.size() > 65535)) {
 			ERR_PRINT_ONCE("GLES1: Cannot draw polygon with more than 65535 vertices due to 16-bit index hardware limits.");
-			glBindBuffer(GL_ARRAY_BUFFER, 0);
+			_cleanup_canvas_group_combiners();
+			glDisableClientState(GL_VERTEX_ARRAY);
+			glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+			glDisableClientState(GL_COLOR_ARRAY);
+			glDisable(GL_TEXTURE_2D);
+			if (GLES1_CONFIG->support_vbo) {
+				glBindBuffer(GL_ARRAY_BUFFER, 0);
+			}
+			GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_legacy_draw_polygon: early return cleanup");
 			return;
 		}
 
@@ -747,6 +755,7 @@ void RasterizerCanvasGLES1::_bind_quad_buffer() const {
 }
 
 bool RasterizerCanvasGLES1::_buffer_orphan_and_upload_2d(unsigned int p_buffer_size_bytes, unsigned int p_offset_bytes, unsigned int p_data_size_bytes, const void *p_data, GLenum p_target, GLenum p_usage, bool p_optional_orphan) const {
+	ERR_FAIL_COND_V(!GLES1_CONFIG->support_vbo, false);
 	ERR_FAIL_COND_V((p_offset_bytes + p_data_size_bytes) > p_buffer_size_bytes, false);
 
 	GLES1::Utilities *utils = GLES1::Utilities::get_singleton();

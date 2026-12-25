@@ -48,6 +48,7 @@ static_assert(std::is_same_v<GLES1::GLfloat_t, GLfloat>, "GLfloat_t must match G
 using namespace GLES1;
 
 Router::DispatchTable Router::dispatch = {};
+float Router::pos_scale_2d = 1.0f;
 
 namespace {
 
@@ -146,34 +147,8 @@ void multi_tex_coord4_t(GLenum_t p_target, float p_s, float p_t, float p_r, floa
 template <bool IS_CL>
 void load_matrix_t(const GLfloat_t *p_mat) {
 	if constexpr (IS_CL) {
-		GLfixed_t m[16] = {};
-		GLfloat_t max_xy = 0.0f;
-		for (int i = 0; i < 4; i++) {
-			const GLfloat_t ax = (p_mat[i * 4 + 0] < 0.0f) ? -p_mat[i * 4 + 0] : p_mat[i * 4 + 0];
-			const GLfloat_t ay = (p_mat[i * 4 + 1] < 0.0f) ? -p_mat[i * 4 + 1] : p_mat[i * 4 + 1];
-			if (ax > max_xy) {
-				max_xy = ax;
-			}
-			if (ay > max_xy) {
-				max_xy = ay;
-			}
-		}
-
-		if (max_xy > 0.0f && max_xy < 128.0f && likely(Polyfill::scalex && Polyfill::multMatrixx)) {
-			for (int i = 0; i < 4; i++) {
-				m[i * 4 + 0] = _gl_float_to_fixed16(p_mat[i * 4 + 0] * 256.0f);
-				m[i * 4 + 1] = _gl_float_to_fixed16(p_mat[i * 4 + 1] * 256.0f);
-				m[i * 4 + 2] = _gl_float_to_fixed16(p_mat[i * 4 + 2]);
-				m[i * 4 + 3] = _gl_float_to_fixed16(p_mat[i * 4 + 3]);
-			}
-			glLoadIdentity();
-			GL_CHECK_ERROR("GLES1::Router::load_matrix_t: glLoadIdentity");
-			// 256 in 16.16 fixed-point is exactly 1.0 / 256.0.
-			Polyfill::scalex(256, 256, 65536);
-			GL_CHECK_ERROR("GLES1::Router::load_matrix_t: glScalex");
-			Polyfill::multMatrixx(m);
-			GL_CHECK_ERROR("GLES1::Router::load_matrix_t: glMultMatrixx");
-		} else if (likely(Polyfill::loadMatrixx)) {
+		if (likely(Polyfill::loadMatrixx)) {
+			GLfixed_t m[16] = {};
 			for (int i = 0; i < 16; i++) {
 				m[i] = _gl_float_to_fixed16(p_mat[i]);
 			}
@@ -602,8 +577,10 @@ void bind_router_dispatch_table(Router::DispatchTable &r_table) {
 
 void Router::initialize() {
 	if (GLES1_CONFIG->is_common_lite && !GLES1_CONFIG->is_desktop_gl) {
+		pos_scale_2d = 1.0f / 256.0f;
 		bind_router_dispatch_table<true>(dispatch);
 	} else {
+		pos_scale_2d = 1.0f;
 		bind_router_dispatch_table<false>(dispatch);
 	}
 }
