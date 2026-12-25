@@ -47,6 +47,8 @@ private:
 		void *display = nullptr;
 		void *config = nullptr;
 		void *surface = nullptr;
+		int width = 0;
+		int height = 0;
 	};
 
 	static HMODULE vincent_dll;

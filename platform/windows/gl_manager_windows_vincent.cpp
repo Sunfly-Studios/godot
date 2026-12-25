@@ -181,12 +181,17 @@ Error GLManagerVincent_Windows::window_create(DisplayServer::WindowID p_window_i
 		}
 	}
 
+	RECT rect = {};
+	GetClientRect(p_hwnd, &rect);
+
 	GLWindow win;
 	win.hwnd = p_hwnd;
 	win.hdc = hdc;
 	win.display = dpy;
 	win.config = config;
 	win.surface = surface;
+	win.width = rect.right - rect.left;
+	win.height = rect.bottom - rect.top;
 	_windows[p_window_id] = win;
 
 	window_make_current(p_window_id);
@@ -235,6 +240,11 @@ void GLManagerVincent_Windows::window_resize(DisplayServer::WindowID p_window_id
 		win.surface = nullptr;
 	}
 
+	RECT rect = {};
+	GetClientRect(win.hwnd, &rect);
+	win.width = rect.right - rect.left;
+	win.height = rect.bottom - rect.top;
+
 	win.surface = v_eglCreateWindowSurface(win.display, win.config, win.hwnd, nullptr);
 	if (was_current) {
 		if (win.surface) {
@@ -250,6 +260,16 @@ void GLManagerVincent_Windows::window_make_current(DisplayServer::WindowID p_win
 		return;
 	}
 	GLWindow &win = _windows[p_window_id];
+
+	RECT rect = {};
+	if (GetClientRect(win.hwnd, &rect)) {
+		const int client_w = rect.right - rect.left;
+		const int client_h = rect.bottom - rect.top;
+		if (client_w > 0 && client_h > 0 && (client_w != win.width || client_h != win.height)) {
+			window_resize(p_window_id, client_w, client_h);
+		}
+	}
+
 	if (_current_window == &win) {
 		return;
 	}
