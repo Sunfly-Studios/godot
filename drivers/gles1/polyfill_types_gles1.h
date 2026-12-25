@@ -66,6 +66,7 @@ namespace GLES1 {
 
 using GLfixed_t = int32_t;
 
+typedef void *(*GLProcAddressFunc)(const char *p_name);
 typedef void(GLES1_APIENTRYP PFNGLDEPTHRANGEPROC)(double nearVal, double farVal);
 typedef void(GLES1_APIENTRYP PFNGLDEPTHRANGEFPROC)(GLfloat n, GLfloat f);
 typedef void(GLES1_APIENTRYP PFNGLDEPTHRANGEXPROC)(GLfixed_t n, GLfixed_t f);

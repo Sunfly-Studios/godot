@@ -35,29 +35,6 @@
 
 #include "drivers/gles_common/common_math.h"
 
-#ifdef ANDROID_ENABLED
-#include <dlfcn.h>
-
-// TODO (MBCX): To unify this loader once this is done
-static void *_gles1_resolve_symbol(const char *p_name) {
-	void *ptr = nullptr;
-	static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
-	if (gles_cm_dll) {
-		ptr = dlsym(gles_cm_dll, p_name);
-	}
-	if (!ptr) {
-		static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
-		if (gles_cl_dll) {
-			ptr = dlsym(gles_cl_dll, p_name);
-		}
-	}
-	if (!ptr) {
-		ptr = (void *)eglGetProcAddress(p_name);
-	}
-	return ptr;
-}
-#endif // ANDROID_ENABLED
-
 #if defined(ANDROID_ENABLED) || defined(IOS_ENABLED)
 static void GL_APIENTRY mobile_glMultiTexCoord4f(GLenum target, GLfloat s, GLfloat t, GLfloat r, GLfloat q) {
 	if (GLES1::Polyfill::multiTexCoord4x) {

@@ -1921,6 +1921,11 @@ void DisplayServerWindows::delete_sub_window(WindowID p_window) {
 	if (gl_manager_native) {
 		gl_manager_native->window_destroy(p_window);
 	}
+#ifdef GLES1_ENABLED
+	if (gl_manager_vincent) {
+		gl_manager_vincent->window_destroy(p_window);
+	}
+#endif
 #endif
 
 	_destroy_window(p_window);
@@ -1938,6 +1943,12 @@ void DisplayServerWindows::gl_window_make_current(DisplayServer::WindowID p_wind
 	if (gl_manager_native) {
 		gl_manager_native->window_make_current(p_window_id);
 	}
+	
+#ifdef GLES1_ENABLED
+	if (gl_manager_vincent) {
+		gl_manager_vincent->window_make_current(p_window_id);
+	}
+#endif
 #endif
 }
 
@@ -4124,6 +4135,11 @@ void DisplayServerWindows::release_rendering_thread() {
 	if (gl_manager_native) {
 		gl_manager_native->release_current();
 	}
+#ifdef GLES1_ENABLED
+	if (gl_manager_vincent) {
+		gl_manager_vincent->release_current();
+	}
+#endif
 #endif
 }
 
@@ -4135,6 +4151,12 @@ void DisplayServerWindows::swap_buffers() {
 	if (gl_manager_native) {
 		gl_manager_native->swap_buffers();
 	}
+	
+#ifdef GLES1_ENABLED
+	if (gl_manager_vincent) {
+		gl_manager_vincent->swap_buffers();
+	}
+#endif
 #endif
 }
 
@@ -6023,6 +6045,12 @@ LRESULT DisplayServerWindows::WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARA
 				if (window.create_completed && gl_manager_angle && window.gl_angle_window_created) {
 					gl_manager_angle->window_resize(window_id, window.width + off_x, window.height);
 				}
+#ifdef GLES1_ENABLED
+				if (window.create_completed && gl_manager_vincent && window.gl_vincent_window_created) {
+					gl_manager_vincent->window_resize(window_id, window.width + off_x, window.height);
+				}
+#endif
+
 #endif
 			}
 
@@ -6870,6 +6898,16 @@ Error DisplayServerWindows::_create_gl_window(WindowID p_window_id) {
 		wd.gl_angle_window_created = true;
 	}
 
+#ifdef GLES1_ENABLED
+	if (gl_manager_vincent) {
+		WindowData &wd = windows[p_window_id];
+		Error err = gl_manager_vincent->window_create(p_window_id, wd.hWnd, wd.width, wd.height);
+		ERR_FAIL_COND_V_MSG(err != OK, err, "Failed to create Vincent ES window.");
+
+		wd.gl_vincent_window_created = true;
+	}
+#endif
+
 	return OK;
 }
 #endif
@@ -7511,6 +7549,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 
 		if (multilayer_fallback) {
 			bool prefer_angle = rendering_driver.ends_with("_angle");
+			bool prefer_vincent = rendering_driver.ends_with("_vincent");
 			Vector<String> tier_order;
 
 			if (rendering_driver.begins_with("opengl3")) {
@@ -7544,7 +7583,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 				tier_order.push_back("opengl3");
 #endif
 			} else {
-				tier_order.push_back(rendering_driver.replace("_angle", ""));
+				tier_order.push_back(rendering_driver.replace("_angle", "").replace("_vincent", ""));
 			} // rendering_driver.begins_with("opengl3")
 
 			Vector<String> forced_attempts;
@@ -7559,15 +7598,27 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 					allow_angle = fb_angle1 || rendering_driver == "opengl1_angle";
 				}
 
-				if (prefer_angle) {
+				if (tier == "opengl1" && prefer_vincent) {
+					driver_attempts.push_back("opengl1_vincent");
+					driver_attempts.push_back(tier);
+					if (allow_angle) {
+						driver_attempts.push_back(tier + "_angle");
+					}
+				} else if (prefer_angle) {
 					if (allow_angle) {
 						driver_attempts.push_back(tier + "_angle");
 					}
 					driver_attempts.push_back(tier);
+					if (tier == "opengl1") {
+						driver_attempts.push_back("opengl1_vincent");
+					}
 				} else {
 					driver_attempts.push_back(tier);
 					if (allow_angle) {
 						driver_attempts.push_back(tier + "_angle");
+					}
+					if (tier == "opengl1") {
+						driver_attempts.push_back("opengl1_vincent");
 					}
 				}
 				forced_attempts.push_back(tier + "_forced");
@@ -7575,7 +7626,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 
 			driver_attempts.append_array(forced_attempts);
 		} else {
-			// Use only the one the game requested, plus its direct ANGLE fallback
+			// Use only the one the game requested, plus its direct ANGLE/Vincent fallback
 			driver_attempts.push_back(rendering_driver);
 
 #ifdef GLES3_ENABLED
@@ -7595,7 +7646,10 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 #ifdef GLES1_ENABLED
 			if (rendering_driver == "opengl1" && fb_angle1) {
 				driver_attempts.push_back("opengl1_angle");
+				driver_attempts.push_back("opengl1_vincent");
 				driver_attempts.push_back("opengl1_forced");
+			} else if (rendering_driver == "opengl1_angle") {
+				driver_attempts.push_back("opengl1_vincent");
 			}
 #endif
 		}
@@ -7810,7 +7864,7 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 #endif // GLES2_ENABLED
 
 #if defined(GLES1_ENABLED)
-			if (rendering_driver == "opengl1" || rendering_driver == "opengl1_angle") {
+			if (rendering_driver == "opengl1" || rendering_driver == "opengl1_angle" || rendering_driver == "opengl1_vincent") {
 				driver_compiled = true;
 
 				if (rendering_driver == "opengl1") {
@@ -7898,6 +7952,17 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 						init_failed = true;
 					}
 				}
+
+				if (rendering_driver == "opengl1_vincent") {
+					gl_manager_vincent = memnew(GLManagerVincent_Windows());
+					if (gl_manager_vincent->initialize() != OK) {
+						memdelete(gl_manager_vincent);
+						gl_manager_vincent = nullptr;
+						r_error = ERR_UNAVAILABLE;
+						ERR_PRINT("Could not initialize Vincent ES.");
+						init_failed = true;
+					}
+				}
 			}
 #endif // GLES1_ENABLED
 
@@ -7924,6 +7989,12 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 						memdelete(gl_manager_angle);
 						gl_manager_angle = nullptr;
 					}
+#ifdef GLES1_ENABLED
+					if (gl_manager_vincent) {
+						memdelete(gl_manager_vincent);
+						gl_manager_vincent = nullptr;
+					}
+#endif
 					// Destroy and recreate HWND on next attempt so SetPixelFormat does not poison subsequent drivers.
 					_destroy_window(MAIN_WINDOW_ID);
 					should_create_main_window = true;
@@ -7953,8 +8024,10 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 						req_method = "Classic";
 					}
 
-					if (requested_driver.ends_with("_angle")) {
+					if (rendering_driver.ends_with("_angle")) {
 						req_type = "ANGLE";
+					} else if (rendering_driver.ends_with("_vincent")) {
+						req_type = "Vincent";
 					} else {
 						req_type = "Native";
 					}
@@ -7976,6 +8049,8 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 
 					if (rendering_driver.ends_with("_angle")) {
 						fallback_type = "ANGLE";
+					} else if (rendering_driver.ends_with("_vincent")) {
+						fallback_type = "Vincent";
 					} else {
 						fallback_type = "Native";
 					}
@@ -8113,6 +8188,10 @@ DisplayServerWindows::DisplayServerWindows(const String &p_rendering_driver, Win
 	if (rendering_driver == "opengl1_angle") {
 		RasterizerGLES1::make_current(false);
 	}
+	if (rendering_driver == "opengl1_vincent") {
+		GLES1::Polyfill::proc_address_override = &GLManagerVincent_Windows::resolve_symbol;
+		RasterizerGLES1::make_current(false);
+	}
 #endif
 
 	window_set_vsync_mode(p_vsync_mode, MAIN_WINDOW_ID);
@@ -8193,6 +8272,7 @@ Vector<String> DisplayServerWindows::get_rendering_drivers_func() {
 #ifdef GLES1_ENABLED
 	drivers.push_back("opengl1");
 	drivers.push_back("opengl1_angle");
+	drivers.push_back("opengl1_vincent");
 #endif
 
 	return drivers;
@@ -8378,6 +8458,13 @@ DisplayServerWindows::~DisplayServerWindows() {
 		memdelete(gl_manager_native);
 		gl_manager_native = nullptr;
 	}
+	
+#ifdef GLES1_ENABLED
+	if (gl_manager_vincent) {
+		memdelete(gl_manager_vincent);
+		gl_manager_vincent = nullptr;
+	}
+#endif
 #endif
 	if (tts) {
 		memdelete(tts);

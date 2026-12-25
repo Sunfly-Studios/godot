@@ -112,6 +112,10 @@ namespace GLES1 {
 		static PFNGLGETFIXEDVPROC getFixedv;
 		static PFNGLGETTEXENVXVPROC getTexEnvxv;
 
+		// ProcAddress override
+		static GLProcAddressFunc proc_address_override;
+		static void *resolve_symbol(const char *p_name);
+
 		Polyfill();
 		~Polyfill() = default;
 	};

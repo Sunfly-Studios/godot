@@ -58,6 +58,7 @@
 #if defined(GLES3_ENABLED) || defined(GLES2_ENABLED) || defined(GLES1_ENABLED)
 #include "gl_manager_windows_angle.h"
 #include "gl_manager_windows_native.h"
+#include "gl_manager_windows_vincent.h"
 #endif // GLES3_ENABLED || GLES2_ENABLED || GLES1_ENABLED || GLES1_ENABLED
 
 #include "native_menu_windows.h"
@@ -454,6 +455,7 @@ class DisplayServerWindows : public DisplayServer {
 #if defined(GLES3_ENABLED) || defined(GLES2_ENABLED) || defined(GLES1_ENABLED)
 	GLManagerANGLE_Windows *gl_manager_angle = nullptr;
 	GLManagerNative_Windows *gl_manager_native = nullptr;
+	GLManagerVincent_Windows *gl_manager_vincent = nullptr;
 #endif
 
 #if defined(RD_ENABLED)
@@ -503,6 +505,7 @@ class DisplayServerWindows : public DisplayServer {
 		bool rendering_context_window_created = false;
 		bool gl_native_window_created = false;
 		bool gl_angle_window_created = false;
+		bool gl_vincent_window_created = false;
 		bool mpass = false;
 		bool sharp_corners = false;
 		bool hide_from_capture = false;

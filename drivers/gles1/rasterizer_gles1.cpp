@@ -225,31 +225,6 @@ void RasterizerGLES1::finalize() {
 
 RasterizerGLES1 *RasterizerGLES1::singleton = nullptr;
 
-#ifdef EGL_ENABLED
-void *_egl_load_function_wrapper_gles1(const char *p_name) {
-	void *ptr = nullptr;
-
-#ifdef ANDROID_ENABLED
-	// Try dlsym first for older drivers that report
-	// null for core ES functions
-	static void *gles_cm_dll = dlopen("libGLESv1_CM.so", RTLD_LOCAL | RTLD_LAZY);
-	if (gles_cm_dll) {
-		ptr = dlsym(gles_cm_dll, p_name);
-	}
-	if (!ptr) {
-		static void *gles_cl_dll = dlopen("libGLESv1_CL.so", RTLD_LOCAL | RTLD_LAZY);
-		if (gles_cl_dll) {
-			ptr = dlsym(gles_cl_dll, p_name);
-		}
-	}
-#endif
-	if (!ptr) {
-		ptr = (void *)eglGetProcAddress(p_name);
-	}
-	return ptr;
-}
-#endif
-
 RasterizerGLES1::RasterizerGLES1() {
 	singleton = this;
 
@@ -260,11 +235,11 @@ RasterizerGLES1::RasterizerGLES1() {
 
 #ifdef EGL_ENABLED
 	if (gles_over_gl) {
-		gladLoadGL((GLADloadfunc)&_egl_load_function_wrapper_gles1);
+		gladLoadGL((GLADloadfunc)&GLES1::Polyfill::resolve_symbol);
 	} else {
 		// This will technically return 0 because it expects GLES 2.0/3.0, 
 		// but the shared function pointers will be successfully populated.
-		gladLoadGLES2((GLADloadfunc)&_egl_load_function_wrapper_gles1);
+		gladLoadGLES2((GLADloadfunc)&GLES1::Polyfill::resolve_symbol);
 	}
 	
 	glad_loaded = true; 
@@ -280,15 +255,15 @@ RasterizerGLES1::RasterizerGLES1() {
 #if defined(EGL_STATIC)
 	bool has_egl = use_egl;
 #else
-	bool has_egl = use_egl && (eglGetProcAddress != nullptr);
+	bool has_egl = use_egl && (GLES1::Polyfill::proc_address_override != nullptr || eglGetProcAddress != nullptr);
 #endif
 
 	if (gles_over_gl) {
-		if (has_egl && !glad_loaded && gladLoadGL((GLADloadfunc)&_egl_load_function_wrapper_gles1)) {
+		if (has_egl && !glad_loaded && gladLoadGL((GLADloadfunc)&GLES1::Polyfill::resolve_symbol)) {
 			glad_loaded = true;
 		}
 	} else {
-		if (has_egl && !glad_loaded && gladLoadGLES1((GLADloadfunc)&_egl_load_function_wrapper_gles1)) {
+		if (has_egl && !glad_loaded && gladLoadGLES1((GLADloadfunc)&GLES1::Polyfill::resolve_symbol)) {
 			glad_loaded = true;
 		}
 	}
@@ -344,9 +319,9 @@ RasterizerGLES1::RasterizerGLES1() {
 #ifdef GLES_API_ENABLED
 	if (!gles_over_gl) {
 		if (OS::get_singleton()->is_stdout_verbose()) {
-			DebugMessageCallbackARB callback = (DebugMessageCallbackARB)eglGetProcAddress("glDebugMessageCallback");
+			DebugMessageCallbackARB callback = (DebugMessageCallbackARB)GLES1::Polyfill::resolve_symbol("glDebugMessageCallback");
 			if (!callback) {
-				callback = (DebugMessageCallbackARB)eglGetProcAddress("glDebugMessageCallbackKHR");
+				callback = (DebugMessageCallbackARB)GLES1::Polyfill::resolve_symbol("glDebugMessageCallbackKHR");
 			}
 
 			if (callback) {

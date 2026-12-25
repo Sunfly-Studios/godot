@@ -2512,7 +2512,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 
 		// GL Classic driver overrides
 		GLOBAL_DEF_RST("rendering/gl_classic/driver", "opengl1");
-		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_classic/driver.windows", PROPERTY_HINT_ENUM, "opengl1,opengl1_angle"), "opengl1");
+		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_classic/driver.windows", PROPERTY_HINT_ENUM, "opengl1,opengl1_angle,opengl1_vincent"), "opengl1");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_classic/driver.linuxbsd", PROPERTY_HINT_ENUM, "opengl1,opengl1_es"), "opengl1");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_classic/driver.web", PROPERTY_HINT_ENUM, "opengl1"), "opengl1");
 		GLOBAL_DEF_RST(PropertyInfo(Variant::STRING, "rendering/gl_classic/driver.android", PROPERTY_HINT_ENUM, "opengl1"), "opengl1");
@@ -2666,7 +2666,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 				rendering_method = "gl_compatibility";
 			} else if (rendering_driver == "opengl2" || rendering_driver == "opengl2_angle" || rendering_driver == "opengl2_es") {
 				rendering_method = "gl_legacy";
-			} else if (rendering_driver == "opengl1" || rendering_driver == "opengl1_angle" || rendering_driver == "opengl1_es") {
+			} else if (rendering_driver == "opengl1" || rendering_driver == "opengl1_angle" || rendering_driver == "opengl1_es" || rendering_driver == "opengl1_vincent") {
 				rendering_method = "gl_classic";
 			} else {
 				rendering_method = "forward_plus";
@@ -2705,6 +2705,7 @@ Error Main::setup(const char *execpath, int argc, char *argv[], bool p_second_ph
 		if (rendering_method == "gl_classic") {
 			available_drivers.push_back("opengl1");
 			available_drivers.push_back("opengl1_angle");
+			available_drivers.push_back("opengl1_vincent");
 			available_drivers.push_back("opengl1_es");
 		}
 #endif

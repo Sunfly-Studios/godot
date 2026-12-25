@@ -978,7 +978,8 @@ Config::Config() {
 		support_vbo = false;
 	}
 
-	if (OS::get_singleton()->get_current_rendering_driver_name() == "opengl1_angle") {
+	String driver_name = OS::get_singleton()->get_current_rendering_driver_name();
+	if (driver_name == "opengl1_angle" || driver_name == "opengl1_vincent") {
 		polyfill_half2float = false;
 	}
 }
