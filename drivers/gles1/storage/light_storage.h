@@ -855,10 +855,10 @@ public:
 
 			// Correct attachment point for the depth texture
 			glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_DEPTH_ATTACHMENT_OES, GL_TEXTURE_2D, atlas->debug_texture, 0);
-			if (GLES1_CONFIG->is_desktop_gl) {
-				glDrawBuffer(GL_NONE);
-				glReadBuffer(GL_NONE);
-			}
+#ifdef GL_API_ENABLED
+			glDrawBuffer(GL_NONE);
+			glReadBuffer(GL_NONE);
+#endif
 
 			GLenum status = glCheckFramebufferStatusOES(GL_FRAMEBUFFER_OES);
 			if (status != GL_FRAMEBUFFER_COMPLETE_OES) {
@@ -871,10 +871,10 @@ public:
 					GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
 					glBindTexture(GL_TEXTURE_2D, 0);
 				}
-				if (GLES1_CONFIG->is_desktop_gl) {
+#ifdef GL_API_ENABLED
 					glDrawBuffer(GL_COLOR_ATTACHMENT0_OES);
 					glReadBuffer(GL_COLOR_ATTACHMENT0_OES);
-				}
+#endif
 				glFramebufferTexture2DOES(GL_FRAMEBUFFER_OES, GL_COLOR_ATTACHMENT0_OES, GL_TEXTURE_2D, atlas->debug_color_texture, 0);
 			}
 
