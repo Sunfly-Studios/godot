@@ -123,7 +123,8 @@ class GodotGLRenderView extends GLSurfaceView implements GodotRenderView {
 		boolean useDebugOpengl,
 		boolean shouldBeTranslucent,
 		int glMajor,
-		int glMinor
+		int glMinor,
+		boolean usePixelFlinger
 	) {
 		super(host.getActivity());
 
@@ -135,7 +136,7 @@ class GodotGLRenderView extends GLSurfaceView implements GodotRenderView {
 			// 1000 is PointerIcon.TYPE_DEFAULT.
 			CompatibilityViewShim.setPointerIcon(this, CompatibilityViewShim.getSystemIcon(getContext(), 1000));
 		}
-		init(xrMode, shouldBeTranslucent, useDebugOpengl, glMajor, glMinor);
+		init(xrMode, shouldBeTranslucent, useDebugOpengl, glMajor, glMinor, usePixelFlinger);
 	}
 
 	@Override
@@ -296,7 +297,7 @@ class GodotGLRenderView extends GLSurfaceView implements GodotRenderView {
 		}
 	}
 
-	private void init(XRMode xrMode, boolean translucent, boolean useDebugOpengl, int glMajor, int glMinor) {
+	private void init(XRMode xrMode, boolean translucent, boolean useDebugOpengl, int glMajor, int glMinor, boolean usePixelFlinger) {
 		setPreserveEGLContextOnPause(true);
 		setFocusableInTouchMode(true);
 		switch (xrMode) {
@@ -334,9 +335,9 @@ class GodotGLRenderView extends GLSurfaceView implements GodotRenderView {
 				 */
 
 				setEGLConfigChooser(
-						new RegularFallbackConfigChooser(8, 8, 8, 8, 24, 0, glMajor,
-								new RegularFallbackConfigChooser(8, 8, 8, 8, 16, 0, glMajor,
-										new RegularConfigChooser(5, 6, 5, 0, 16, 0, glMajor))));
+					new RegularFallbackConfigChooser(8, 8, 8, 8, 24, 0, glMajor, usePixelFlinger,
+						new RegularFallbackConfigChooser(8, 8, 8, 8, 16, 0, glMajor, usePixelFlinger,
+							new RegularConfigChooser(5, 6, 5, 0, 16, 0, glMajor, usePixelFlinger))));
 				break;
 		}
 	}

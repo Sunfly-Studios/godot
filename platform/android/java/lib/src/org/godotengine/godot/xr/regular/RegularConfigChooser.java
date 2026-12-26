@@ -55,13 +55,20 @@ public class RegularConfigChooser implements GLSurfaceView.EGLConfigChooser {
 
 	private final int[] mConfigAttribs;
 
+	private final boolean mUsePixelFlinger;
+
 	public RegularConfigChooser(int r, int g, int b, int a, int depth, int stencil, int glMajorVersion) {
+		this(r, g, b, a, depth, stencil, glMajorVersion, false);
+	}
+
+	public RegularConfigChooser(int r, int g, int b, int a, int depth, int stencil, int glMajorVersion, boolean usePixelFlinger) {
 		mRedSize = r;
 		mGreenSize = g;
 		mBlueSize = b;
 		mAlphaSize = a;
 		mDepthSize = depth;
 		mStencilSize = stencil;
+		mUsePixelFlinger = usePixelFlinger && (glMajorVersion == 1);
 
 		int renderableType = EGL_OPENGL_ES_BIT;
 		if (glMajorVersion == 2) {
@@ -70,15 +77,24 @@ public class RegularConfigChooser implements GLSurfaceView.EGLConfigChooser {
 			renderableType = EGL_OPENGL_ES3_BIT;
 		}
 
-		mConfigAttribs = new int[] {
-			EGL10.EGL_RED_SIZE, 4,
-			EGL10.EGL_GREEN_SIZE, 4,
-			EGL10.EGL_BLUE_SIZE, 4,
-			// EGL10.EGL_DEPTH_SIZE,     16,
-			// EGL10.EGL_STENCIL_SIZE,   EGL10.EGL_DONT_CARE,
-			EGL10.EGL_RENDERABLE_TYPE, renderableType,
-			EGL10.EGL_NONE
-		};
+		if (mUsePixelFlinger) {
+			mConfigAttribs = new int[] {
+				EGL10.EGL_RED_SIZE, 4,
+				EGL10.EGL_GREEN_SIZE, 4,
+				EGL10.EGL_BLUE_SIZE, 4,
+				EGL10.EGL_RENDERABLE_TYPE, renderableType,
+				EGL10.EGL_CONFIG_CAVEAT, EGL10.EGL_SLOW_CONFIG,
+				EGL10.EGL_NONE
+			};
+		} else {
+			mConfigAttribs = new int[] {
+				EGL10.EGL_RED_SIZE, 4,
+				EGL10.EGL_GREEN_SIZE, 4,
+				EGL10.EGL_BLUE_SIZE, 4,
+				EGL10.EGL_RENDERABLE_TYPE, renderableType,
+				EGL10.EGL_NONE
+			};
+		}
 	}
 
 	public EGLConfig chooseConfig(EGL10 egl, EGLDisplay display) {
@@ -109,6 +125,12 @@ public class RegularConfigChooser implements GLSurfaceView.EGLConfigChooser {
 	public EGLConfig chooseConfig(EGL10 egl, EGLDisplay display,
 			EGLConfig[] configs) {
 		for (EGLConfig config : configs) {
+			if (mUsePixelFlinger) {
+				int caveat = findConfigAttrib(egl, display, config, EGL10.EGL_CONFIG_CAVEAT, EGL10.EGL_NONE);
+				if (caveat != EGL10.EGL_SLOW_CONFIG) {
+					continue;
+				}
+			}
 			int d = findConfigAttrib(egl, display, config,
 					EGL10.EGL_DEPTH_SIZE, 0);
 			int s = findConfigAttrib(egl, display, config,

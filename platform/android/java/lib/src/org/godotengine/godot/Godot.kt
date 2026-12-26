@@ -222,6 +222,7 @@ class Godot(private val context: Context) {
 	private val useImmersive = AtomicBoolean(false)
 	private val isEdgeToEdge = AtomicBoolean(false)
 	private var useDebugOpengl = false
+	private var usePixelFlinger = false
 	private var darkMode = false
 	private var backgroundColor: Int = Color.BLACK
 
@@ -292,6 +293,8 @@ class Godot(private val context: Context) {
 					xrMode = XRMode.OPENXR
 				} else if (commandLine[i] == "--debug_opengl") {
 					useDebugOpengl = true
+				} else if (commandLine[i] == "--use_pixelflinger") {
+					usePixelFlinger = true
 				} else if (commandLine[i] == "--edge_to_edge") {
 					isEdgeToEdge.set(true)
 				} else if (commandLine[i] == "--fullscreen") {
@@ -620,13 +623,13 @@ class Godot(private val context: Context) {
 					GodotVulkanRenderView(host, this, godotInputHandler, shouldBeTransparent)
 				}
 				"opengl3" -> {
-					GodotGLRenderView(host, this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent, 3, 3)
+					GodotGLRenderView(host, this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent, 3, 3, false)
 				}
 				"opengl2" -> {
-					GodotGLRenderView(host, this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent, 2, 1)
+					GodotGLRenderView(host, this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent, 2, 1, false)
 				}
 				"opengl1" -> {
-					GodotGLRenderView(host, this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent, 1, 5)
+					GodotGLRenderView(host, this, godotInputHandler, xrMode, useDebugOpengl, shouldBeTransparent, 1, 5, usePixelFlinger)
 				}
 				else -> {
 					throw IllegalStateException("No native renderer is available.")
@@ -1112,13 +1115,25 @@ class Godot(private val context: Context) {
 			2 -> 0x0004 // EGL_OPENGL_ES2_BIT
 			else -> 0x0001 // EGL_OPENGL_ES_BIT
 		}
-		val configAttribs = intArrayOf(
-			javax.microedition.khronos.egl.EGL10.EGL_RED_SIZE, 4,
-			javax.microedition.khronos.egl.EGL10.EGL_GREEN_SIZE, 4,
-			javax.microedition.khronos.egl.EGL10.EGL_BLUE_SIZE, 4,
-			javax.microedition.khronos.egl.EGL10.EGL_RENDERABLE_TYPE, renderableType,
-			javax.microedition.khronos.egl.EGL10.EGL_NONE
-		)
+		val configAttribs = if (usePixelFlinger && glMajor == 1) {
+			intArrayOf(
+				javax.microedition.khronos.egl.EGL10.EGL_RED_SIZE, 4,
+				javax.microedition.khronos.egl.EGL10.EGL_GREEN_SIZE, 4,
+				javax.microedition.khronos.egl.EGL10.EGL_BLUE_SIZE, 4,
+				javax.microedition.khronos.egl.EGL10.EGL_RENDERABLE_TYPE, renderableType,
+				javax.microedition.khronos.egl.EGL10.EGL_CONFIG_CAVEAT,
+				javax.microedition.khronos.egl.EGL10.EGL_SLOW_CONFIG,
+				javax.microedition.khronos.egl.EGL10.EGL_NONE
+			)
+		} else {
+			intArrayOf(
+				javax.microedition.khronos.egl.EGL10.EGL_RED_SIZE, 4,
+				javax.microedition.khronos.egl.EGL10.EGL_GREEN_SIZE, 4,
+				javax.microedition.khronos.egl.EGL10.EGL_BLUE_SIZE, 4,
+				javax.microedition.khronos.egl.EGL10.EGL_RENDERABLE_TYPE, renderableType,
+				javax.microedition.khronos.egl.EGL10.EGL_NONE
+			)
+		}
 		val configs = arrayOfNulls<javax.microedition.khronos.egl.EGLConfig>(1)
 		val numConfig = IntArray(1)
 		if (!egl.eglChooseConfig(display, configAttribs, configs, 1, numConfig) || numConfig[0] <= 0 || configs[0] == null) {
