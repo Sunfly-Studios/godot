@@ -5171,6 +5171,8 @@ String EditorNode::_get_system_info() const {
 		driver_name = "OpenGL ES 1/ANGLE";
 	} else if (driver_name == "opengl1_vincent") {
 		driver_name = "OpenGL ES 1/Vincent";
+	} else if (driver_name == "opengl1_pixelflinger") {
+		driver_name = "OpenGL ES 1/PixelFlinger";
 	} else if (driver_name == "opengl1_es") {
 		driver_name = "OpenGL ES 1";
 	} else if (driver_name == "opengl1") {
