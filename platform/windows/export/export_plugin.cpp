@@ -222,13 +222,16 @@ Error EditorExportPlatformWindows::export_project(const Ref<EditorExportPreset> 
 	}
 
 	const String rendering_method = GLOBAL_GET("rendering/renderer/rendering_method");
+	const String opengl1_driver = String(GLOBAL_GET("rendering/gl_classic/driver.windows"));
+
+	// ANGLE
 	int export_angle = p_preset->get("application/export_angle");
 	bool include_angle_libs = false;
 	if (export_angle == 0) {
 		include_angle_libs = (
 			(rendering_method == "gl_compatibility" && String(GLOBAL_GET("rendering/gl_compatibility/driver.windows")) == "opengl3_angle") ||
 			(rendering_method == "gl_legacy" && String(GLOBAL_GET("rendering/gl_legacy/driver.windows")) == "opengl2_angle") ||
-			(rendering_method == "gl_classic" && String(GLOBAL_GET("rendering/gl_classic/driver.windows")) == "opengl1_angle")
+			(rendering_method == "gl_classic" && opengl1_driver.contains("_angle"))
 		);
 	} else if (export_angle == 1) {
 		include_angle_libs = true;
@@ -246,6 +249,37 @@ Error EditorExportPlatformWindows::export_project(const Ref<EditorExportPreset> 
 		}
 	}
 
+	// Vincent
+	int export_vincent = p_preset->get("application/export_vincent");
+	bool include_vincent_libs = false;
+	if (export_vincent == 0) {
+		include_vincent_libs = (rendering_method == "gl_classic" && opengl1_driver.contains("_vincent"));
+	} else if (export_vincent == 1) {
+		include_vincent_libs = true;
+	}
+	if (include_vincent_libs) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		if (da->file_exists(template_path.get_base_dir().path_join("libGLES_CL." + arch + ".dll"))) {
+			da->copy(template_path.get_base_dir().path_join("libGLES_CL." + arch + ".dll"), path.get_base_dir().path_join("libGLES_CL.dll"), get_chmod_flags());
+		}
+	}
+
+	// PixelFlinger
+	int export_pixelflinger = p_preset->get("application/export_pixelflinger");
+	bool include_pixelflinger_libs = false;
+	if (export_pixelflinger == 0) {
+		include_pixelflinger_libs = (rendering_method == "gl_classic" && opengl1_driver.contains("_pixelflinger"));
+	} else if (export_pixelflinger == 1) {
+		include_pixelflinger_libs = true;
+	}
+	if (include_pixelflinger_libs) {
+		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
+		if (da->file_exists(template_path.get_base_dir().path_join("libGLES_pixelflinger." + arch + ".dll"))) {
+			da->copy(template_path.get_base_dir().path_join("libGLES_pixelflinger." + arch + ".dll"), path.get_base_dir().path_join("libGLES_pixelflinger.dll"), get_chmod_flags());
+		}
+	}
+
+	// D3D12
 	int export_d3d12 = p_preset->get("application/export_d3d12");
 	bool agility_sdk_multiarch = p_preset->get("application/d3d12_agility_sdk_multiarch");
 	bool include_d3d12_extra_libs = false;
@@ -284,6 +318,7 @@ Error EditorExportPlatformWindows::export_project(const Ref<EditorExportPreset> 
 		}
 	}
 
+	// VCREDIST
 	int export_vcredist = p_preset->get("application/export_vcredist");
 	if (export_vcredist == 1) {
 		Ref<DirAccess> da = DirAccess::create(DirAccess::ACCESS_FILESYSTEM);
@@ -434,7 +469,16 @@ bool EditorExportPlatformWindows::get_export_option_visibility(const EditorExpor
 
 	// Hide resources.
 	bool mod_res = p_preset->get("application/modify_resources");
-	if (!mod_res && p_option != "application/modify_resources" && p_option != "application/export_angle" && p_option != "application/export_d3d12" && p_option != "application/d3d12_agility_sdk_multiarch" && p_option.begins_with("application/")) {
+	if (
+		!mod_res &&
+		p_option != "application/modify_resources" &&
+		p_option != "application/export_angle" &&
+		p_option != "application/export_vincent" &&
+		p_option != "application/export_pixelflinger" &&
+		p_option != "application/export_d3d12" &&
+		p_option != "application/d3d12_agility_sdk_multiarch" &&
+		p_option.begins_with("application/")
+	) {
 		return false;
 	}
 
@@ -449,6 +493,8 @@ bool EditorExportPlatformWindows::get_export_option_visibility(const EditorExpor
 			p_option == "custom_template/release" ||
 			p_option == "application/d3d12_agility_sdk_multiarch" ||
 			p_option == "application/export_angle" ||
+			p_option == "application/export_vincent" ||
+			p_option == "application/export_pixelflinger" ||
 			p_option == "application/export_d3d12" ||
 			p_option == "application/icon_interpolation") {
 		return advanced_options_enabled;
@@ -483,6 +529,8 @@ void EditorExportPlatformWindows::get_export_options(List<ExportOption> *r_optio
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/copyright"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::STRING, "application/trademarks"), ""));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/export_angle", PROPERTY_HINT_ENUM, "Auto,Yes,No"), 0, true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/export_vincent", PROPERTY_HINT_ENUM, "Auto,Yes,No"), 0, true));
+	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/export_pixelflinger", PROPERTY_HINT_ENUM, "Auto,Yes,No"), 0, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/export_d3d12", PROPERTY_HINT_ENUM, "Auto,Yes,No"), 0, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::INT, "application/export_vcredist", PROPERTY_HINT_ENUM, "Yes,No"), 0, true));
 	r_options->push_back(ExportOption(PropertyInfo(Variant::BOOL, "application/d3d12_agility_sdk_multiarch"), true, true));
