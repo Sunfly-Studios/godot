@@ -97,9 +97,9 @@ void *GLManagerPixelFlinger_Windows::resolve_symbol(const char *p_name) {
 
 Error GLManagerPixelFlinger_Windows::initialize() {
 	if (!pixelflinger_dll) {
-		pixelflinger_dll = LoadLibraryW(L"GLES_android.dll");
+		pixelflinger_dll = LoadLibraryW(L"libGLES_pixelflinger.dll");
 		if (!pixelflinger_dll) {
-			ERR_PRINT("PixelFlinger: Could not load GLES_android.dll.");
+			ERR_PRINT("PixelFlinger: Could not load libGLES_pixelflinger.dll.");
 			return ERR_CANT_CREATE;
 		}
 	}
