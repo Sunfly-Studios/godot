@@ -745,8 +745,10 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
 
 		// Ensure previous light scaling doesn't leak into the normal calculation
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		if (GLES1_CONFIG->support_texture_env_combine) {
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		}
 		GL_CHECK_ERROR("GLES1::RasterizerCanvasGLES1::_bind_canvas_texture: TU1 normal map combiners");
 
 		// TU2: Diffuse Map + Modulate
@@ -847,8 +849,11 @@ void RasterizerCanvasGLES1::_bind_canvas_texture(RID p_texture, RS::CanvasItemTe
 			} else if (state.using_light->energy > 1.0f) {
 				rgb_scale = 2.0f;
 			}
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
-			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			
+			if (GLES1_CONFIG->support_texture_env_combine) {
+				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
+				GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+			}
 
 			if (max_units >= 3) {
 				glActiveTexture(GL_TEXTURE0 + 2);
@@ -1098,8 +1103,11 @@ void RasterizerCanvasGLES1::_setup_canvas_group_combiners() {
 			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_ALPHA, GL_PREVIOUS);
 			GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_OPERAND0_ALPHA, GL_SRC_ALPHA);
 		}
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		
+		if (GLES1_CONFIG->support_texture_env_combine) {
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		}
 	} else {
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	}
@@ -1329,8 +1337,11 @@ void RasterizerCanvasGLES1::canvas_end() {
 	for (int i = 1; i < max_units; i++) {
 		glActiveTexture(GL_TEXTURE0 + i);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		
+		if (GLES1_CONFIG->support_texture_env_combine) {
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		}
 		glDisable(GL_TEXTURE_2D);
 		glClientActiveTexture(GL_TEXTURE0 + i);
 		glDisableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -1342,8 +1353,11 @@ void RasterizerCanvasGLES1::canvas_end() {
 	// The loop above only disables the TUs for slots 1
 	// or above. This cleans it up for slot 0
 	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+	
+	if (GLES1_CONFIG->support_texture_env_combine) {
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+	}
 	if (max_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}
@@ -1404,8 +1418,10 @@ void RasterizerCanvasGLES1::reset_canvas() {
 		}
 
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		if (GLES1_CONFIG->support_texture_env_combine) {
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+		}
 
 		glMatrixMode(GL_TEXTURE);
 		glLoadIdentity();
@@ -1426,8 +1442,10 @@ void RasterizerCanvasGLES1::reset_canvas() {
 	glMatrixMode(GL_MODELVIEW);
 
 	GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
-	GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+	if (GLES1_CONFIG->support_texture_env_combine) {
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, 1.0f);
+		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_ALPHA_SCALE, 1.0f);
+	}
 	if (max_units > 1) {
 		glClientActiveTexture(GL_TEXTURE0);
 	}

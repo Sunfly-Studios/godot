@@ -912,10 +912,10 @@ Config::Config() {
 	}
 	if (support_texture_env_combine) {
 		support_texture_env_dot3 = _probe_texture_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_DOT3_RGB);
-		_probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	} else {
 		support_texture_env_dot3 = false;
 	}
+	_probe_texture_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	support_alpha_test = _probe_alpha_func();
 	_probe_s3tc_endianness();
 
@@ -979,7 +979,7 @@ Config::Config() {
 	}
 
 	String driver_name = OS::get_singleton()->get_current_rendering_driver_name();
-	if (driver_name == "opengl1_angle" || driver_name == "opengl1_vincent") {
+	if (driver_name.contains("opengl1_")) {
 		polyfill_half2float = false;
 	}
 }

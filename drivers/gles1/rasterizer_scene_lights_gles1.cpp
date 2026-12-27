@@ -745,7 +745,10 @@ void RasterizerSceneGLES1::_render_positional_light_projective(RenderListParamet
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_COMBINE_RGB, GL_MODULATE);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC0_RGB, GL_TEXTURE);
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_SRC1_RGB, GL_PREVIOUS);
-		GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
+		
+		if (GLES1_CONFIG->support_texture_env_combine) {
+			GLES1::Router::tex_envf(GL_TEXTURE_ENV, GL_RGB_SCALE, rgb_scale);
+		}
 	} else {
 		GLES1::Router::tex_envi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	}
