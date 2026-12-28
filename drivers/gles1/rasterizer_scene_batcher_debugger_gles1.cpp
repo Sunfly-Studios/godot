@@ -75,16 +75,19 @@ void RasterizerSceneBatcherDebuggerGLES1::render(
 	GLES1::GLfixed_t *dst_x = use_fixed ? line_vertices_x.ptr() : nullptr;
 	uint8_t *dst_c = line_colors.ptr();
 
+	// Inflate AABBs slightly outward so wireframe edges do not Z-fight against flush mesh faces.
+	static constexpr float AABB_INFLATE_EPS = 0.002f;
+
 	for (uint32_t b = 0; b < box_count; b++) {
 		const SceneBatcher3D::DebugBox3D &box = frame_boxes[b];
 		const Vector3 &p = box.aabb.position;
 		const Vector3 &s = box.aabb.size;
-		const float x0 = static_cast<float>(p.x);
-		const float y0 = static_cast<float>(p.y);
-		const float z0 = static_cast<float>(p.z);
-		const float x1 = static_cast<float>(p.x + s.x);
-		const float y1 = static_cast<float>(p.y + s.y);
-		const float z1 = static_cast<float>(p.z + s.z);
+		const float x0 = static_cast<float>(p.x) - AABB_INFLATE_EPS;
+		const float y0 = static_cast<float>(p.y) - AABB_INFLATE_EPS;
+		const float z0 = static_cast<float>(p.z) - AABB_INFLATE_EPS;
+		const float x1 = static_cast<float>(p.x + s.x) + AABB_INFLATE_EPS;
+		const float y1 = static_cast<float>(p.y + s.y) + AABB_INFLATE_EPS;
+		const float z1 = static_cast<float>(p.z + s.z) + AABB_INFLATE_EPS;
 
 		const float corners[8][3] = {
 			{ x0, y0, z0 },
@@ -139,8 +142,9 @@ void RasterizerSceneBatcherDebuggerGLES1::render(
 	GLES1::Router::load_matrix(_gl_load_transform(p_inv_cam_transform));
 	GL_CHECK_ERROR("GLES1::RasterizerSceneBatcherDebuggerGLES1::render: load modelview");
 
-	// Draw wireframe AABBs on top of the rendered 3D scene regardless of Reverse-Z depth or render priority.
-	glDisable(GL_DEPTH_TEST);
+	// Depth-test wireframe AABBs against the Reverse-Z scene depth buffer without writing depth.
+	glEnable(GL_DEPTH_TEST);
+	glDepthFunc(GL_GEQUAL);
 	glDepthMask(GL_FALSE);
 	glDisable(GL_CULL_FACE);
 	glDisable(GL_LIGHTING);
@@ -201,6 +205,7 @@ void RasterizerSceneBatcherDebuggerGLES1::render(
 	if (needs_blend) {
 		glDisable(GL_BLEND);
 	}
+	glDepthMask(GL_TRUE);
 	glDepthFunc(GL_GEQUAL);
 	GL_CHECK_ERROR("GLES1::RasterizerSceneBatcherDebuggerGLES1::render: cleanup");
 }

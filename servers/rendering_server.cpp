@@ -3782,6 +3782,7 @@ void RenderingServer::init() {
 
 	// 3D batcher visual debugger
 
+	GLOBAL_DEF("rendering/batching/debug/group_by_batch", false);
 	GLOBAL_DEF("rendering/batching/debug/enable_3d_batcher_debugger", false);
 	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/batching/debug/lane_switch_interval_seconds", PROPERTY_HINT_RANGE, "0.5,4.0,0.01,suffix:s"), 1.48f);
 	GLOBAL_DEF("rendering/batching/debug/color_bri", Color(0.2f, 0.5f, 1.0f, 1.0f)); // Blue

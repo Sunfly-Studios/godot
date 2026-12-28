@@ -37,6 +37,7 @@
 #include "core/os/os.h"
 #include "core/templates/flat_map.h"
 #include "core/templates/local_vector.h"
+#include "servers/rendering_server.h"
 #include "rasterizer_scene_batcher_data.h"
 #include "rasterizer_scene_batcher_types.h"
 
@@ -76,9 +77,12 @@ public:
 	static constexpr float MAX_INTERVAL_SECONDS = 4.0f;
 	static constexpr float DEFAULT_INTERVAL_SECONDS = 1.48f;
 	static constexpr uint64_t STALE_ENTRY_AGE_FRAMES = 60ULL;
+	// Visibility layers 20..31 are reserved for editor overlays, gizmos, and debug grids.
+	static constexpr uint32_t EDITOR_ONLY_LAYERS_MASK = 0xFFF00000U;
 
 private:
 	bool enabled = false;
+	bool group_by_batch = false;
 	uint64_t interval_usec = static_cast<uint64_t>(DEFAULT_INTERVAL_SECONDS * 1000000.0);
 	uint64_t last_settings_frame = UINT64_MAX;
 	BatchColor lane_colors[LANE_MAX];
@@ -88,6 +92,11 @@ private:
 
 	_FORCE_INLINE_ static bool _is_valid_aabb(const AABB &p_aabb);
 	_FORCE_INLINE_ static DebugLane3D _classify_batch_lane(const Batch3D &p_batch);
+
+	template <class T_SURFACE>
+	_FORCE_INLINE_ static bool _is_debuggable_surface(const T_SURFACE *p_surface);
+
+	void _record_entry(uintptr_t p_key, const AABB &p_aabb, DebugLane3D p_lane, uint64_t p_frame_number, uint64_t p_now_usec);
 
 public:
 	RasterizerSceneBatcherDebugger();

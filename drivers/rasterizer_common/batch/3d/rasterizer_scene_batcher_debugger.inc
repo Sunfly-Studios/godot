@@ -44,8 +44,29 @@ _FORCE_INLINE_ bool RasterizerSceneBatcherDebugger::_is_valid_aabb(const AABB &p
 	return (
 		Math::is_finite(p_aabb.position.x) && Math::is_finite(p_aabb.position.y) && Math::is_finite(p_aabb.position.z) &&
 		Math::is_finite(p_aabb.size.x) && Math::is_finite(p_aabb.size.y) && Math::is_finite(p_aabb.size.z) &&
-		p_aabb.size.x >= 0.0f && p_aabb.size.y >= 0.0f && p_aabb.size.z >= 0.0f
+		p_aabb.size.x >= 0.0f && p_aabb.size.y >= 0.0f && p_aabb.size.z >= 0.0f &&
+		p_aabb.size.length_squared() > 1e-6f
 	);
+}
+
+template <class T_SURFACE>
+_FORCE_INLINE_ bool RasterizerSceneBatcherDebugger::_is_debuggable_surface(const T_SURFACE *p_surface) {
+	if (!p_surface || !p_surface->owner || !p_surface->owner->data) {
+		return false;
+	}
+	if ((p_surface->owner->layer_mask & EDITOR_ONLY_LAYERS_MASK) != 0U) {
+		return false;
+	}
+
+	// Exclude wireframe/line/point debug primitives such as hitboxes and collision shapes.
+	if (
+		p_surface->primitive == RS::PRIMITIVE_LINES ||
+		p_surface->primitive == RS::PRIMITIVE_LINE_STRIP ||
+		p_surface->primitive == RS::PRIMITIVE_POINTS
+	) {
+		return false;
+	}
+	return true;
 }
 
 _FORCE_INLINE_ DebugLane3D RasterizerSceneBatcherDebugger::_classify_batch_lane(const Batch3D &p_batch) {
@@ -78,6 +99,12 @@ inline void RasterizerSceneBatcherDebugger::refresh_settings(uint64_t p_frame_nu
 
 	enabled = true;
 
+	const bool next_group_by_batch = static_cast<bool>(GLOBAL_GET("rendering/batching/debug/group_by_batch"));
+	if (next_group_by_batch != group_by_batch) {
+		group_by_batch = next_group_by_batch;
+		clear();
+	}
+
 	const float interval_sec = CLAMP(
 		static_cast<float>(GLOBAL_GET("rendering/batching/debug/lane_switch_interval_seconds")),
 		MIN_INTERVAL_SECONDS,
@@ -98,23 +125,20 @@ inline void RasterizerSceneBatcherDebugger::clear() {
 	entry_lookup.clear();
 }
 
-template <class T_SURFACE>
-inline void RasterizerSceneBatcherDebugger::record_surface(const T_SURFACE *p_surface, DebugLane3D p_lane, uint64_t p_frame_number, uint64_t p_now_usec) {
-	if (!enabled || !p_surface || !p_surface->owner) {
+inline void RasterizerSceneBatcherDebugger::_record_entry(uintptr_t p_key, const AABB &p_aabb, DebugLane3D p_lane, uint64_t p_frame_number, uint64_t p_now_usec) {
+	if (!enabled || !_is_valid_aabb(p_aabb)) {
 		return;
 	}
 
-	const AABB &aabb = p_surface->owner->transformed_aabb;
-	if (!_is_valid_aabb(aabb)) {
-		return;
-	}
-
-	const uintptr_t key = reinterpret_cast<uintptr_t>(p_surface);
-	uint32_t *existing_idx = entry_lookup.find(key);
+	uint32_t *existing_idx = entry_lookup.find(p_key);
 	if (existing_idx && *existing_idx < entries.size()) {
 		DebugEntry3D &entry = entries[*existing_idx];
+		// Skip duplicate submissions for the same owner/batch within the same frame.
+		if (entry.last_seen_frame == p_frame_number) {
+			return;
+		}
 		// Always refresh the world-space AABB every frame so moving objects never leave ghost boxes.
-		entry.aabb = aabb;
+		entry.aabb = p_aabb;
 		entry.last_seen_frame = p_frame_number;
 
 		if (entry.displayed_lane != p_lane && p_now_usec >= entry.last_lane_change_usec) {
@@ -127,15 +151,26 @@ inline void RasterizerSceneBatcherDebugger::record_surface(const T_SURFACE *p_su
 	}
 
 	DebugEntry3D new_entry{};
-	new_entry.surface_key = key;
-	new_entry.aabb = aabb;
+	new_entry.surface_key = p_key;
+	new_entry.aabb = p_aabb;
 	new_entry.displayed_lane = p_lane;
 	new_entry.last_lane_change_usec = p_now_usec;
 	new_entry.last_seen_frame = p_frame_number;
 
 	const uint32_t new_idx = entries.size();
 	entries.push_back(new_entry);
-	entry_lookup.insert(key, new_idx);
+	entry_lookup.insert(p_key, new_idx);
+}
+
+template <class T_SURFACE>
+inline void RasterizerSceneBatcherDebugger::record_surface(const T_SURFACE *p_surface, DebugLane3D p_lane, uint64_t p_frame_number, uint64_t p_now_usec) {
+	if (!enabled || !_is_debuggable_surface(p_surface)) {
+		return;
+	}
+
+	// Key by GeometryInstance owner so multi-surface meshes and material overlays emit a single AABB.
+	const uintptr_t owner_key = reinterpret_cast<uintptr_t>(p_surface->owner);
+	_record_entry(owner_key, p_surface->owner->transformed_aabb, p_lane, p_frame_number, p_now_usec);
 }
 
 template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
@@ -182,6 +217,48 @@ inline void RasterizerSceneBatcherDebugger::capture_pass(const BatchData3D &p_bd
 
 		const DebugLane3D lane = _classify_batch_lane(batch);
 		const uint32_t end_ref = MIN(batch.first_item_ref + batch.num_item_refs, total_refs);
+
+		const bool is_merged_lane = (
+			lane == LANE_BRI ||
+			lane == LANE_SMSG ||
+			lane == LANE_MPI_HOMOGENEOUS ||
+			lane == LANE_MPI_HETEROGENEOUS
+		);
+
+		if (group_by_batch && is_merged_lane && batch.num_item_refs > 1U) {
+			AABB merged_aabb;
+			bool has_valid_member = false;
+			uintptr_t batch_key = static_cast<uintptr_t>(FNV1A_64_OFFSET_BASIS);
+			batch_key ^= static_cast<uintptr_t>(lane) | (static_cast<uintptr_t>(p_transparent ? 1U : 0U) << 8);
+			batch_key *= static_cast<uintptr_t>(FNV1A_64_PRIME);
+
+			for (uint32_t r = batch.first_item_ref; r < end_ref; r++) {
+				const T_SURFACE *surf = static_cast<const T_SURFACE *>(p_bdata.item_refs[r].surface);
+				if (!_is_debuggable_surface(surf)) {
+					continue;
+				}
+				const AABB &surf_aabb = surf->owner->transformed_aabb;
+				if (!_is_valid_aabb(surf_aabb)) {
+					continue;
+				}
+				if (!has_valid_member) {
+					merged_aabb = surf_aabb;
+					has_valid_member = true;
+				} else {
+					merged_aabb.merge_with(surf_aabb);
+				}
+				batch_key ^= reinterpret_cast<uintptr_t>(surf->owner);
+				batch_key *= static_cast<uintptr_t>(FNV1A_64_PRIME);
+			}
+
+			if (has_valid_member) {
+				// Tag LSB to keep merged batch keys disjoint from pointer-aligned owner keys.
+				batch_key |= static_cast<uintptr_t>(1U);
+				_record_entry(batch_key, merged_aabb, lane, p_frame_number, now_usec);
+			}
+			continue;
+		}
+
 		for (uint32_t r = batch.first_item_ref; r < end_ref; r++) {
 			const T_SURFACE *surf = static_cast<const T_SURFACE *>(p_bdata.item_refs[r].surface);
 			record_surface<T_SURFACE>(surf, lane, p_frame_number, now_usec);
