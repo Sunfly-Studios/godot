@@ -92,7 +92,8 @@
  *               Strategy: Decouples geometry lifetime from transform lifetime. Packs a reusable local-space
  *                         template VBO tagged with per-vertex matrix indices, and streams only active transforms
  *                         per frame into a hardware/uniform matrix palette. Supports both homogeneous repeated
- *                         instances, and heterogeneous groups of distinct small moving meshes sharing a material.
+ *                         instances, and heterogeneous groups of distinct small/medium moving meshes sharing
+ *                         a material (also called Multi-Mesh MPI for simplicity).
  *               Target:   Homogeneous and heterogeneous moving small/medium meshes, eligible MultiMeshes, and
  *                         repeated meshes whose shaders restrict CPU vertex baking.
  *               Why:      Acts as the shock absorber between BRI and SMSG. Because templates are cached under
@@ -101,7 +102,7 @@
  *                         instance moves or frustum-culling changes the visible count (handled via sub-draw
  *                         slicing or degenerate palette zeroing). On hardware that does not expose matrix
  *                         palettes (such as desktop OpenGL 1.x), Stage 2 transparently demotes homogeneous runs
- *                         to SMSG.
+ *                         to SMSG, and heterogeneous runs to BRI.
  *
  * MULTI-PASS REPLAY:
  * During secondary passes (GLES1 additive light chunks and shadow projections, GLES2 multi-directional
