@@ -32,6 +32,272 @@
 
 #include "scene/resources/atlas_texture.h"
 
+HashMap<SpriteBase3D::SpriteMaterialKey, SpriteBase3D::PooledRID, SpriteBase3D::SpriteMaterialKeyHasher> SpriteBase3D::material_pool;
+HashMap<SpriteBase3D::SpriteMeshKey, SpriteBase3D::PooledRID, SpriteBase3D::SpriteMeshKeyHasher> SpriteBase3D::mesh_pool;
+
+uint32_t SpriteBase3D::_float_to_key_bits(float p_val) {
+	if (p_val == 0.0f) {
+		return 0U;
+	}
+	uint32_t bits = 0U;
+	memcpy(&bits, &p_val, sizeof(uint32_t));
+	return bits;
+}
+
+RID SpriteBase3D::_acquire_pooled_material(const SpriteMaterialKey &p_key, RID p_shader_rid, RID p_texture_rid) {
+	if (has_pooled_material && pooled_material_key == p_key) {
+		return material;
+	}
+
+	PooledRID *entry = material_pool.getptr(p_key);
+	RID new_mat;
+	if (entry) {
+		entry->ref_count++;
+		new_mat = entry->rid;
+	} else {
+		new_mat = RS::get_singleton()->material_create();
+		// Set defaults for material, names need to match up those in StandardMaterial3D.
+		RS::get_singleton()->material_set_param(new_mat, "albedo", Color(1, 1, 1, 1));
+		RS::get_singleton()->material_set_param(new_mat, "specular", 0.5);
+		RS::get_singleton()->material_set_param(new_mat, "metallic", 0.0);
+		RS::get_singleton()->material_set_param(new_mat, "roughness", 1.0);
+		RS::get_singleton()->material_set_param(new_mat, "uv1_offset", Vector3(0, 0, 0));
+		RS::get_singleton()->material_set_param(new_mat, "uv1_scale", Vector3(1, 1, 1));
+		RS::get_singleton()->material_set_param(new_mat, "uv2_offset", Vector3(0, 0, 0));
+		RS::get_singleton()->material_set_param(new_mat, "uv2_scale", Vector3(1, 1, 1));
+
+		RS::get_singleton()->material_set_param(new_mat, "alpha_scissor_threshold", alpha_scissor_threshold);
+		RS::get_singleton()->material_set_param(new_mat, "alpha_hash_scale", alpha_hash_scale);
+		RS::get_singleton()->material_set_param(new_mat, "alpha_antialiasing_edge", alpha_antialiasing_edge);
+		RS::get_singleton()->material_set_shader(new_mat, p_shader_rid);
+		RS::get_singleton()->material_set_param(new_mat, "texture_albedo", p_texture_rid);
+		RS::get_singleton()->material_set_param(new_mat, "albedo_texture_size", Vector2i(p_key.tex_width, p_key.tex_height));
+		if (p_key.render_priority != 0) {
+			RS::get_singleton()->material_set_render_priority(new_mat, p_key.render_priority);
+		}
+
+		PooledRID created;
+		created.rid = new_mat;
+		created.ref_count = 1;
+		material_pool.insert(p_key, created);
+	}
+
+	_release_pooled_material();
+	pooled_material_key = p_key;
+	has_pooled_material = true;
+	material = new_mat;
+	return new_mat;
+}
+
+void SpriteBase3D::_release_pooled_material() {
+	if (!has_pooled_material) {
+		return;
+	}
+	PooledRID *entry = material_pool.getptr(pooled_material_key);
+	if (entry) {
+		if (entry->ref_count > 1) {
+			entry->ref_count--;
+		} else {
+			if (RenderingServer::get_singleton() && entry->rid.is_valid()) {
+				RenderingServer::get_singleton()->free(entry->rid);
+			}
+			material_pool.erase(pooled_material_key);
+		}
+	}
+	has_pooled_material = false;
+	material = RID();
+}
+
+RID SpriteBase3D::_acquire_pooled_mesh(const SpriteMeshKey &p_key, const Vector2 p_vertices[4], const Vector2 p_uvs[4], const uint8_t p_color[4], int p_axis, RID p_material, AABB &r_aabb) {
+	int x_axis = ((p_axis + 1) % 3);
+	int y_axis = ((p_axis + 2) % 3);
+	if (p_axis != Vector3::AXIS_Z) {
+		SWAP(x_axis, y_axis);
+	}
+
+	for (int i = 0; i < 4; i++) {
+		Vector3 vtx;
+		vtx[x_axis] = p_vertices[i][0];
+		vtx[y_axis] = p_vertices[i][1];
+		if (i == 0) {
+			r_aabb.position = vtx;
+			r_aabb.size = Vector3();
+		} else {
+			r_aabb.expand_to(vtx);
+		}
+	}
+
+	if (has_pooled_mesh && pooled_mesh_key == p_key) {
+		return mesh;
+	}
+
+	PooledRID *entry = mesh_pool.getptr(p_key);
+	RID new_mesh;
+	if (entry) {
+		entry->ref_count++;
+		new_mesh = entry->rid;
+	} else {
+		Vector3 normal;
+		normal[p_axis] = 1.0;
+
+		Plane tangent;
+		if (p_axis == Vector3::AXIS_X) {
+			tangent = Plane(0, 0, -1, 1);
+		} else {
+			tangent = Plane(1, 0, 0, 1);
+		}
+
+		PackedVector3Array mesh_vertices;
+		PackedVector3Array mesh_normals;
+		PackedFloat32Array mesh_tangents;
+		PackedColorArray mesh_colors;
+		PackedVector2Array mesh_uvs;
+		PackedInt32Array indices;
+
+		mesh_vertices.resize(4);
+		mesh_normals.resize(4);
+		mesh_tangents.resize(16);
+		mesh_colors.resize(4);
+		mesh_uvs.resize(4);
+
+		const Color col(p_color[0] / 255.0f, p_color[1] / 255.0f, p_color[2] / 255.0f, p_color[3] / 255.0f);
+		for (int i = 0; i < 4; i++) {
+			Vector3 vtx;
+			vtx[x_axis] = p_vertices[i][0];
+			vtx[y_axis] = p_vertices[i][1];
+			mesh_vertices.write[i] = vtx;
+			mesh_normals.write[i] = normal;
+			mesh_tangents.write[i * 4 + 0] = tangent.normal.x;
+			mesh_tangents.write[i * 4 + 1] = tangent.normal.y;
+			mesh_tangents.write[i * 4 + 2] = tangent.normal.z;
+			mesh_tangents.write[i * 4 + 3] = tangent.d;
+			mesh_colors.write[i] = col;
+			mesh_uvs.write[i] = p_uvs[i];
+		}
+
+		indices.resize(6);
+		indices.write[0] = 0;
+		indices.write[1] = 1;
+		indices.write[2] = 2;
+		indices.write[3] = 0;
+		indices.write[4] = 2;
+		indices.write[5] = 3;
+
+		Array mesh_array;
+		mesh_array.resize(RS::ARRAY_MAX);
+		mesh_array[RS::ARRAY_VERTEX] = mesh_vertices;
+		mesh_array[RS::ARRAY_NORMAL] = mesh_normals;
+		mesh_array[RS::ARRAY_TANGENT] = mesh_tangents;
+		mesh_array[RS::ARRAY_COLOR] = mesh_colors;
+		mesh_array[RS::ARRAY_TEX_UV] = mesh_uvs;
+		mesh_array[RS::ARRAY_INDEX] = indices;
+
+		RS::SurfaceData sd;
+		RS::get_singleton()->mesh_create_surface_data_from_arrays(&sd, RS::PRIMITIVE_TRIANGLES, mesh_array);
+		sd.material = p_material;
+
+		new_mesh = RS::get_singleton()->mesh_create();
+		RS::get_singleton()->mesh_add_surface(new_mesh, sd);
+		RS::get_singleton()->mesh_set_custom_aabb(new_mesh, r_aabb);
+
+		PooledRID created;
+		created.rid = new_mesh;
+		created.ref_count = 1;
+		mesh_pool.insert(p_key, created);
+	}
+
+	_release_pooled_mesh();
+	pooled_mesh_key = p_key;
+	has_pooled_mesh = true;
+	mesh = new_mesh;
+	return new_mesh;
+}
+
+void SpriteBase3D::_release_pooled_mesh() {
+	if (!has_pooled_mesh) {
+		return;
+	}
+	PooledRID *entry = mesh_pool.getptr(pooled_mesh_key);
+	if (entry) {
+		if (entry->ref_count > 1) {
+			entry->ref_count--;
+		} else {
+			if (RenderingServer::get_singleton() && entry->rid.is_valid()) {
+				RenderingServer::get_singleton()->free(entry->rid);
+			}
+			mesh_pool.erase(pooled_mesh_key);
+		}
+	}
+	has_pooled_mesh = false;
+	if (!own_mesh.is_valid()) {
+		mesh = RID();
+	}
+}
+
+void SpriteBase3D::_ensure_private_mesh() {
+	if (own_mesh.is_valid()) {
+		mesh = own_mesh;
+		return;
+	}
+
+	own_mesh = RenderingServer::get_singleton()->mesh_create();
+
+	PackedVector3Array mesh_vertices;
+	PackedVector3Array mesh_normals;
+	PackedFloat32Array mesh_tangents;
+	PackedColorArray mesh_colors;
+	PackedVector2Array mesh_uvs;
+	PackedInt32Array indices;
+
+	mesh_vertices.resize(4);
+	mesh_normals.resize(4);
+	mesh_tangents.resize(16);
+	mesh_colors.resize(4);
+	mesh_uvs.resize(4);
+
+	// Create basic mesh and store format information.
+	for (int i = 0; i < 4; i++) {
+		mesh_normals.write[i] = Vector3(0.0, 0.0, 1.0);
+		mesh_tangents.write[i * 4 + 0] = 1.0;
+		mesh_tangents.write[i * 4 + 1] = 0.0;
+		mesh_tangents.write[i * 4 + 2] = 0.0;
+		mesh_tangents.write[i * 4 + 3] = 1.0;
+		mesh_colors.write[i] = Color(1.0, 1.0, 1.0, 1.0);
+		mesh_uvs.write[i] = Vector2(0.0, 0.0);
+		mesh_vertices.write[i] = Vector3(0.0, 0.0, 0.0);
+	}
+
+	indices.resize(6);
+	indices.write[0] = 0;
+	indices.write[1] = 1;
+	indices.write[2] = 2;
+	indices.write[3] = 0;
+	indices.write[4] = 2;
+	indices.write[5] = 3;
+
+	Array mesh_array;
+	mesh_array.resize(RS::ARRAY_MAX);
+	mesh_array[RS::ARRAY_VERTEX] = mesh_vertices;
+	mesh_array[RS::ARRAY_NORMAL] = mesh_normals;
+	mesh_array[RS::ARRAY_TANGENT] = mesh_tangents;
+	mesh_array[RS::ARRAY_COLOR] = mesh_colors;
+	mesh_array[RS::ARRAY_TEX_UV] = mesh_uvs;
+	mesh_array[RS::ARRAY_INDEX] = indices;
+
+	RS::SurfaceData sd;
+	RS::get_singleton()->mesh_create_surface_data_from_arrays(&sd, RS::PRIMITIVE_TRIANGLES, mesh_array);
+
+	mesh_surface_format = sd.format;
+	vertex_buffer = sd.vertex_data;
+	attribute_buffer = sd.attribute_data;
+
+	sd.material = material;
+
+	RS::get_singleton()->mesh_surface_make_offsets_from_format(sd.format, sd.vertex_count, sd.index_count, mesh_surface_offsets, vertex_stride, normal_tangent_stride, attrib_stride, skin_stride);
+	RS::get_singleton()->mesh_add_surface(own_mesh, sd);
+	mesh = own_mesh;
+}
+
 Color SpriteBase3D::_get_color_accum() {
 	if (!color_dirty) {
 		return color_accum;
@@ -187,7 +453,99 @@ void SpriteBase3D::draw_texture_rect(Ref<Texture2D> p_texture, Rect2 p_dst_rect,
 		}
 	}
 
+	BaseMaterial3D::Transparency mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_DISABLED;
+	if (get_draw_flag(FLAG_TRANSPARENT)) {
+		if (get_alpha_cut_mode() == ALPHA_CUT_DISCARD) {
+			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_SCISSOR;
+		} else if (get_alpha_cut_mode() == ALPHA_CUT_OPAQUE_PREPASS) {
+			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS;
+		} else if (get_alpha_cut_mode() == ALPHA_CUT_HASH) {
+			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_HASH;
+		} else {
+			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA;
+		}
+	}
+
+	RID shader_rid;
+	StandardMaterial3D::get_material_for_2d(get_draw_flag(FLAG_SHADED), mat_transparency, get_draw_flag(FLAG_DOUBLE_SIDED), get_billboard_mode() == StandardMaterial3D::BILLBOARD_ENABLED, get_billboard_mode() == StandardMaterial3D::BILLBOARD_FIXED_Y, false, get_draw_flag(FLAG_DISABLE_DEPTH_TEST), get_draw_flag(FLAG_FIXED_SIZE), get_texture_filter(), alpha_antialiasing_mode, &shader_rid);
+
+	SpriteMaterialKey mat_key;
+	mat_key.shader_id = shader_rid.get_id();
+	mat_key.texture_id = p_texture->get_rid().get_id();
+	mat_key.tex_width = p_texture->get_width();
+	mat_key.tex_height = p_texture->get_height();
+	mat_key.render_priority = (get_alpha_cut_mode() == ALPHA_CUT_DISABLED) ? get_render_priority() : 0;
+	mat_key.alpha_scissor_bits = _float_to_key_bits(alpha_scissor_threshold);
+	mat_key.alpha_hash_bits = _float_to_key_bits(alpha_hash_scale);
+	mat_key.alpha_aa_edge_bits = _float_to_key_bits(alpha_antialiasing_edge);
+
+	const RID resolved_material = _acquire_pooled_material(mat_key, shader_rid, p_texture->get_rid());
+
+	uint8_t v_color[4] = {
+		uint8_t(CLAMP(color.r * 255.0, 0.0, 255.0)),
+		uint8_t(CLAMP(color.g * 255.0, 0.0, 255.0)),
+		uint8_t(CLAMP(color.b * 255.0, 0.0, 255.0)),
+		uint8_t(CLAMP(color.a * 255.0, 0.0, 255.0))
+	};
+
+	SpriteMeshKey mesh_key;
+	mesh_key.material_id = resolved_material.get_id();
+	mesh_key.dst_x = _float_to_key_bits(static_cast<float>(final_rect.position.x));
+	mesh_key.dst_y = _float_to_key_bits(static_cast<float>(final_rect.position.y));
+	mesh_key.dst_w = _float_to_key_bits(static_cast<float>(final_rect.size.x));
+	mesh_key.dst_h = _float_to_key_bits(static_cast<float>(final_rect.size.y));
+	mesh_key.src_x = _float_to_key_bits(static_cast<float>(final_src_rect.position.x));
+	mesh_key.src_y = _float_to_key_bits(static_cast<float>(final_src_rect.position.y));
+	mesh_key.src_w = _float_to_key_bits(static_cast<float>(final_src_rect.size.x));
+	mesh_key.src_h = _float_to_key_bits(static_cast<float>(final_src_rect.size.y));
+	mesh_key.tsize_w = _float_to_key_bits(static_cast<float>(src_tsize.x));
+	mesh_key.tsize_h = _float_to_key_bits(static_cast<float>(src_tsize.y));
+	mesh_key.pixel_size_bits = _float_to_key_bits(static_cast<float>(px_size));
+	mesh_key.color_rgba8 = (
+		static_cast<uint32_t>(v_color[0]) |
+		(static_cast<uint32_t>(v_color[1]) << 8) |
+		(static_cast<uint32_t>(v_color[2]) << 16) |
+		(static_cast<uint32_t>(v_color[3]) << 24)
+	);
+	mesh_key.axis = static_cast<uint8_t>(ax);
+	mesh_key.flip_flags = (is_flipped_h() ? 1U : 0U) | (is_flipped_v() ? 2U : 0U);
+
+	// Only use a private mesh while geometry mutates across consecutive frames (e.g. tweens
+	// or AnimatedSprite3D playback). Once a sprite settles and later updates after the
+	// cooldown window, release the private mesh and re-enter the shared mesh pool.
+	constexpr uint64_t MESH_THRASH_WINDOW_FRAMES = 2ULL;
+	const uint64_t current_frame = Engine::get_singleton() ? Engine::get_singleton()->get_process_frames() : 0ULL;
+	const bool key_changed = !has_pooled_mesh || !(pooled_mesh_key == mesh_key);
+	const bool is_thrashing = (
+		key_changed &&
+		last_mesh_mutation_frame != 0ULL &&
+		current_frame >= last_mesh_mutation_frame &&
+		(current_frame - last_mesh_mutation_frame) <= MESH_THRASH_WINDOW_FRAMES
+	);
+
+	if (key_changed) {
+		last_mesh_mutation_frame = current_frame;
+	}
+
 	AABB aabb_new;
+	if (!is_thrashing) {
+		if (own_mesh.is_valid()) {
+			if (get_base() == own_mesh) {
+				set_base(RID());
+			}
+			RenderingServer::get_singleton()->free(own_mesh);
+			own_mesh = RID();
+		}
+		_acquire_pooled_mesh(mesh_key, vertices, uvs, v_color, ax, resolved_material, aabb_new);
+		set_aabb(aabb_new);
+		if (get_base() != mesh) {
+			set_base(mesh);
+		}
+		return;
+	}
+
+	_release_pooled_mesh();
+	_ensure_private_mesh();
 
 	// Everything except position and UV is compressed.
 	uint8_t *vertex_write_buffer = vertex_buffer.ptrw();
@@ -218,13 +576,6 @@ void SpriteBase3D::draw_texture_rect(Ref<Texture2D> p_texture, Rect2 p_dst_rect,
 		v_tangent = value;
 	}
 
-	uint8_t v_color[4] = {
-		uint8_t(CLAMP(color.r * 255.0, 0.0, 255.0)),
-		uint8_t(CLAMP(color.g * 255.0, 0.0, 255.0)),
-		uint8_t(CLAMP(color.b * 255.0, 0.0, 255.0)),
-		uint8_t(CLAMP(color.a * 255.0, 0.0, 255.0))
-	};
-
 	for (int i = 0; i < 4; i++) {
 		Vector3 vtx;
 		vtx[x_axis] = vertices[i][0];
@@ -247,45 +598,14 @@ void SpriteBase3D::draw_texture_rect(Ref<Texture2D> p_texture, Rect2 p_dst_rect,
 		memcpy(&attribute_write_buffer[i * attrib_stride + mesh_surface_offsets[RS::ARRAY_COLOR]], v_color, 4);
 	}
 
-	RID mesh_new = get_mesh();
-	RS::get_singleton()->mesh_surface_update_vertex_region(mesh_new, 0, 0, vertex_buffer);
-	RS::get_singleton()->mesh_surface_update_attribute_region(mesh_new, 0, 0, attribute_buffer);
+	RS::get_singleton()->mesh_surface_update_vertex_region(own_mesh, 0, 0, vertex_buffer);
+	RS::get_singleton()->mesh_surface_update_attribute_region(own_mesh, 0, 0, attribute_buffer);
+	RS::get_singleton()->mesh_surface_set_material(own_mesh, 0, resolved_material);
 
-	RS::get_singleton()->mesh_set_custom_aabb(mesh_new, aabb_new);
+	RS::get_singleton()->mesh_set_custom_aabb(own_mesh, aabb_new);
 	set_aabb(aabb_new);
-
-	RS::get_singleton()->material_set_param(get_material(), "alpha_scissor_threshold", alpha_scissor_threshold);
-	RS::get_singleton()->material_set_param(get_material(), "alpha_hash_scale", alpha_hash_scale);
-	RS::get_singleton()->material_set_param(get_material(), "alpha_antialiasing_edge", alpha_antialiasing_edge);
-
-	BaseMaterial3D::Transparency mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_DISABLED;
-	if (get_draw_flag(FLAG_TRANSPARENT)) {
-		if (get_alpha_cut_mode() == ALPHA_CUT_DISCARD) {
-			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_SCISSOR;
-		} else if (get_alpha_cut_mode() == ALPHA_CUT_OPAQUE_PREPASS) {
-			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_DEPTH_PRE_PASS;
-		} else if (get_alpha_cut_mode() == ALPHA_CUT_HASH) {
-			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA_HASH;
-		} else {
-			mat_transparency = BaseMaterial3D::Transparency::TRANSPARENCY_ALPHA;
-		}
-	}
-
-	RID shader_rid;
-	StandardMaterial3D::get_material_for_2d(get_draw_flag(FLAG_SHADED), mat_transparency, get_draw_flag(FLAG_DOUBLE_SIDED), get_billboard_mode() == StandardMaterial3D::BILLBOARD_ENABLED, get_billboard_mode() == StandardMaterial3D::BILLBOARD_FIXED_Y, false, get_draw_flag(FLAG_DISABLE_DEPTH_TEST), get_draw_flag(FLAG_FIXED_SIZE), get_texture_filter(), alpha_antialiasing_mode, &shader_rid);
-
-	if (last_shader != shader_rid) {
-		RS::get_singleton()->material_set_shader(get_material(), shader_rid);
-		last_shader = shader_rid;
-	}
-	if (last_texture != p_texture->get_rid()) {
-		RS::get_singleton()->material_set_param(get_material(), "texture_albedo", p_texture->get_rid());
-		RS::get_singleton()->material_set_param(get_material(), "albedo_texture_size", Vector2i(p_texture->get_width(), p_texture->get_height()));
-		last_texture = p_texture->get_rid();
-	}
-	if (get_alpha_cut_mode() == ALPHA_CUT_DISABLED) {
-		RS::get_singleton()->material_set_render_priority(get_material(), get_render_priority());
-		RS::get_singleton()->mesh_surface_set_material(mesh, 0, get_material());
+	if (get_base() != own_mesh) {
+		set_base(own_mesh);
 	}
 }
 
@@ -690,80 +1010,17 @@ SpriteBase3D::SpriteBase3D() {
 	for (int i = 0; i < FLAG_MAX; i++) {
 		flags[i] = i == FLAG_TRANSPARENT || i == FLAG_DOUBLE_SIDED;
 	}
-
-	material = RenderingServer::get_singleton()->material_create();
-	// Set defaults for material, names need to match up those in StandardMaterial3D.
-	RS::get_singleton()->material_set_param(material, "albedo", Color(1, 1, 1, 1));
-	RS::get_singleton()->material_set_param(material, "specular", 0.5);
-	RS::get_singleton()->material_set_param(material, "metallic", 0.0);
-	RS::get_singleton()->material_set_param(material, "roughness", 1.0);
-	RS::get_singleton()->material_set_param(material, "uv1_offset", Vector3(0, 0, 0));
-	RS::get_singleton()->material_set_param(material, "uv1_scale", Vector3(1, 1, 1));
-	RS::get_singleton()->material_set_param(material, "uv2_offset", Vector3(0, 0, 0));
-	RS::get_singleton()->material_set_param(material, "uv2_scale", Vector3(1, 1, 1));
-
-	mesh = RenderingServer::get_singleton()->mesh_create();
-
-	PackedVector3Array mesh_vertices;
-	PackedVector3Array mesh_normals;
-	PackedFloat32Array mesh_tangents;
-	PackedColorArray mesh_colors;
-	PackedVector2Array mesh_uvs;
-	PackedInt32Array indices;
-
-	mesh_vertices.resize(4);
-	mesh_normals.resize(4);
-	mesh_tangents.resize(16);
-	mesh_colors.resize(4);
-	mesh_uvs.resize(4);
-
-	// Create basic mesh and store format information.
-	for (int i = 0; i < 4; i++) {
-		mesh_normals.write[i] = Vector3(0.0, 0.0, 1.0);
-		mesh_tangents.write[i * 4 + 0] = 1.0;
-		mesh_tangents.write[i * 4 + 1] = 0.0;
-		mesh_tangents.write[i * 4 + 2] = 0.0;
-		mesh_tangents.write[i * 4 + 3] = 1.0;
-		mesh_colors.write[i] = Color(1.0, 1.0, 1.0, 1.0);
-		mesh_uvs.write[i] = Vector2(0.0, 0.0);
-		mesh_vertices.write[i] = Vector3(0.0, 0.0, 0.0);
-	}
-
-	indices.resize(6);
-	indices.write[0] = 0;
-	indices.write[1] = 1;
-	indices.write[2] = 2;
-	indices.write[3] = 0;
-	indices.write[4] = 2;
-	indices.write[5] = 3;
-
-	Array mesh_array;
-	mesh_array.resize(RS::ARRAY_MAX);
-	mesh_array[RS::ARRAY_VERTEX] = mesh_vertices;
-	mesh_array[RS::ARRAY_NORMAL] = mesh_normals;
-	mesh_array[RS::ARRAY_TANGENT] = mesh_tangents;
-	mesh_array[RS::ARRAY_COLOR] = mesh_colors;
-	mesh_array[RS::ARRAY_TEX_UV] = mesh_uvs;
-	mesh_array[RS::ARRAY_INDEX] = indices;
-
-	RS::SurfaceData sd;
-	RS::get_singleton()->mesh_create_surface_data_from_arrays(&sd, RS::PRIMITIVE_TRIANGLES, mesh_array);
-
-	mesh_surface_format = sd.format;
-	vertex_buffer = sd.vertex_data;
-	attribute_buffer = sd.attribute_data;
-
-	sd.material = material;
-
-	RS::get_singleton()->mesh_surface_make_offsets_from_format(sd.format, sd.vertex_count, sd.index_count, mesh_surface_offsets, vertex_stride, normal_tangent_stride, attrib_stride, skin_stride);
-	RS::get_singleton()->mesh_add_surface(mesh, sd);
-	set_base(mesh);
 }
 
 SpriteBase3D::~SpriteBase3D() {
 	ERR_FAIL_NULL(RenderingServer::get_singleton());
-	RenderingServer::get_singleton()->free(mesh);
-	RenderingServer::get_singleton()->free(material);
+	set_base(RID());
+	_release_pooled_mesh();
+	if (own_mesh.is_valid()) {
+		RenderingServer::get_singleton()->free(own_mesh);
+		own_mesh = RID();
+	}
+	_release_pooled_material();
 }
 
 ///////////////////////////////////////////

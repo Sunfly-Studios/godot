@@ -79,11 +79,128 @@ private:
 	real_t pixel_size = 0.01;
 	AABB aabb;
 
+	// POD Ref-counted material and mesh pool keys and state
+	struct SpriteMaterialKey {
+		uint64_t shader_id = 0;
+		uint64_t texture_id = 0;
+		int32_t tex_width = 0;
+		int32_t tex_height = 0;
+		int32_t render_priority = 0;
+		uint32_t alpha_scissor_bits = 0;
+		uint32_t alpha_hash_bits = 0;
+		uint32_t alpha_aa_edge_bits = 0;
+
+		bool operator==(const SpriteMaterialKey &p_other) const {
+			return (
+				shader_id == p_other.shader_id &&
+				texture_id == p_other.texture_id &&
+				tex_width == p_other.tex_width &&
+				tex_height == p_other.tex_height &&
+				render_priority == p_other.render_priority &&
+				alpha_scissor_bits == p_other.alpha_scissor_bits &&
+				alpha_hash_bits == p_other.alpha_hash_bits &&
+				alpha_aa_edge_bits == p_other.alpha_aa_edge_bits
+			);
+		}
+	};
+
+	struct SpriteMaterialKeyHasher {
+		static uint32_t hash(const SpriteMaterialKey &p_key) {
+			uint32_t h = hash_murmur3_one_64(p_key.shader_id);
+			h = hash_murmur3_one_64(p_key.texture_id, h);
+			h = hash_murmur3_one_32(static_cast<uint32_t>(p_key.tex_width), h);
+			h = hash_murmur3_one_32(static_cast<uint32_t>(p_key.tex_height), h);
+			h = hash_murmur3_one_32(static_cast<uint32_t>(p_key.render_priority), h);
+			h = hash_murmur3_one_32(p_key.alpha_scissor_bits, h);
+			h = hash_murmur3_one_32(p_key.alpha_hash_bits, h);
+			h = hash_murmur3_one_32(p_key.alpha_aa_edge_bits, h);
+			return hash_fmix32(h);
+		}
+	};
+
+	struct SpriteMeshKey {
+		uint64_t material_id = 0;
+		uint32_t dst_x = 0;
+		uint32_t dst_y = 0;
+		uint32_t dst_w = 0;
+		uint32_t dst_h = 0;
+		uint32_t src_x = 0;
+		uint32_t src_y = 0;
+		uint32_t src_w = 0;
+		uint32_t src_h = 0;
+		uint32_t tsize_w = 0;
+		uint32_t tsize_h = 0;
+		uint32_t pixel_size_bits = 0;
+		uint32_t color_rgba8 = 0;
+		uint8_t axis = 0;
+		uint8_t flip_flags = 0;
+
+		bool operator==(const SpriteMeshKey &p_other) const {
+			return (
+				material_id == p_other.material_id &&
+				dst_x == p_other.dst_x &&
+				dst_y == p_other.dst_y &&
+				dst_w == p_other.dst_w &&
+				dst_h == p_other.dst_h &&
+				src_x == p_other.src_x &&
+				src_y == p_other.src_y &&
+				src_w == p_other.src_w &&
+				src_h == p_other.src_h &&
+				tsize_w == p_other.tsize_w &&
+				tsize_h == p_other.tsize_h &&
+				pixel_size_bits == p_other.pixel_size_bits &&
+				color_rgba8 == p_other.color_rgba8 &&
+				axis == p_other.axis &&
+				flip_flags == p_other.flip_flags
+			);
+		}
+	};
+
+	struct SpriteMeshKeyHasher {
+		static uint32_t hash(const SpriteMeshKey &p_key) {
+			uint32_t h = hash_murmur3_one_64(p_key.material_id);
+			h = hash_murmur3_one_32(p_key.dst_x, h);
+			h = hash_murmur3_one_32(p_key.dst_y, h);
+			h = hash_murmur3_one_32(p_key.dst_w, h);
+			h = hash_murmur3_one_32(p_key.dst_h, h);
+			h = hash_murmur3_one_32(p_key.src_x, h);
+			h = hash_murmur3_one_32(p_key.src_y, h);
+			h = hash_murmur3_one_32(p_key.src_w, h);
+			h = hash_murmur3_one_32(p_key.src_h, h);
+			h = hash_murmur3_one_32(p_key.tsize_w, h);
+			h = hash_murmur3_one_32(p_key.tsize_h, h);
+			h = hash_murmur3_one_32(p_key.pixel_size_bits, h);
+			h = hash_murmur3_one_32(p_key.color_rgba8, h);
+			h = hash_murmur3_one_32((static_cast<uint32_t>(p_key.axis) << 8) | p_key.flip_flags, h);
+			return hash_fmix32(h);
+		}
+	};
+
+	struct PooledRID {
+		RID rid;
+		uint32_t ref_count = 0;
+	};
+
+	static HashMap<SpriteMaterialKey, PooledRID, SpriteMaterialKeyHasher> material_pool;
+	static HashMap<SpriteMeshKey, PooledRID, SpriteMeshKeyHasher> mesh_pool;
+
 	RID mesh;
+	RID own_mesh;
 	RID material;
 
-	RID last_shader;
-	RID last_texture;
+	SpriteMaterialKey pooled_material_key;
+	bool has_pooled_material = false;
+
+	SpriteMeshKey pooled_mesh_key;
+	bool has_pooled_mesh = false;
+	uint64_t last_mesh_mutation_frame = 0;
+
+	static uint32_t _float_to_key_bits(float p_val);
+	RID _acquire_pooled_material(const SpriteMaterialKey &p_key, RID p_shader_rid, RID p_texture_rid);
+	void _release_pooled_material();
+	RID _acquire_pooled_mesh(const SpriteMeshKey &p_key, const Vector2 p_vertices[4], const Vector2 p_uvs[4], const uint8_t p_color[4], int p_axis, RID p_material, AABB &r_aabb);
+	void _release_pooled_mesh();
+	void _ensure_private_mesh();
 
 	bool flags[FLAG_MAX] = {};
 	AlphaCutMode alpha_cut = ALPHA_CUT_DISABLED;
