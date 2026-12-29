@@ -576,114 +576,21 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 			const uint32_t incoming_indices = (base_indices * chunk_instances) + internal_stitch_indices;
 			const uint32_t incoming_uniform_vectors = (!is_multimesh) ? (chunk_instances * 3) : 3;
 
-			bool capacity_full = false;
-			if (curr_joined && !curr_joined->use_static_vbo_loop && !item_uses_static_loop && !curr_joined->use_mpi && !item_uses_mpi) {
-				// Re-evaluate worst-case vertex stride against the combined group flags so FVF promotion
-				// in Stage 2 cannot push our aligned vbo bytes past our max vbos.
-				const uint32_t combined_flags = curr_joined->flags | surf_flags;
-				uint32_t combined_vert_bytes = _get_appropiate_batch_vertex_tier<p_pass_mode>(combined_flags);
-				const uint32_t combined_max_verts = MIN(
-					max_safe_verts,
-					(usable_vbo_bytes > 0) ? (usable_vbo_bytes / combined_vert_bytes) : MAX_VERTICES_32
-				);
+			// Create the candidate
+			BJoinCandidate3D candidate{};
+			candidate.sort_item = &bdata.sort_items[i];
+			candidate.primitive = surface->primitive;
+			candidate.surf_flags = surf_flags;
+			candidate.is_multimesh = is_multimesh;
+			candidate.is_strip = is_strip;
+			candidate.incoming_verts = incoming_verts;
+			candidate.incoming_indices = incoming_indices;
+			candidate.join_stitch_indices = join_stitch_indices;
+			candidate.max_safe_verts = max_safe_verts;
+			candidate.usable_vbo_bytes = usable_vbo_bytes;
+			candidate.max_ibo_indices = max_ibo_indices;
 
-				// A joined group must break if appending the new item would exceed:
-				// - The bounded heterogeneous BRI group vertex/item cap.
-				// - The maximum allocated vertex buffer size (capped at 65535 for uint16_t indices).
-				// - The maximum allocated index buffer size.
-				// - The maximum number of uniforms available on the hardware for matrix palettes.
-				if (_exceeds_bri_group_cap(*curr_joined, incoming_verts, is_multimesh) ||
-					(curr_joined->total_verts + incoming_verts > combined_max_verts) ||
-					(curr_joined->total_indices + incoming_indices + join_stitch_indices > max_ibo_indices) ||
-					(_render_item_state.consumed_uniform_vectors + incoming_uniform_vectors > bdata.hardware_limits.max_matrix_palette_vectors)) {
-					capacity_full = true;
-				}
-			}
-
-			bool can_join = false;
-			if (
-				curr_joined &&
-				!capacity_full &&
-				(curr_joined->priority == bdata.sort_items[i].priority) &&
-				(curr_joined->use_static_vbo_loop == item_uses_static_loop) &&
-				(curr_joined->use_mpi == item_uses_mpi)
-			) {
-				uint64_t masked_item_hash = bdata.sort_items[i].state_hash & MASK_ID;
-				uint64_t masked_curr_hash = curr_joined->state_hash & MASK_ID;
-				bool curr_is_multimesh = (curr_joined->flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0;
-
-				if (item_uses_static_loop || item_uses_mpi) {
-					const bool same_mesh = (
-						bdata.sort_items[i].mesh_id == curr_joined->mesh_id &&
-						bdata.sort_items[i].surface_index == curr_joined->surface_index
-					);
-					if (
-						item_uses_mpi &&
-						!is_multimesh &&
-						!curr_is_multimesh &&
-						!is_strip &&
-
-						// Do not break for a 2+ items matching 1rst item's mesh
-						(curr_joined->is_heterogeneous_mpi || !same_mesh)
-					) {
-						// Heterogeneous MPI: allow distinct (and subsequent mixed) small moving meshes
-						// sharing identical pipeline state to merge up to the hardware matrix palette capacity.
-						const uint32_t hw_mpi_cap = get_this()->_batch_get_mpi_palette_capacity();
-						if (
-							hw_mpi_cap >= 2 &&
-							curr_joined->num_item_refs < hw_mpi_cap &&
-							(curr_joined->total_verts + incoming_verts) <= max_safe_verts &&
-							(curr_joined->total_indices + incoming_indices) <= max_ibo_indices &&
-							surface->primitive == _render_item_state.current_primitive &&
-							bdata.sort_items[i].state_hash == curr_joined->state_hash
-						) {
-							can_join = true;
-							curr_joined->is_heterogeneous_mpi = true;
-						}
-					} else {
-						// SMSG and homogeneous MPI require identical mesh_id, surface_index, and state_hash.
-						// Homogeneous MPI unifies multimeshes and MeshInstance3D runs sharing the same mesh surface.
-						const bool mm_match = item_uses_mpi ? (!curr_joined->is_heterogeneous_mpi) : (is_multimesh == curr_is_multimesh);
-						if (
-							mm_match &&
-							same_mesh &&
-							surface->primitive == _render_item_state.current_primitive &&
-							bdata.sort_items[i].state_hash == curr_joined->state_hash
-						) {
-							can_join = true;
-						}
-					}
-				} else {
-					// Triangle strips with an odd index count flip winding parity on subsequent strips
-					// when stitched with 2 degenerate indices, corrupting front/back face culling.
-					bool strip_winding_mismatch = (
-						surface->primitive == RS::PRIMITIVE_TRIANGLE_STRIP &&
-						(curr_joined->total_indices & 1) != 0
-					);
-
-					// (e.g., MODEL_MATRIX, NODE_POSITION_WORLD, VERTEX manipulation) and MultiMesh
-					// chunks (which rely on hardware owner transforms for local-space VBO caching)
-					// must not join across distinct items.
-					bool prevent_join = (
-						is_multimesh ||
-						curr_is_multimesh ||
-						((surf_flags | curr_joined->flags) &
-						 (BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING | BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING)) != 0
-					);
-
-					if (
-						!strip_winding_mismatch &&
-						!prevent_join &&
-						item_is_dynamic == curr_joined->is_dynamic &&
-						bdata.sort_items[i].spatial_cell_id == curr_joined->spatial_cell_id &&
-						bdata.sort_items[i].light_pair_hash == curr_joined->light_pair_hash &&
-						surface->primitive == _render_item_state.current_primitive &&
-						masked_item_hash == masked_curr_hash
-					) {
-						can_join = true;
-					}
-				}
-			}
+			const bool can_join = try_join_item<p_pass_mode, T_SURFACE>(curr_joined, candidate, _render_item_state);
 
 			if (!can_join) {
 				// Start a new joined item group
@@ -730,7 +637,10 @@ void RasterizerSceneBatcherCommon<T_API>::join_sorted_items(bool p_transparent) 
 				// Extend existing joined item group and accumulate required FVF flags
 				curr_joined->bounding_aabb.merge_with(bdata.sort_items[i].aabb);
 				curr_joined->flags |= surf_flags;
-				if (!curr_joined->use_static_vbo_loop) {
+
+				// Only BRI merges strips across joined items. MPI templates compute their own
+				// per-template stitch indices from capacity palette in Stage 2.
+				if (!curr_joined->use_static_vbo_loop && !curr_joined->use_mpi) {
 					curr_joined->total_indices += join_stitch_indices;
 				}
 				if (surf_modulate != _render_item_state.last_modulate) {
@@ -1216,64 +1126,143 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 }
 
 template <typename T_API>
-template <class T_SURFACE>
-bool RasterizerSceneBatcherCommon<T_API>::try_join_item(T_SURFACE *p_surface, RenderItemState3D &r_ris) {
-	uint64_t item_hash = get_this()->batch_get_state_hash(p_surface);
-	bool is_multimesh = (
-		p_surface->owner->data->base_type == RS::INSTANCE_MULTIMESH
-	);
-	
-	bool current_is_multimesh = false;
-	if (r_ris.curr_batch && r_ris.curr_batch->num_items > 0) {
-		T_SURFACE *first_surf = static_cast<T_SURFACE *>(bdata.sort_items[r_ris.curr_batch->first_item_index].item);
-		current_is_multimesh = (first_surf->owner->data->base_type == RS::INSTANCE_MULTIMESH);
-	}
-	
-	// Topology switch between instanced and regular
-	// always break batches
-	if (r_ris.curr_batch && r_ris.curr_batch->num_items > 0 && is_multimesh != current_is_multimesh) {
+template <typename BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
+bool RasterizerSceneBatcherCommon<T_API>::try_join_item(BItemJoined3D *p_curr_joined, const BJoinCandidate3D &p_candidate, const RenderItemState3D &p_ris) {
+	if (!p_curr_joined || !p_candidate.sort_item) {
 		return false;
 	}
 
-	// Triangle strips with an odd number of indices flip winding order on the next strip
-	// unless an extra index is inserted, break batches if the running strip has odd parity.
+	const BSortItem3D &sort_item = *p_candidate.sort_item;
+	const bool item_uses_static_loop = sort_item.use_static_vbo_loop;
+	const bool item_uses_mpi = sort_item.use_mpi;
+	const bool item_is_dynamic = sort_item.is_dynamic;
+
+	// Priority, lane routing, and primitive topology must match across the group.
 	if (
-		p_surface->primitive == RS::PRIMITIVE_TRIANGLE_STRIP &&
-		r_ris.curr_batch &&
-		(r_ris.curr_batch->num_indices & 1) != 0
+		(p_curr_joined->priority != sort_item.priority) ||
+		(p_curr_joined->use_static_vbo_loop != item_uses_static_loop) ||
+		(p_curr_joined->use_mpi != item_uses_mpi) ||
+		(p_candidate.primitive != p_ris.current_primitive)
 	) {
 		return false;
 	}
 
-	// 2 or more items that differ in primitives
-	// always breaks batches
-	if (r_ris.curr_batch && r_ris.curr_batch->num_items > 0 && p_surface->primitive != r_ris.current_primitive) {
-		return false;
-	}
+	const bool curr_is_multimesh = (p_curr_joined->flags & BatcherEnums::BTF_3D_USES_INSTANCING) != 0;
 
-	// A mesh that has any form of skeletons always breaks batches.
-	if (p_surface->owner->data->base_type == RS::INSTANCE_MESH) {
-		if (p_surface->owner->skeleton.is_valid() || T_API::MeshStorage::get_singleton()->mesh_get_blend_shape_count(p_surface->owner->data->base) > 0) {
+	if (item_uses_static_loop || item_uses_mpi) {
+		if (sort_item.state_hash != p_curr_joined->state_hash) {
 			return false;
 		}
+
+		const bool same_mesh = (
+			sort_item.mesh_id == p_curr_joined->mesh_id &&
+			sort_item.surface_index == p_curr_joined->surface_index
+		);
+		if (
+			item_uses_mpi &&
+			!p_candidate.is_multimesh &&
+			!curr_is_multimesh &&
+			!p_candidate.is_strip &&
+
+			// Do not break for a 2+ items matching 1rst item's mesh
+			(p_curr_joined->is_heterogeneous_mpi || !same_mesh)
+		) {
+			// Heterogeneous MPI: allow distinct (and subsequent mixed) small moving meshes
+			// sharing identical pipeline state to merge up to the hardware matrix palette capacity.
+
+			// Bound vertex count against the actual MPI FVF stride used in Stage 2 (Tier 4 for color,
+			// minimal depth formats for depth/shadow) rather than the incoming surface's BRI estimate.
+			const uint32_t combined_flags = p_curr_joined->flags | p_candidate.surf_flags;
+			uint32_t mpi_vert_bytes = sizeof(BatchVertex3DTier4);
+			if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
+				if (combined_flags & BatcherEnums::BTF_3D_USES_ALPHA_CLIP) {
+					mpi_vert_bytes = sizeof(BatchVertex3DDepthAlphaMinimal);
+				} else {
+					mpi_vert_bytes = sizeof(BatchVertex3DDepthMinimal);
+				}
+			}
+			const uint32_t mpi_max_verts = MIN(
+				p_candidate.max_safe_verts,
+				(p_candidate.usable_vbo_bytes > 0) ? (p_candidate.usable_vbo_bytes / mpi_vert_bytes) : MAX_VERTICES_32
+			);
+
+			const uint32_t hw_mpi_cap = get_this()->_batch_get_mpi_palette_capacity();
+			if (
+				hw_mpi_cap >= 2 &&
+				p_curr_joined->num_item_refs < hw_mpi_cap &&
+				(p_curr_joined->total_verts + p_candidate.incoming_verts) <= mpi_max_verts &&
+				(p_curr_joined->total_indices + p_candidate.incoming_indices) <= p_candidate.max_ibo_indices
+			) {
+				p_curr_joined->is_heterogeneous_mpi = true;
+				return true;
+			}
+			return false;
+		}
+
+		// SMSG binds material state once per group, so surfaces with per-item material
+		// overrides (such as active distance fade) must stay isolated as SMDD.
+		if (
+			!item_uses_mpi &&
+			((p_candidate.surf_flags | p_curr_joined->flags) & BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING) != 0
+		) {
+			return false;
+		}
+
+		// SMSG and homogeneous MPI require identical mesh_id, surface_index, and state_hash.
+		// Homogeneous MPI unifies multimeshes and MeshInstance3D runs sharing the same mesh surface.
+		const bool mm_match = item_uses_mpi ? (!p_curr_joined->is_heterogeneous_mpi) : (p_candidate.is_multimesh == curr_is_multimesh);
+		return mm_match && same_mesh;
 	}
 
-	// Mask out bits 16-31
-	uint64_t masked_item_hash = item_hash & MASK_ID;
-	uint64_t masked_current_hash = r_ris.current_state_hash & MASK_ID;
+	// Re-evaluate worst-case vertex stride against the combined group flags so FVF promotion
+	// in Stage 2 cannot push our aligned vbo bytes past our max vbos.
+	const uint32_t combined_flags = p_curr_joined->flags | p_candidate.surf_flags;
+	const uint32_t combined_vert_bytes = _get_appropiate_batch_vertex_tier<p_pass_mode>(combined_flags);
+	const uint32_t combined_max_verts = MIN(
+		p_candidate.max_safe_verts,
+		(p_candidate.usable_vbo_bytes > 0) ? (p_candidate.usable_vbo_bytes / combined_vert_bytes) : MAX_VERTICES_32
+	);
 
-	if (masked_item_hash != masked_current_hash) {
+	// A joined group must break if appending the new item would exceed:
+	// - The bounded heterogeneous BRI group vertex/item cap.
+	// - The maximum allocated vertex buffer size (capped at 65535 for uint16_t indices).
+	// - The maximum allocated index buffer size.
+	if (
+		_exceeds_bri_group_cap(*p_curr_joined, p_candidate.incoming_verts, p_candidate.is_multimesh) ||
+		(p_curr_joined->total_verts + p_candidate.incoming_verts > combined_max_verts) ||
+		(p_curr_joined->total_indices + p_candidate.incoming_indices + p_candidate.join_stitch_indices > p_candidate.max_ibo_indices)
+	) {
 		return false;
 	}
 
-	// Record if FVF colour changed
-	BatchColor surf_modulate = get_this()->batch_get_surface_modulate(p_surface);
-	if (surf_modulate != r_ris.last_modulate) {
-		bdata.total_color_changes++;
-		r_ris.last_modulate = surf_modulate;
-	}
+	// Triangle strips with an odd index count flip winding parity on subsequent strips
+	// when stitched with 2 degenerate indices, corrupting front/back face culling.
+	const bool strip_winding_mismatch = (
+		p_candidate.primitive == RS::PRIMITIVE_TRIANGLE_STRIP &&
+		(p_curr_joined->total_indices & 1) != 0
+	);
 
-	return true;
+	// (e.g., MODEL_MATRIX, NODE_POSITION_WORLD, VERTEX manipulation) and MultiMesh
+	// chunks (which rely on hardware owner transforms for local-space VBO caching)
+	// must not join across distinct items.
+	const bool prevent_join = (
+		p_candidate.is_multimesh ||
+		curr_is_multimesh ||
+		((p_candidate.surf_flags | p_curr_joined->flags) &
+		 (BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING | BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING)) != 0
+	);
+
+	const uint64_t masked_item_hash = sort_item.state_hash & MASK_ID;
+	const uint64_t masked_curr_hash = p_curr_joined->state_hash & MASK_ID;
+
+	return (
+		!strip_winding_mismatch &&
+		!prevent_join &&
+		item_is_dynamic == p_curr_joined->is_dynamic &&
+		sort_item.spatial_cell_id == p_curr_joined->spatial_cell_id &&
+		sort_item.light_pair_hash == p_curr_joined->light_pair_hash &&
+		masked_item_hash == masked_curr_hash
+	);
 }
 
 template <typename T_API>
@@ -1644,12 +1633,16 @@ bool RasterizerSceneBatcherCommon<T_API>::_should_use_static_vbo_loop(uint32_t p
 	if (p_base_verts > effective_limit) {
 		return true;
 	}
-	if (!p_is_multimesh) {
-		return false;
-	}
 
+	// Order matters a bit here.
+	// If we encounter surfaces that forbid CPU vertex baking, route them first
+	// to more efficent BLs.
 	if ((p_surf_flags & BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING) != 0) {
 		return true;
+	}
+
+	if (!p_is_multimesh) {
+		return false;
 	}
 
 	const uint64_t max_safe_verts = MIN(static_cast<uint64_t>(bdata.unit_vertices.max_size()), MAX_VERTICES_64);

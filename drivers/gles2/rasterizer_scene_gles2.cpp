@@ -1545,10 +1545,6 @@ void RasterizerSceneGLES2::scene_render_items_implementation(GeometryInstanceSur
 }
 
 void RasterizerSceneGLES2::batch_get_hardware_limits(BatchType::BatchLimits &r_limits) {
-	// In GLES2, we use vertex attributes for instancing.
-	// So we set the matrix palette to a high value so we don't prematurely flush.
-	r_limits.max_matrix_palette_vectors = 0xFFFFFF;
-
 	// Default values
 	r_limits.max_vertices_per_buffer = BatchType::MAX_VERTICES_32;
 	r_limits.max_indices_per_buffer = 131072U;
@@ -1744,11 +1740,11 @@ uint32_t RasterizerSceneGLES2::batch_get_surface_flags(const GeometryInstanceSur
 		}
 	}
 
-	// Prevent CPU vertex baking and multi-item joining if the shader reads/writes VERTEX, POSITION,
+	// Prevent CPU vertex baking if the shader reads/writes VERTEX, POSITION,
 	// uses world coordinates, or writes projection/modelview matrices in GLSL, so its hardware
 	// WORLD_TRANSFORM uniform stays intact and is not applied twice.
 	if (_shader_prevents_vertex_baking(active_shader)) {
-		flags |= BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING | BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING;
+		flags |= BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING;
 	}
 
 	return flags;

@@ -233,6 +233,7 @@ public:
 	using BSortItem3D = SceneBatcher3D::BSortItem3D;
 	using BItemJoined3D = SceneBatcher3D::BItemJoined3D;
 	using BItemRef3D = SceneBatcher3D::BItemRef3D;
+	using BJoinCandidate3D = SceneBatcher3D::BJoinCandidate3D;
 	using BatchLimits = SceneBatcher3D::BatchLimits;
 	using CachedBatchSlot3D = SceneBatcher3D::CachedBatchSlot3D;
 	using CachedSlotLocation3D = SceneBatcher3D::CachedSlotLocation3D;
@@ -358,8 +359,8 @@ protected:
 	template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
 	void join_and_flush_sorted_items(bool p_transparent);
 
-	template <class T_SURFACE>
-	bool try_join_item(T_SURFACE *p_surface, RenderItemState3D &r_ris);
+	template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
+	bool try_join_item(BItemJoined3D *p_curr_joined, const BJoinCandidate3D &p_candidate, const RenderItemState3D &p_ris);
 
 	template <BatcherEnums::PassMode p_pass_mode, class T_SURFACE>
 	bool prefill_joined_item(const BItemRef3D &p_ref, bool p_use_hardware_transform, uint32_t p_item_index, uint32_t p_joined_flags);

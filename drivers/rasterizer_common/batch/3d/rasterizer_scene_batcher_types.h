@@ -40,6 +40,7 @@
 #include "core/templates/local_vector.h"
 #include "core/typedefs.h"
 #include "drivers/rasterizer_common/batch/rasterizer_batcher_enum.h"
+#include "servers/rendering_server.h"
 
 #if defined(TOOLS_ENABLED) && defined(DEBUG_ENABLED)
 #include "core/string/ustring.h"
@@ -178,9 +179,9 @@ static_assert(sizeof(BatchVector3Q) == 8, "BatchVector3Q must be 8 bytes.");
 
 // CONSTANTS
 
-// ID magic number that masks out the bits 16-31 (source mesh/surface ID)
-// so distinct meshes with identical materials can join.
-static constexpr uint64_t MASK_ID = 0xFFFFFFFF0000FFFFULL;
+// ID magic number that masks out bits 16-30 (instance base type) while preserving
+// bit 31 (texture presence flag) so distinct meshes with identical materials can join.
+static constexpr uint64_t MASK_ID = 0xFFFFFFFF8000FFFFULL;
 
 // FNV-1a hash magic numbers
 static constexpr uint64_t FNV1A_64_OFFSET_BASIS = 14695981039346656037ULL;
@@ -350,7 +351,6 @@ struct BSortItem3D {
 	int8_t priority;
 	bool use_static_vbo_loop;
 	bool use_mpi;
-	bool is_heterogeneous_mpi;
 	bool is_dynamic;
 };
 
@@ -405,9 +405,23 @@ struct BItemRef3D {
 	uint32_t instance_count;
 };
 
+// Holds a batch candidate for joining with other batches.
+struct BJoinCandidate3D {
+	const BSortItem3D *sort_item = nullptr;
+	RS::PrimitiveType primitive = RS::PRIMITIVE_MAX;
+	uint32_t surf_flags = 0;
+	bool is_multimesh = false;
+	bool is_strip = false;
+	uint32_t incoming_verts = 0;
+	uint32_t incoming_indices = 0;
+	uint32_t join_stitch_indices = 0;
+	uint32_t max_safe_verts = 0;
+	uint32_t usable_vbo_bytes = 0;
+	uint32_t max_ibo_indices = 0;
+};
+
 // Limits for the 3D batcher
 struct BatchLimits {
-	uint32_t max_matrix_palette_vectors = 0;
 	uint32_t max_vertices_per_buffer = MAX_VERTICES_32;
 	uint32_t max_indices_per_buffer = 131072U;
 	uint32_t max_vbo_bytes = 2U * 1024U * 1024U;

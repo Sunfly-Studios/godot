@@ -2839,10 +2839,6 @@ void RasterizerSceneGLES1::batch_get_hardware_limits(BatchType::BatchLimits &r_l
 		r_limits.max_indices_per_buffer = MIN(r_limits.max_indices_per_buffer, static_cast<uint32_t>(GLES1_CONFIG->max_elements_indices));
 	}
 	r_limits.max_vbo_bytes = 2U * 1024U * 1024U;
-
-	// For GLES1 we do stuff manually via CPU-side transforms,
-	// so BRI groups are not constrained by hardware matrix palette capacity.
-	r_limits.max_matrix_palette_vectors = 0xFFFFFF;
 }
 
 void RasterizerSceneGLES1::batch_get_instance_geometry_capacity(const GeometryInstanceSurface *p_surface, uint32_t &r_vertex_count, uint32_t &r_index_count) {
@@ -3073,8 +3069,11 @@ uint32_t RasterizerSceneGLES1::batch_get_surface_flags(const GeometryInstanceSur
 		}
 	}
 
-	if (active_shader && (active_shader->writes_modelview_or_projection || active_shader->uses_billboard_or_fixed_size())) {
-		flags |= BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING | BatcherEnums::BTF_3D_PREVENT_ITEM_JOINING;
+	if (
+		active_shader &&
+		(active_shader->writes_modelview_or_projection || active_shader->uses_billboard_or_fixed_size())
+	) {
+		flags |= BatcherEnums::BTF_3D_PREVENT_VERTEX_BAKING;
 	}
 
 	if (p_surface->distance_fade_alpha < 0.999f) {
