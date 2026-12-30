@@ -30,8 +30,8 @@
 
 /*
  * 3D BATCHER ARCHITECTURE:
- * The batcher has 5 Batch Lanes (BLs), where each "Lane" represents a
- * distinct execution and memory strategy designed around a specific workload:
+ * The batcher has 5 Batch Lanes (BLs), and each lane is goverened by a Batch Lane Context (BLC).
+ * Each BLC represents a distinct execution and memory strategy designed around a specific workload:
  *
  * [ Incoming Surface ]
  *          |
@@ -67,7 +67,7 @@
  *          |    Strategy: CPU-baked world-space geometry packed into a persistent VBO pool, with multi-item
  *          |              groups compacted in-place into cell-local 16-bit quantised positions reconstructed
  *          |              by a uniform dequantisation matrix on the GPU.
- *          |    Target:   Multiple static small/medium meshes sharing material and shader state.
+ *          |    Context:  Multiple static small/medium meshes sharing material and shader state.
  *          |    Why:      When objects stay still, both the CPU world-space vertex cache and the GPU VBO slot
  *          |              cache hit every frame. Merging many distinct meshes into a single draw call with zero
  *          |              per-frame transforms or uploads, using the smallest vertex layout tier and quantised
@@ -75,14 +75,14 @@
  *          |
  *          +--> [ LANE 2: SMDD (Single Mesh Direct Draw - Isolated Singletons) ]
  *          |    Strategy: Direct native static VBO/IBO bind with a single hardware-transformed draw call.
- *          |    Target:   Isolated single-instance meshes (static or moving) that cannot join with neighbours.
+ *          |    Context:  Isolated single-instance meshes (static or moving) that cannot join with neighbours.
  *          |    Why:      Acts as the shock absorber for BRI and MPI. Copying an isolated mesh into a staging
  *          |              buffer or replicating it into a palette template wastes CPU and VRAM. Drawing its
  *          |              native buffer directly pays zero staging cost.
  *          |
  *          +--> [ LANE 4: SMSG (Same Mesh State Grouping - Heavy Repeated Meshes) ]
  *          |    Strategy: Bind material, shader, and native static buffers once. The loop hardware transforms.
- *          |    Target:   Repeated heavy meshes above the dynamic vertex limit, coloured MultiMeshes, and
+ *          |    Context:  Repeated heavy meshes above the dynamic vertex limit, coloured MultiMeshes, and
  *          |              MPI fallbacks on hardware without matrix palette support.
  *          |    Why:      Acts as the shock absorber for RSII. Replicating heavy geometry multiple times into
  *          |              a VBO wastes VRAM. Keeping the mesh bound once while streaming per-instance transforms
@@ -94,7 +94,7 @@
  *                         per frame into a hardware/uniform matrix palette. Supports both homogeneous repeated
  *                         instances, and heterogeneous groups of distinct small/medium moving meshes sharing
  *                         a material (also called Multi-Mesh MPI for simplicity).
- *               Target:   Homogeneous and heterogeneous moving small/medium meshes, eligible MultiMeshes, and
+ *               Context:  Homogeneous and heterogeneous moving small/medium meshes, eligible MultiMeshes, and
  *                         repeated meshes whose shaders restrict CPU vertex baking.
  *               Why:      Acts as the shock absorber between BRI and SMSG. Because templates are cached under
  *                         transform-invariant, pass-agnostic keys, they are uploaded once and shared across
