@@ -3727,7 +3727,7 @@ RDD::ShaderID RenderingDeviceDriverVulkan::shader_create_from_container(const Re
 
 	// Bookkeep.
 	ShaderInfo *shader_info_ptr = VersatileResource::allocate<ShaderInfo>(resources_allocator);
-	*shader_info_ptr = shader_info;
+	*shader_info_ptr = std::move(shader_info);
 	return ShaderID(shader_info_ptr);
 }
 
