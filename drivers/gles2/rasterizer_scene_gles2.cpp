@@ -2899,7 +2899,7 @@ bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_materi
 	return true;
 }
 
-void RasterizerSceneGLES2::_batch_render_generic(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
+void RasterizerSceneGLES2::_batch_render_bri(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
 	if (bdata.fvf == BatcherEnums::FVF_UNBATCHED) {
 		_batch_render_single_mesh_draw(p_primitive, p_offset, p_count, p_has_color);
 		return;

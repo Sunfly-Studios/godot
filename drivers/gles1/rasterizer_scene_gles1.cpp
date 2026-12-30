@@ -4215,7 +4215,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 			has_color = false;
 		}
 
-		const bool ok = _batch_render_generic(p_primitive, 0, p_batch.num_indices, has_color);
+		const bool ok = _batch_render_bri(p_primitive, 0, p_batch.num_indices, has_color);
 		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: PASS_MODE_MATERIAL");
 		return ok;
 	}
@@ -4267,7 +4267,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		if (p_batch.use_quantized_pos) {
 			_gl_push_projective_texture_matrices(dequant_world);
 		}
-		const bool ok = _batch_render_generic(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
+		const bool ok = _batch_render_bri(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
 		if (p_batch.use_quantized_pos) {
 			_gl_pop_projective_texture_matrices();
 		}
@@ -4289,7 +4289,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 
 		_gl_push_projective_texture_matrices(effective_world);
 
-		const bool ok = _batch_render_generic(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
+		const bool ok = _batch_render_bri(p_primitive, 0, p_batch.num_indices, has_vertex_colors);
 
 		_gl_pop_projective_texture_matrices();
 		_gl_unbind_lightmap();
@@ -4299,7 +4299,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 	}
 }
 
-bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
+bool RasterizerSceneGLES1::_batch_render_bri(RS::PrimitiveType p_primitive, uint32_t p_offset, uint32_t p_count, bool p_has_color) {
 	if (bdata.fvf == BatcherEnums::FVF_UNBATCHED) {
 		return _batch_render_single_mesh_draw(p_primitive, p_offset, p_count, p_has_color);
 	}
@@ -4348,7 +4348,7 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 	if (use_palette) {
 		glEnableClientState(GL_MATRIX_INDEX_ARRAY_OES);
 		glEnableClientState(GL_WEIGHT_ARRAY_OES);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glEnableClientState GL_MATRIX_INDEX_ARRAY_OES");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_bri: glEnableClientState GL_MATRIX_INDEX_ARRAY_OES");
 	}
 
 	// Resolve sub-allocation byte offsets within the pooled VBO/IBO (or client-side staging buffer).
@@ -4373,14 +4373,14 @@ bool RasterizerSceneGLES1::_batch_render_generic(RS::PrimitiveType p_primitive, 
 			const uint64_t slab_headroom = static_cast<uint64_t>(bdata.hardware_limits.max_vbo_bytes) + static_cast<uint64_t>(bdata.indices.max_size() * sizeof(uint16_t));
 			GLES1::Utilities::get_singleton()->vram_gov_report_oom(0, slab_headroom);
 		}
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glDrawElements VBO");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_bri: glDrawElements VBO");
 	} else {
 		if (GLES1_CONFIG->support_vbo) {
 			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 		}
 		const uint8_t *ibo_client_ptr = bdata.client_ibo_retain.ptr() + ibo_byte_ofs + (p_offset * sizeof(uint16_t));
 		glDrawElements(gl_prim, p_count, GL_UNSIGNED_SHORT, ibo_client_ptr);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_generic: glDrawElements Client");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::_batch_render_bri: glDrawElements Client");
 	}
 	_budget_record_geometry(p_primitive, p_count);
 	_record_draw_call_info(scene_state.current_render_info);
