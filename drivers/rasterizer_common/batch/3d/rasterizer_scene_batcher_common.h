@@ -383,9 +383,6 @@ protected:
 	void _demote_batch_to_static_or_bypass(Batch3D &p_batch, typename T_API::MaterialData *p_material_data, RS::PrimitiveType p_primitive, bool p_transparent);
 
 	// Software transforms
-	void _software_transform_vertex(BatchVector3 &r_v, const Transform3D &p_tr) const;
-	void _software_transform_normal(BatchNormal &r_n, const Transform3D &p_tr) const;
-	void _software_transform_normal_precomputed(BatchNormal &r_n, const Basis &p_cofactor) const;
 	void _calculate_draw_call_cost_or_flush(Batch3D &p_batch, bool p_was_cached_vbo = false) const;
 
 	// Others

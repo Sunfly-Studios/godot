@@ -1170,8 +1170,8 @@ bool RasterizerSceneBatcherCommon<T_API>::try_join_item(BItemJoined3D *p_curr_jo
 			// Heterogeneous MPI: allow distinct (and subsequent mixed) small moving meshes
 			// sharing identical pipeline state to merge up to the hardware matrix palette capacity.
 
-			// Bound vertex count against the actual MPI FVF stride used in Stage 2 (Tier 4 for color,
-			// minimal depth formats for depth/shadow) rather than the incoming surface's BRI estimate.
+			// Bound vertex count against the MPI FVF stride used in Stage 2 (Tier 4 for color,
+			// minimal depth formats for depth/shadow).
 			const uint32_t combined_flags = p_curr_joined->flags | p_candidate.surf_flags;
 			uint32_t mpi_vert_bytes = sizeof(BatchVertex3DTier4);
 			if constexpr (p_pass_mode == BatcherEnums::PASS_MODE_SHADOW || p_pass_mode == BatcherEnums::PASS_MODE_DEPTH) {
@@ -1591,27 +1591,6 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batc
 	_render_item_state.curr_batch = saved_curr_batch;
 	p_batch.num_verts = 0;
 	p_batch.num_indices = 0;
-}
-
-template <typename T_API>
-void RasterizerSceneBatcherCommon<T_API>::_software_transform_vertex(BatchVector3 &r_v, const Transform3D &p_tr) const {
-	Vector3 vc(r_v.x, r_v.y, r_v.z);
-	vc = p_tr.xform(vc);
-	r_v.set(vc);
-}
-
-template <typename T_API>
-void RasterizerSceneBatcherCommon<T_API>::_software_transform_normal(BatchNormal &r_n, const Transform3D &p_tr) const {
-	const Basis cofactor = _compute_normal_cofactor(p_tr.basis);
-	_software_transform_normal_precomputed(r_n, cofactor);
-}
-
-template <typename T_API>
-void RasterizerSceneBatcherCommon<T_API>::_software_transform_normal_precomputed(BatchNormal &r_n, const Basis &p_cofactor) const {
-	Vector3 nc;
-	r_n.to(nc);
-	nc = p_cofactor.xform(nc).normalized();
-	r_n.set(nc);
 }
 
 template <typename T_API>
