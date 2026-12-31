@@ -2806,7 +2806,7 @@ bool RasterizerSceneGLES2::_batch_bind_single_mesh_draw_buffers(bool p_has_color
 	return true;
 }
 
-bool RasterizerSceneGLES2::batch_render_items(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent) {
+bool RasterizerSceneGLES2::batch_render_dispatch(GLES2::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent) {
 	if (
 		_is_any_additive_replay() &&
 		p_material_data &&

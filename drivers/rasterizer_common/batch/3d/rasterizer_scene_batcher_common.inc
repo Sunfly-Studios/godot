@@ -165,7 +165,7 @@ void RasterizerSceneBatcherCommon<T_API>::batch_scene_render_items(T_SURFACE **p
 			bdata.fvf = batch.fvf;
 			_prepare_unit_vertices_for_fvf(batch.fvf, batch.use_quantized_pos);
 			_render_item_state.curr_batch = &batch;
-			if (unlikely(!get_this()->batch_render_items(material, primitive, batch, p_transparent))) {
+			if (unlikely(!get_this()->batch_render_dispatch(material, primitive, batch, p_transparent))) {
 				_demote_item_refs_to_bypass<true, T_SURFACE>(batch.first_item_ref, batch.num_item_refs, p_transparent);
 			}
 		}
@@ -923,7 +923,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 				if (mpi_hash != 0 && get_this()->batch_try_reuse_cached_vbo_slot_3d(*batch, mpi_hash)) {
 					batch->mpi_palette_capacity = palette_cap;
 					batch->is_heterogeneous_mpi = joined.is_heterogeneous_mpi;
-					if (unlikely(!get_this()->batch_render_items(material, primitive, *batch, p_transparent))) {
+					if (unlikely(!get_this()->batch_render_dispatch(material, primitive, *batch, p_transparent))) {
 						batch->mpi_palette_capacity = 0;
 						batch->is_heterogeneous_mpi = false;
 						if (!joined.is_heterogeneous_mpi && bdata.settings_use_single_mesh_draw && get_this()->batch_can_use_single_mesh_draw(first_surface)) {
@@ -1064,7 +1064,7 @@ void RasterizerSceneBatcherCommon<T_API>::join_and_flush_sorted_items(bool p_tra
 		) {
 			bdata.fvf = batch->fvf;
 			_prepare_unit_vertices_for_fvf(batch->fvf, batch->use_quantized_pos);
-			if (unlikely(!get_this()->batch_render_items(material, primitive, *batch, p_transparent))) {
+			if (unlikely(!get_this()->batch_render_dispatch(material, primitive, *batch, p_transparent))) {
 				batch->num_verts = 0;
 				batch->num_indices = 0;
 				_demote_item_refs_to_bypass<false, T_SURFACE>(joined.first_item_ref, joined.num_item_refs, p_transparent);
@@ -1385,7 +1385,7 @@ void RasterizerSceneBatcherCommon<T_API>::flush_render_batches(typename T_API::M
 	// Intercept batches flagged for the single-mesh direct draw fallback or static mesh loop lane.
 	if (p_batch.fvf == BatcherEnums::FVF_UNBATCHED || p_batch.fvf == BatcherEnums::FVF_3D_SAME_MESH_LOOP) {
 		bdata.fvf = p_batch.fvf;
-		if (unlikely(!get_this()->batch_render_items(p_material_data, p_primitive, p_batch, p_transparent))) {
+		if (unlikely(!get_this()->batch_render_dispatch(p_material_data, p_primitive, p_batch, p_transparent))) {
 			p_batch.num_verts = 0;
 			p_batch.num_indices = 0;
 			_demote_item_refs_to_bypass<false, T_SURFACE>(p_batch.first_item_ref, p_batch.num_item_refs, p_transparent);
@@ -1418,7 +1418,7 @@ void RasterizerSceneBatcherCommon<T_API>::flush_render_batches(typename T_API::M
 	}
 
 	// Delegate the API-specific state binding and multi-draw dispatching to the driver
-	if (unlikely(!get_this()->batch_render_items(p_material_data, p_primitive, p_batch, p_transparent))) {
+	if (unlikely(!get_this()->batch_render_dispatch(p_material_data, p_primitive, p_batch, p_transparent))) {
 		p_batch.num_verts = 0;
 		p_batch.num_indices = 0;
 		p_batch.mpi_palette_capacity = 0;
@@ -1533,7 +1533,7 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batc
 			p_batch.vbo_index = 0xFFFFFFFF;
 			bdata.fvf = p_batch.fvf;
 			_render_item_state.curr_batch = &p_batch;
-			if (likely(get_this()->batch_render_items(p_material_data, p_primitive, p_batch, p_transparent))) {
+			if (likely(get_this()->batch_render_dispatch(p_material_data, p_primitive, p_batch, p_transparent))) {
 				return;
 			}
 		}
@@ -1566,7 +1566,7 @@ void RasterizerSceneBatcherCommon<T_API>::_demote_batch_to_static_or_bypass(Batc
 			bdata.fvf = static_batch.fvf;
 			_render_item_state.curr_batch = &static_batch;
 			typename T_API::MaterialData *surf_mat = get_this()->batch_get_material_data(surf);
-			if (likely(get_this()->batch_render_items(surf_mat, surf->primitive, static_batch, p_transparent))) {
+			if (likely(get_this()->batch_render_dispatch(surf_mat, surf->primitive, static_batch, p_transparent))) {
 				if (
 					unlikely(batcher_debugger.is_enabled()) &&
 					(bdata.pass_mode == BatcherEnums::PASS_MODE_COLOR || bdata.pass_mode == BatcherEnums::PASS_MODE_COLOR_TRANSPARENT)

@@ -4171,7 +4171,7 @@ void RasterizerSceneGLES1::_batch_bind_material(GLES1::SceneMaterialData *p_mate
 	}
 }
 
-bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent) {
+bool RasterizerSceneGLES1::batch_render_dispatch(GLES1::SceneMaterialData *p_material_data, RS::PrimitiveType p_primitive, BatchType::Batch3D &p_batch, bool p_transparent) {
 	if (_is_aabb_culled_by_active_light(p_batch.bounding_aabb)) {
 		return true;
 	}
@@ -4216,7 +4216,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		}
 
 		const bool ok = _batch_render_bri(p_primitive, 0, p_batch.num_indices, has_color);
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: PASS_MODE_MATERIAL");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_dispatch: PASS_MODE_MATERIAL");
 		return ok;
 	}
 
@@ -4262,7 +4262,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		// Supply the camera view matrix (combined with cell dequantization when quantized).
 		GLMatrixScope mod_scope(GL_MODELVIEW);
 		GLES1::Router::load_matrix(_gl_load_transform(p_batch.use_quantized_pos ? (view_matrix * dequant_world) : view_matrix));
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: Load view_matrix");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_dispatch: Load view_matrix");
 
 		if (p_batch.use_quantized_pos) {
 			_gl_push_projective_texture_matrices(dequant_world);
@@ -4272,7 +4272,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 			_gl_pop_projective_texture_matrices();
 		}
 		_gl_unbind_lightmap();
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: multi draw");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_dispatch: multi draw");
 		return ok;
 	} else {
 		// Single-item draw
@@ -4285,7 +4285,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 
 		GLMatrixScope mod_scope(GL_MODELVIEW);
 		GLES1::Router::load_matrix(_gl_load_transform(model_view));
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: glLoadMatrixf MODELVIEW single-item");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_dispatch: glLoadMatrixf MODELVIEW single-item");
 
 		_gl_push_projective_texture_matrices(effective_world);
 
@@ -4294,7 +4294,7 @@ bool RasterizerSceneGLES1::batch_render_items(GLES1::SceneMaterialData *p_materi
 		_gl_pop_projective_texture_matrices();
 		_gl_unbind_lightmap();
 
-		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_items: single-item");
+		GL_CHECK_ERROR("GLES1::RasterizerSceneGLES1::batch_render_dispatch: single-item");
 		return ok;
 	}
 }
