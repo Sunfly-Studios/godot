@@ -2045,8 +2045,9 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 
 	bind_framebuffer(rt->fbo);
 
-	GLenum target_color_internal_format = rt->is_transparent ? GL_RGBA : GL_RGB;
-	GLenum target_color_format = rt->is_transparent ? GL_RGBA : GL_RGB;
+	const bool use_rgba = rt->is_transparent || !GLES1_CONFIG->is_desktop_gl;
+	GLenum target_color_internal_format = use_rgba ? GL_RGBA : GL_RGB;
+	GLenum target_color_format = use_rgba ? GL_RGBA : GL_RGB;
 
 	GLenum preferred_depth_format = GL_DEPTH_COMPONENT16_OES;
 	uint32_t preferred_depth_size = 2;
@@ -2068,12 +2069,12 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 
 	// Fallback chain for strict software rasterizers
 	FBOFallback fallbacks[] = {
-		{ GL_UNSIGNED_BYTE, true, true, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
-		{ GL_UNSIGNED_BYTE, true, false, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
-		{ GL_UNSIGNED_BYTE, false, false, rt->is_transparent ? 4u : 3u, rt->is_transparent ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
-		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, true, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
-		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, false, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
-		{ rt->is_transparent ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, false, false, 2u, rt->is_transparent ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 }
+		{ GL_UNSIGNED_BYTE, true, true, use_rgba ? 4u : 3u, use_rgba ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
+		{ GL_UNSIGNED_BYTE, true, false, use_rgba ? 4u : 3u, use_rgba ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
+		{ GL_UNSIGNED_BYTE, false, false, use_rgba ? 4u : 3u, use_rgba ? Image::FORMAT_RGBA8 : Image::FORMAT_RGB8 },
+		{ use_rgba ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, true, 2u, use_rgba ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
+		{ use_rgba ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, true, false, 2u, use_rgba ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 },
+		{ use_rgba ? (GLenum)GL_UNSIGNED_SHORT_4_4_4_4 : (GLenum)GL_UNSIGNED_SHORT_5_6_5, false, false, 2u, use_rgba ? Image::FORMAT_RGBA4444 : Image::FORMAT_RGB8 }
 	};
 
 	bool fbo_complete = false;
@@ -2295,7 +2296,7 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 		return;
 	}
 
-	if (rt->backbuffer_fbo != 0) {
+	if (rt->backbuffer_fbo != 0 || rt->direct_to_screen || rt->size.width <= 0 || rt->size.height <= 0) {
 		return;
 	}
 
@@ -2326,7 +2327,7 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 			glGetIntegerv(GL_FRAMEBUFFER_BINDING_OES, &prev_fbo);
 			glGetIntegerv(GL_RENDERBUFFER_BINDING_OES, &prev_renderbuffer);
 		}
-		GL_CHECK_ERROR("GLES1::TextureStorage::_update_render_target: state capture");
+		GL_CHECK_ERROR("GLES1::TextureStorage::_create_render_target_backbuffer: state capture");
 	} else if (GLES1_CONFIG->max_texture_units > 1) {
 		glActiveTexture(GL_TEXTURE0);
 	}
@@ -2387,7 +2388,7 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 }
 
 void GLES1::TextureStorage::check_backbuffer(RenderTarget *rt, const bool uses_screen_texture, const bool uses_depth_texture) {
-	if (!rt) {
+	if (!rt || rt->direct_to_screen || !GLES1_CONFIG->support_fbo) {
 		return;
 	}
 
@@ -3018,6 +3019,7 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 	} else {
 		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		GLES1::Router::tex_parameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		GL_CHECK_ERROR("GLES1::TextureStorage::render_target_copy_to_back_buffer: glTexParameteri");
 	}
 
 	// Restore TU0 first before touching screen_tex_unit
