@@ -2155,7 +2155,7 @@ void TextureStorage::_update_render_target(RenderTarget *rt) {
 	rt->color_format_size = 4;
 	rt->image_format = Image::FORMAT_RGBA8;
 #else
-	if (rt->is_transparent) {
+	if (rt->is_transparent || !RasterizerGLES2::is_gles_over_gl()) {
 		rt->color_internal_format = GL_RGBA;
 		rt->color_format = GL_RGBA;
 		rt->color_type = GL_UNSIGNED_BYTE;
@@ -2444,6 +2444,15 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 }
 
 void GLES2::TextureStorage::check_backbuffer(RenderTarget *rt, const bool uses_screen_texture, const bool uses_depth_texture) {
+	ERR_FAIL_NULL(rt);
+
+	if (rt->direct_to_screen) {
+		return;
+	}
+
+	if (uses_screen_texture && rt->backbuffer_fbo == 0) {
+		_create_render_target_backbuffer(rt);
+	}
 }
 
 void TextureStorage::_clear_render_target(RenderTarget *rt) {
@@ -3287,6 +3296,10 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 	if (rt->backbuffer_fbo == 0) {
 		_create_render_target_backbuffer(rt);
 	}
+	
+	if (rt->backbuffer == 0) {
+		return;
+	}
 
 	// Save previous FBO and active texture state to prevent leaks
 	GLint previous_fbo = 0;
@@ -3345,6 +3358,7 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 		// Ensure we aren't expecting mipmaps if they weren't generated
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		GL_CHECK_ERROR("GLES2::TextureStorage::render_target_copy_to_back_buffer: glTexParameteri");
 	}
 
 	// Restore TU0 first before touching the screen_texture unit
