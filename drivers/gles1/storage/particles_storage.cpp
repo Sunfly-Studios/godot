@@ -503,14 +503,15 @@ void ParticlesStorage::_particles_process(Particles *p_particles, double p_delta
 }
 
 void ParticlesStorage::_particles_process_2d(Particles *p_particles, double p_delta) {
-	_particles_process_common(p_particles, p_delta, false);
+	_particles_process_common<false>(p_particles, p_delta);
 }
 
 void ParticlesStorage::_particles_process_3d(Particles *p_particles, double p_delta) {
-	_particles_process_common(p_particles, p_delta, true);
+	_particles_process_common<true>(p_particles, p_delta);
 }
 
-void ParticlesStorage::_particles_process_common(Particles *p_particles, double p_delta, bool p_is_3d) {
+template <bool p_is_3d>
+void ParticlesStorage::_particles_process_common(Particles *p_particles, double p_delta) {
 	ERR_FAIL_NULL(p_particles);
 	GLES1::MaterialStorage *material_storage = GLES1::MaterialStorage::get_singleton();
 	ERR_FAIL_NULL(material_storage);
@@ -864,14 +865,15 @@ void ParticlesStorage::_particles_update_instance_buffer(Particles *particles, c
 }
 
 void ParticlesStorage::_particles_update_instance_buffer_2d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
-	_particles_update_instance_buffer_common(particles, p_axis, p_up_axis, false);
+	_particles_update_instance_buffer_common<false>(particles, p_axis, p_up_axis);
 }
 
 void ParticlesStorage::_particles_update_instance_buffer_3d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
-	_particles_update_instance_buffer_common(particles, p_axis, p_up_axis, true);
+	_particles_update_instance_buffer_common<true>(particles, p_axis, p_up_axis);
 }
 
-void ParticlesStorage::_particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis, bool p_is_3d) {
+template <bool p_is_3d>
+void ParticlesStorage::_particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis) {
 	ERR_FAIL_NULL(particles);
 
 	const int total_amount = particles->amount;
@@ -885,7 +887,7 @@ void ParticlesStorage::_particles_update_instance_buffer_common(Particles *parti
 		inv_emission = particles->emission_transform.affine_inverse();
 	}
 
-	if (p_is_3d) {
+	if constexpr (p_is_3d) {
 		if ((int)particles->cpu_instance_data_3d.size() != total_amount) {
 			particles->cpu_instance_data_3d.resize(total_amount);
 		}

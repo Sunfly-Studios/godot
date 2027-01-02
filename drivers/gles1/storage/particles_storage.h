@@ -281,14 +281,19 @@ private:
 	void _particles_process(Particles *p_particles, double p_delta);
 	void _particles_process_2d(Particles *p_particles, double p_delta);
 	void _particles_process_3d(Particles *p_particles, double p_delta);
-	void _particles_process_common(Particles *p_particles, double p_delta, bool p_is_3d);
+
+	template <bool p_is_3d>
+	void _particles_process_common(Particles *p_particles, double p_delta);
+
 	void _particles_free_data(Particles *particles);
 	void _particles_update_buffers(Particles *particles);
 	void _particles_allocate_history_buffers(Particles *particles);
 	void _particles_update_instance_buffer(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	void _particles_update_instance_buffer_2d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 	void _particles_update_instance_buffer_3d(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
-	void _particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis, bool p_is_3d);
+
+	template <bool p_is_3d>
+	void _particles_update_instance_buffer_common(Particles *particles, const Vector3 &p_axis, const Vector3 &p_up_axis);
 
 	template <typename T>
 	void _particles_reverse_lifetime_sort(LocalVector<T> &r_instance_data);
